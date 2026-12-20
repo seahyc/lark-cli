@@ -15,6 +15,13 @@ Everything goes through the `lark` CLI. Find the area below, read its reference,
   missing scope or a wrong ID.
 - Sending, replying, reacting, editing, creating or deleting reaches real colleagues. Follow the
   host's rules for outbound messages and approvals before any such command.
+- `lark` keeps itself on the latest release. About once a day, a command starts a detached
+  background update, so the next run uses the new version. Don't install releases by hand.
+  `lark update --status` shows the version, the last automatic result and any failure.
+  `lark update` updates now, and `lark update --rollback` swaps back to the previous binary.
+  To turn the automatic update off, set `LARK_NO_AUTO_UPDATE=1` or run
+  `lark config set auto_update false`. A failed automatic update prints one line on stderr
+  on the next run and is not retried until a newer release exists.
 
 ## Areas
 

@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/yjwong/lark-cli/internal/config"
 	"github.com/yjwong/lark-cli/internal/output"
+	"github.com/yjwong/lark-cli/internal/selfupdate"
 )
 
 // Version information - set via ldflags at build time
@@ -60,15 +61,18 @@ var versionCmd = &cobra.Command{
 
 // Execute runs the root command
 func Execute() {
-	// Initialize config, but don't fail for version command
+	// Initialize config, but don't fail for version or update
 	if err := config.Init(); err != nil {
-		// Allow version command to run without config
-		if len(os.Args) >= 2 && os.Args[1] == "version" {
-			// Skip config error for version command
+		// version and update run without config
+		if len(os.Args) >= 2 && (os.Args[1] == "version" || os.Args[1] == "update") {
+			// Skip config error
 		} else {
 			output.Fatal("CONFIG_ERROR", err)
 		}
 	}
+
+	// Daily background update check: never blocks, never fails the command.
+	selfupdate.Auto(version, config.Get().AutoUpdate, os.Args[1:], os.Stderr)
 
 	if err := rootCmd.Execute(); err != nil {
 		output.Fatal("COMMAND_ERROR", err)
@@ -110,5 +114,6 @@ func init() {
 	rootCmd.AddCommand(slidesCmd)
 	rootCmd.AddCommand(taskCmd)
 	rootCmd.AddCommand(versionCmd)
+	rootCmd.AddCommand(selfUpdateCmd)
 	rootCmd.AddCommand(wikiCmd)
 }

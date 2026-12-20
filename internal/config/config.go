@@ -28,6 +28,8 @@ type Config struct {
 		RedirectPort int `mapstructure:"redirect_port"`
 	} `mapstructure:"oauth"`
 	CustomEmojis map[string]string `mapstructure:"custom_emojis"`
+	// AutoUpdate turns the daily background update check off when false.
+	AutoUpdate string `mapstructure:"auto_update"`
 }
 
 var (

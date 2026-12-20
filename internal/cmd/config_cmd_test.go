@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/viper"
 	"github.com/yjwong/lark-cli/internal/config"
+	"github.com/yjwong/lark-cli/internal/selfupdate"
 )
 
 // isolateConfig points the config at a fresh temp dir and restores a clean state afterwards.
@@ -42,6 +43,9 @@ func TestConfigSetGet(t *testing.T) {
 		{"browser ok", "message_links.browser", " Dia ", "dia", false},
 		{"browser unsupported", "message_links.browser", "safari", "", true},
 		{"unknown key", "app_secret", "x", "", true},
+		{"auto_update off", "auto_update", "Off", "false", false},
+		{"auto_update on", "auto_update", "true", "true", false},
+		{"auto_update bad", "auto_update", "sometimes", "", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -194,5 +198,19 @@ func TestSetFileValueConcurrent(t *testing.T) {
 		if got, err := config.GetFileValue(k); err != nil || got != want {
 			t.Fatalf("%s = %q, %v", k, got, err)
 		}
+	}
+}
+
+func TestAutoUpdateConfigTurnsCheckOff(t *testing.T) {
+	isolateConfig(t)
+	if _, err := setConfigValue("auto_update", "false"); err != nil {
+		t.Fatal(err)
+	}
+	viper.Reset()
+	if err := config.Init(); err != nil {
+		t.Fatal(err)
+	}
+	if off, why := selfupdate.Disabled(func(string) string { return "" }, config.Get().AutoUpdate); !off {
+		t.Fatalf("auto_update false in config.yaml did not turn the check off (value %q, %s)", config.Get().AutoUpdate, why)
 	}
 }
