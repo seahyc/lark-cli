@@ -262,3 +262,10 @@ func TestChecksumFor(t *testing.T) {
 		t.Fatal("found a missing entry")
 	}
 }
+
+func TestStateOmitsUnsetTimes(t *testing.T) {
+	b, _ := json.Marshal(State{Latest: "1.0.0"})
+	if strings.Contains(string(b), "0001-01-01") {
+		t.Fatalf("unset times serialised: %s", b)
+	}
+}

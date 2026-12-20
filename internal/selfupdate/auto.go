@@ -22,7 +22,7 @@ const lockStale = 15 * time.Minute
 
 // State is what the automatic check remembers, per binary.
 type State struct {
-	LastCheck     time.Time `json:"last_check,omitempty"`
+	LastCheck     time.Time `json:"last_check,omitzero"`
 	Latest        string    `json:"latest,omitempty"`
 	CheckError    string    `json:"check_error,omitempty"` // last failed GitHub lookup (silent)
 	FailedVersion string    `json:"failed_version,omitempty"`
@@ -30,7 +30,7 @@ type State struct {
 	Notified      bool      `json:"notified,omitempty"`
 	UpdatedFrom   string    `json:"updated_from,omitempty"`
 	UpdatedTo     string    `json:"updated_to,omitempty"`
-	UpdatedAt     time.Time `json:"updated_at,omitempty"`
+	UpdatedAt     time.Time `json:"updated_at,omitzero"`
 }
 
 // StatePath is the state file for a binary. Each binary path gets its own, so
