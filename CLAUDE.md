@@ -34,7 +34,7 @@ When adding or updating lark-cli capabilities:
 2. **Update CLI code** - Implement in the CLI following existing patterns (api layer -> cmd layer -> scopes)
 3. **Test** - Build with `go build ./cmd/lark`, then test the command against the live Lark API
 4. **Update skill docs** - Once verified, update the relevant skill in `skills/lark/references/<module>.md` so Claude agents know about the capability
-5. **Push to yingcong repo** - Push to `fork/main` (seahyc/lark-cli)
+5. **Release** - Merge to `origin/main` (seahyc/lark-cli), then push a `vX.Y.Z` tag; the Release workflow publishes the archives and `checksums.txt` that `lark update` installs
 6. **PR to upstream** - Open a PR to `origin/main` (yjwong/lark-cli) when there are enough cohesive changes
 
 ### Git Remotes
@@ -56,6 +56,13 @@ See `USAGE.md` for full CLI documentation. Main commands:
 
 ### Auth
 - `auth login|status|logout` - Authentication
+
+### Updates
+- `update [--check|--status|--rollback|--version X]` - Self-update from the latest GitHub release
+  (checksum-verified, atomic swap, previous binary kept as `<binary>.prev`). A daily background
+  check updates release builds automatically (`internal/selfupdate`); `LARK_NO_AUTO_UPDATE=1` or
+  `auto_update: false` in config.yaml turns it off. Hosts update themselves from releases, so a
+  release reaches the ThinkPad and the Mac within a day of their next `lark` run: never install by hand.
 
 ### Calendar (`cal`)
 - `cal list` - List events (supports `--week`, `--from`, `--to`)

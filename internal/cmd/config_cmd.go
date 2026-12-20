@@ -23,6 +23,15 @@ var settableConfigKeys = map[string]func(string) (string, error){
 	"message_links.workspace_url": func(v string) (string, error) {
 		return linkWorkspaceOrigin(strings.TrimSpace(v))
 	},
+	"auto_update": func(v string) (string, error) {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "true", "on", "yes", "1":
+			return "true", nil
+		case "false", "off", "no", "0":
+			return "false", nil
+		}
+		return "", fmt.Errorf("auto_update must be true or false")
+	},
 }
 
 func settableKeyList() string {
