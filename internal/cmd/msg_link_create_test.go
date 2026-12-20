@@ -101,7 +101,7 @@ esac
 	t.Setenv("LARK_TEST_CALLS", log)
 	t.Setenv("LARK_MSG_LINK_BROWSER", "dia")
 	t.Setenv("LARK_MSG_LINK_WORKSPACE_URL", "https://team.larksuite.com")
-	got, err := createMessageLink(context.Background(), messageLinkPlan{Position: 7, AnchorMs: "1", MessageMs: "1"})
+	got, err := createMessageLink(context.Background(), messageLinkPlan{Position: 7, AnchorMs: "1", MessageMs: "1"}, "")
 	if err != nil || !strings.HasSuffix(got, "token=AmZq%3D") {
 		t.Fatalf("%q %v", got, err)
 	}

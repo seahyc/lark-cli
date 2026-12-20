@@ -145,6 +145,7 @@ func TestMessageLinkWorkspace(t *testing.T) {
 
 func TestResolveMessageURLWithoutExistingTab(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("LARK_MSG_LINK_CACHE", dir+"/message-links.json")
 	script := `#!/bin/sh
 case "$5" in
  open) echo ABCD1234;;

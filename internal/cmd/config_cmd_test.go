@@ -20,6 +20,7 @@ func isolateConfig(t *testing.T) string {
 	t.Cleanup(func() { viper.Reset() })
 	dir := filepath.Join(t.TempDir(), ".lark")
 	t.Setenv("LARK_CONFIG_DIR", dir)
+	t.Setenv("LARK_MSG_LINK_CACHE", filepath.Join(t.TempDir(), "message-links.json"))
 	viper.Reset() // viper accumulates config paths across Init calls
 	if err := config.Init(); err != nil {
 		t.Fatal(err)

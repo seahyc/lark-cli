@@ -331,10 +331,36 @@ lark msg get 'https://applink.larksuite.com/client/message/link/open?token=...'
 lark msg history --chat-id 'https://applink.larksuite.com/client/message/link/open?token=...' --format text
 ```
 
-URL inputs automatically use `browserctrl` and the selected browser's signed-in
-Lark web Messenger session to resolve the exact chat position. The CLI opens and
-closes its own background tab without focusing the browser or launching Lark.
-Existing ID inputs do not use a browser.
+URL inputs automatically use the selected browser's signed-in Lark web
+Messenger session to resolve the exact chat position. Existing ID inputs do not
+use a browser.
+
+How it stays fast (a warm resolve takes about 2 s, most of it Open API calls):
+
+- A token always names the same message, so the answer is cached in
+  `<user cache dir>/lark-cli/message-links.json` (`~/.cache/lark-cli/` on Linux,
+  `~/Library/Caches/lark-cli/` on macOS; `LARK_MSG_LINK_CACHE` overrides it).
+  A cached link needs no browser at all. The file also remembers each chat's
+  internal id (so `msg link --method copy` skips the chat-list scan) and the
+  browser's DevTools port and resolver tab.
+- The CLI talks to the browser's DevTools port directly (from `browserctrl browsers`,
+  or `LARK_CDP_PORT`) and runs one read-only call in a Messenger tab that is
+  already loaded: its own kept tab first, then any other Messenger tab of the
+  workspace. It never navigates, focuses or closes another tab.
+- Only when no Messenger tab is usable does it open one in the background
+  (browserctrl agent `lark-msg-link`), and it keeps that tab for later runs. That
+  first load costs 5 to 40 s: Lark's web client can take that long to answer its
+  first call. Opening or reloading a Messenger tab can put the workspace's other
+  Messenger tabs into "degraded" mode, so a degraded kept tab is reloaded only when
+  no other tab is ready.
+- A signed-out session fails at once with a message naming the browser and the
+  sign-in page.
+- When the DevTools port cannot be reached, it falls back to browserctrl alone
+  (open a temporary tab, evaluate, close it).
+- The message is then found with one Open API call in a few seconds of history
+  around its create time, matched by exact position; if that misses it pages
+  back through the chat as before.
+- `LARK_MSG_LINK_TRACE=1` prints a timed trace of these steps on stderr.
 
 If `msg get <url>` fails with `unknown flag: --browser`, or with an
 `unexpected non-JSON response (HTTP 404)` error (older builds said
@@ -358,7 +384,7 @@ Settings, in precedence order: command flags; `LARK_MSG_LINK_BROWSER` and
 `message_links.workspace_url` in the existing CLI config. `BROWSERCTRL_BROWSER`
 is also accepted as the final browser fallback.
 
-With a workspace URL, no existing Messenger tab is required: the temporary tab
+With a workspace URL, no existing Messenger tab is required: the resolver tab
 uses the browser's existing login cookies. Without one, the CLI discovers the
 workspace from the browser's open tabs: any tab on a tenant workspace host
 (`<team>.larksuite.com`, `<team>.sg.larksuite.com`, `<team>.feishu.cn`) counts,
