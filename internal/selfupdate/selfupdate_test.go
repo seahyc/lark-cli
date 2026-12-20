@@ -269,3 +269,21 @@ func TestStateOmitsUnsetTimes(t *testing.T) {
 		t.Fatalf("unset times serialised: %s", b)
 	}
 }
+
+func TestRollbackCopyNeverUpdates(t *testing.T) {
+	if !autoUpdatable("/home/x/.local/bin/lark") || autoUpdatable("/home/x/.local/bin/lark.prev") || autoUpdatable("/tmp/lark-old") {
+		t.Fatal("autoUpdatable")
+	}
+	gh := newFakeGitHub(t, "0.15.0", fakeBinary("0.15.0"))
+	u := installed(t, gh, "0.14.0")
+	prev := u.Exe + ".prev"
+	os.Rename(u.Exe, prev)
+	u.Exe = prev
+	rel, _ := u.Latest(context.Background(), "")
+	if _, err := u.Install(context.Background(), rel); err == nil || !strings.Contains(err.Error(), "rollback copy") {
+		t.Fatalf("updated the rollback copy: %v", err)
+	}
+	if b, _ := os.ReadFile(prev); !bytes.Contains(b, []byte("lark 0.14.0")) {
+		t.Fatal("rollback copy changed")
+	}
+}

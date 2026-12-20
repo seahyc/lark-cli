@@ -124,7 +124,7 @@ func Auto(current, configValue string, args []string, stderr io.Writer) {
 		return
 	}
 	u, err := New(current)
-	if err != nil {
+	if err != nil || !autoUpdatable(u.Exe) {
 		return
 	}
 	path, err := StatePath(u.Exe)
@@ -223,4 +223,11 @@ func versionLess(a, b string) bool {
 	va, ok1 := ParseVersion(a)
 	vb, ok2 := ParseVersion(b)
 	return ok1 && ok2 && va.Less(vb)
+}
+
+// autoUpdatable reports whether the automatic check may run for this binary.
+// Only the installed "lark" updates itself: running the rollback copy
+// (lark.prev) or any other renamed copy must never replace it.
+func autoUpdatable(exe string) bool {
+	return filepath.Base(exe) == "lark"
 }
