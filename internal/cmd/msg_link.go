@@ -418,6 +418,9 @@ func findLinkedMessage(client linkedMessageReader, target messageLinkTarget) (*a
 }
 
 func messageFromURL(ctx context.Context, client linkedMessageReader, raw string) (*api.Message, error) {
+	if target, ok := positionLinkTarget(raw); ok {
+		return findLinkedMessage(client, target)
+	}
 	target, err := resolveMessageURL(ctx, raw)
 	if err != nil {
 		return nil, err

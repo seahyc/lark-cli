@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 
@@ -147,20 +148,66 @@ func createMessageLink(ctx context.Context, plan messageLinkPlan) (string, error
 	return validMessageLinkURL(response.URL)
 }
 
-var msgLinkChatID, msgLinkInternalChatID string
+// positionMessageLink builds the applink that opens a chat at a message's
+// position. Lark's client handles /client/chat/open with openChatId and
+// position (it maps the open chat id to the internal one itself), so this link
+// needs only Open API data: no browser session, and it works for any chat the
+// reader belongs to. A thread reply's link opens the chat at the thread root.
+func positionMessageLink(chatID string, position int64) (string, error) {
+	if !strings.HasPrefix(chatID, "oc_") {
+		return "", fmt.Errorf("message has no open chat id (got %q)", chatID)
+	}
+	if position <= 0 {
+		return "", fmt.Errorf("message has no usable chat position")
+	}
+	q := url.Values{}
+	q.Set("openChatId", chatID)
+	q.Set("position", strconv.FormatInt(position, 10))
+	return "https://applink.larksuite.com/client/chat/open?" + q.Encode(), nil
+}
+
+// positionLinkTarget recognises a position link (see positionMessageLink) so
+// it can be read back through the Open API without a browser.
+func positionLinkTarget(raw string) (messageLinkTarget, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Path != "/client/chat/open" || u.Query().Get("chatId") != "" || !strings.HasPrefix(u.Query().Get("openChatId"), "oc_") {
+		return messageLinkTarget{}, false
+	}
+	t, err := messageTargetFromJump(raw)
+	if err != nil {
+		return messageLinkTarget{}, false
+	}
+	return t, true
+}
+
+var msgLinkChatID, msgLinkInternalChatID, msgLinkMethod string
 
 var msgLinkCmd = &cobra.Command{
 	Use:   "link <message-id>",
 	Short: "Create a shareable link for a message (same as Copy link in the web client)",
-	Long: `Create the applink URL the web client's "Copy link" produces for a message.
-Works for chat messages and thread replies. A link to a thread reply opens the
-thread (root plus replies inline), as Lark's own Copy link does; "lark msg get"
-on such a link returns the thread root. Lark has no public API for this, so
-the link is created from a background tab using the signed-in Lark web session.
-The message's chat must appear in the Messenger chat list (recent chats).
+	Long: `Create a shareable applink for a message.
+
+Methods (--method):
+  copy      The token link the web client's "Copy link" produces
+            (applink.larksuite.com/client/message/link/open?token=...). Lark has
+            no public API for this, so it is created from a background tab
+            using the signed-in Lark web session, and the message's chat must
+            appear in the Messenger chat list (recent chats).
+  position  A chat link at the message's position
+            (applink.larksuite.com/client/chat/open?openChatId=oc_...&position=N),
+            built from the Open API alone: no browser, any chat you can read.
+            Lark opens the chat scrolled to that message. For a thread reply it
+            opens the chat at the thread root.
+  auto      copy, falling back to position (with a note on stderr) when the
+            browser route fails. Default.
+
+A copy link to a thread reply opens the thread (root plus replies inline), as
+Lark's own Copy link does; "lark msg get" on such a link returns the thread
+root. "lark msg get" reads both kinds of link back; position links need no browser.
 
 Examples:
   lark msg link om_xxx
+  lark msg link om_xxx --method position
   lark msg link om_xxx --chat-id oc_yyy --browser dia --workspace-url https://team.larksuite.com
   lark msg get "$(lark msg link om_xxx)" --format text`,
 	Args: cobra.ExactArgs(1),
@@ -172,16 +219,39 @@ Examples:
 		if msgLinkChatID != "" && !strings.HasPrefix(msgLinkChatID, "oc_") {
 			output.Fatalf("VALIDATION_ERROR", "--chat-id must start with oc_")
 		}
-		plan, _, err := planMessageLink(api.NewClient(), id, msgLinkChatID)
+		switch msgLinkMethod {
+		case "auto", "copy", "position":
+		default:
+			output.Fatalf("VALIDATION_ERROR", "--method must be auto, copy or position")
+		}
+		plan, m, err := planMessageLink(api.NewClient(), id, msgLinkChatID)
 		if err != nil {
 			output.Fatal("API_ERROR", err)
+			return
+		}
+		position := func() string {
+			link, err := positionMessageLink(m.ChatID, plan.Position)
+			if err != nil {
+				output.Fatal("LINK_CREATION_ERROR", err)
+			}
+			if plan.Thread {
+				fmt.Fprintln(os.Stderr, "lark: note: position links open the chat at the thread root, not the reply")
+			}
+			return link
+		}
+		if msgLinkMethod == "position" {
+			fmt.Println(position())
 			return
 		}
 		plan.InternalChat = msgLinkInternalChatID
 		link, err := createMessageLink(cmd.Context(), *plan)
 		if err != nil {
-			output.Fatal("LINK_CREATION_ERROR", err)
-			return
+			if msgLinkMethod == "copy" {
+				output.Fatal("LINK_CREATION_ERROR", fmt.Errorf("%w (--method position builds a link without the browser)", err))
+				return
+			}
+			fmt.Fprintf(os.Stderr, "lark: copy link unavailable (%v); using a position link\n", err)
+			link = position()
 		}
 		fmt.Println(link)
 	},
@@ -189,6 +259,7 @@ Examples:
 
 func init() {
 	msgLinkCmd.Flags().StringVar(&msgLinkChatID, "chat-id", "", "Expected chat (oc_...); fails if the message belongs to another chat")
+	msgLinkCmd.Flags().StringVar(&msgLinkMethod, "method", "auto", "Link kind: auto (copy, else position), copy (browser Copy-link token) or position (no browser)")
 	msgLinkCmd.Flags().StringVar(&msgLinkInternalChatID, "internal-chat-id", "", "Numeric Lark chat id to use when the chat is not in the Messenger feed")
 	msgCmd.AddCommand(msgLinkCmd)
 }

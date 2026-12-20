@@ -10,6 +10,7 @@ Access and manage Lark Bitable (database) content via the `lark` CLI.
 - Batch create and batch delete records for bulk edits
 - Search records with filter/sort expressions (advanced query)
 - Accept raw app tokens OR full Bitable URLs (`https://xxx.larksuite.com/base/<token>`)
+- Fill and submit Base forms (form views): list a form's questions, validate answers, dry-run, submit
 
 ## 🚀 Quick Reference
 
@@ -52,6 +53,13 @@ lark bitable record search --app-token <t> --table-id <tbl> \
   --limit 20
 ```
 
+**Forms (fill a Base form, e.g. a request form a bot posts cards from):**
+```bash
+lark bitable form list <app_token_or_url>
+lark bitable form fields <app_token_or_url> [--table tbl] [--form vew]
+lark bitable form submit <app_token_or_url> --dry-run --field "Question=Value" ...
+```
+
 ## Commands Reference
 
 ### Read
@@ -77,15 +85,19 @@ Output: `{ "app_token": "...", "table_id": "...", "fields": [ {field_id, field_n
 Field type numbers (from Lark):
 | # | Type | # | Type |
 |---|---|---|---|
-| 1 | text | 13 | phone |
-| 2 | number | 15 | url |
-| 3 | single_select | 17 | attachment |
-| 4 | multi_select | 18 | link (linked record) |
-| 5 | date | 19 | lookup |
-| 7 | checkbox | 20 | formula |
-| 11 | person | 21 | duplex_link |
+| 1 | text | 18 | link (linked record) |
+| 2 | number | 19 | lookup |
+| 3 | single_select | 20 | formula |
+| 4 | multi_select | 21 | duplex_link |
+| 5 | date | 22 | location |
+| 7 | checkbox | 23 | group |
+| 11 | person | 1001 / 1002 | created_time / modified_time |
+| 13 | phone | 1003 / 1004 | created_user / modified_user |
+| 15 | url | 1005 | auto_number |
+| 17 | attachment | 3001 | button |
 
-See the Lark docs for the full type table.
+Before v0.14.0 the CLI mislabelled 1001-1005 (for example `created_user` for a
+created-time field) and printed 1005 as `unknown`.
 
 #### List Records
 ```bash
@@ -155,6 +167,76 @@ Flags:
 - `--field`: Field names to return (repeatable) — narrows the result payload
 - `--view`: View ID
 - `--limit`: Maximum records
+
+## Forms
+
+A Lark Base form is a **form view** of a table. Each submission becomes a
+record, and Base automations act on it. A common one posts a card to a chat:
+the card's footer reads "From Form" (Chinese clients show "来自 Form") and links
+to `/base/<app_token>?ccm_open_type=im_card_automation_link`. That link names the
+Base to pass to these commands. Other kinds of Lark form are handled elsewhere:
+approval forms are in [approval.md](approval.md), and a form inside a message
+card is answered through the card.
+
+```bash
+lark bitable form list <base>                       # form views: table_id, form_id, form_name
+lark bitable form fields <base> [--table] [--form]  # questions + types, options, required, accepts
+lark bitable form submit <base> [--table] [--form] \
+  --field "Question=Value" ... [--values-json '{...}'] [--dry-run]
+```
+
+`<base>` is an app token or a Base URL. In a URL, `table=` and `view=` pick the
+table and form. A Base with a single form view needs neither. A shared form
+link (`/share/base/shrl...`) does not name the Base, so it is refused.
+
+**Answers.** Use `--field "Question=Value"`, keyed by question title, field name
+or field id; case, extra spaces and a trailing colon are ignored. Repeat a
+question to give several values (multi-select, multi-person). `--values-json`
+takes the same answers as a JSON object (arrays for several values, raw JSON
+for attachment, link and location fields).
+
+| Field type | Value |
+|---|---|
+| text, phone | string |
+| number | `3.5` |
+| single / multi select | an option name (case-insensitive); anything else fails and lists the options |
+| person | `me`, an email, an `ou_` open_id, or an exact name that matches one person |
+| date | ISO 8601 (`2026-12-21`, `2026-12-21T15:04`, local time zone) or Unix ms |
+| checkbox | `true` / `false` |
+| url | a URL (stored as `{link, text}`) |
+
+The CLI checks answers the way the form does before it writes anything. Every
+required visible question must be answered, select answers must be options,
+people must resolve, and hidden or read-only (auto-filled) fields are refused.
+All problems are reported together.
+
+**Always dry-run first.** `--dry-run` makes only read calls (form, fields,
+contact lookups). It prints the resolved answers, with each person's name, and
+the exact request it would send:
+
+```bash
+lark bitable form submit EuqDbHsh4aCb2cs0082lX6L9g6g --dry-run \
+  --field Project=DST --field "Release Request From=me" \
+  --field "Assigned To=yayo@glints.com" \
+  --field "Gitlab Diff Link=https://gitlab.glints.com/glints/glints-dst/-/compare/A...B" \
+  --field "Migration Type=No Migration Required"
+# -> {"dry_run": true, "form": {...}, "answers": [...],
+#     "request": {"method": "POST", "path": "/open-apis/bitable/v1/apps/<app>/tables/<tbl>/records",
+#                 "body": {"fields": {...}}}, "note": "nothing was sent; ..."}
+```
+
+**Submitting.** Run the same command without `--dry-run`. It creates the record as
+the signed-in user (that user shows as the creator) and prints
+`{"submitted": true, "record_id": ...}`. Lark has no "submit form" Open API, so the
+CLI writes the record directly. Automations that run when a record is added (such
+as the release-request card) behave as they do for a form submission. A submission
+is a real request to people: show the dry run to the requester and get a yes first.
+To find the card the automation posted, read the chat (`lark msg history --chat-id
+oc_...`), then `lark msg link om_...` to share it.
+
+Known form: Platform-Engineering "Please Make a New Release" = Base
+`EuqDbHsh4aCb2cs0082lX6L9g6g`, table `tbl7hPIXM5amBhcW`, form `vewvZKZA2o`; the card
+lands in chat `oc_dd317279db74d215249cc82b29843759`.
 
 ## Extracting IDs from URLs
 
