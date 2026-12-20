@@ -41,7 +41,8 @@ lark msg history --chat-id oc_12345 --limit 10
 lark msg search "incident" --chat-id oc_xxx --limit 20
 lark msg forward --message-id om_xxx --to oc_yyy
 lark msg merge-forward --message-ids om_a,om_b,om_c --to oc_yyy
-lark msg link om_xxx                                          # shareable applink, same as web "Copy link"
+lark msg link om_xxx                                          # shareable applink (Copy link; falls back to a position link)
+lark msg link om_xxx --method position                        # browser-free applink to the message's position
 ```
 
 **Edit / recall / react:**
@@ -391,12 +392,29 @@ changes. Unsupported thread-position/multi-message links, denied access, and
 messages beyond the bounded 10,000-message history scan fail explicitly. A
 message without a thread can still be read with `msg get`.
 
-### Create a message link (Copy link)
+### Create a message link
 
 ```bash
-lark msg link om_xxx
+lark msg link om_xxx                       # --method auto (default): copy link, else position link
+lark msg link om_xxx --method position     # no browser; works for any chat you can read
+lark msg link om_xxx --method copy         # copy link only; fail rather than fall back
 lark msg link om_xxx --chat-id oc_yyy --browser dia --workspace-url https://your-team.larksuite.com
 ```
+
+**Position link** (`--method position`):
+`https://applink.larksuite.com/client/chat/open?openChatId=oc_...&position=N`, built
+from the message's chat id and `message_position` in the Open API. It needs no
+browser and no recent-chats entry. Lark's client resolves `openChatId` itself and
+opens the chat scrolled to that message (checked in the web client on 21 Dec 2026).
+Anyone in the chat can open it. For a thread reply it opens the chat at the thread
+root (a note goes to stderr). `msg get <position link>` reads the message back
+through the Open API without a browser.
+
+**auto** (default) tries the copy link and, when the browser route fails, prints a
+position link with a note on stderr giving the reason. The usual cause is
+"chat not found among N Messenger feed chats". Stdout is always just the link.
+
+**Copy link** (`--method copy`):
 
 Prints `https://applink.larksuite.com/client/message/link/open?token=...`, the same
 URL the web client's "Copy link" produces. The public Open API has no way to build

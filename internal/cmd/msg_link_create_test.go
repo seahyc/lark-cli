@@ -116,3 +116,30 @@ esac
 		t.Fatal("must not activate or steal a tab")
 	}
 }
+
+func TestPositionMessageLink(t *testing.T) {
+	link, err := positionMessageLink("oc_dd31", 1617)
+	if err != nil || link != "https://applink.larksuite.com/client/chat/open?openChatId=oc_dd31&position=1617" {
+		t.Fatalf("%s %v", link, err)
+	}
+	if _, err := positionMessageLink("7000123", 5); err == nil {
+		t.Fatal("accepted an internal chat id")
+	}
+	if _, err := positionMessageLink("oc_x", 0); err == nil {
+		t.Fatal("accepted position 0")
+	}
+	target, ok := positionLinkTarget(link)
+	if !ok || target.ChatID != "oc_dd31" || target.Position != "1617" {
+		t.Fatalf("round trip: %+v %v", target, ok)
+	}
+	for _, bad := range []string{
+		"https://applink.larksuite.com/client/chat/open?chatId=7000123&position=5",
+		"https://evil.example.com/client/chat/open?openChatId=oc_x&position=5",
+		"https://applink.larksuite.com/client/chat/open?openChatId=oc_x",
+		"https://applink.larksuite.com/client/message/link/open?token=abc",
+	} {
+		if _, ok := positionLinkTarget(bad); ok {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}

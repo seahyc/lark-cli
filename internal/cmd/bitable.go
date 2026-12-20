@@ -208,23 +208,27 @@ func bitableFieldTypeToString(fieldType int) string {
 	case 18:
 		return "link"
 	case 19:
-		return "formula"
+		return "lookup"
 	case 20:
-		return "duplex_link"
+		return "formula"
 	case 21:
-		return "location"
+		return "duplex_link"
 	case 22:
-		return "group"
+		return "location"
 	case 23:
-		return "created_time"
+		return "group"
 	case 1001:
-		return "created_user"
+		return "created_time"
 	case 1002:
 		return "modified_time"
 	case 1003:
-		return "modified_user"
+		return "created_user"
 	case 1004:
+		return "modified_user"
+	case 1005:
 		return "auto_number"
+	case 3001:
+		return "button"
 	default:
 		return "unknown"
 	}

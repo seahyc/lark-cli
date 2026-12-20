@@ -1,6 +1,6 @@
 ---
 name: lark
-description: Work in Lark (Feishu) with the `lark` CLI - messages and group chats, docs, sheets, Bitable bases, calendar and meetings, email, tasks, approvals, attendance, contacts, minutes and transcripts, slides, event subscriptions, and raw Open API calls. Use whenever the user mentions Lark or Feishu, a Lark link, or a colleague's message, doc, sheet, meeting or task there.
+description: Work in Lark (Feishu) with the `lark` CLI - messages and group chats, docs, sheets, Bitable bases and Base forms, calendar and meetings, email, tasks, approvals, attendance, contacts, minutes and transcripts, slides, event subscriptions, and raw Open API calls. Use whenever the user mentions Lark or Feishu, a Lark link, or a colleague's message, doc, sheet, meeting or task there.
 ---
 
 # Lark
@@ -23,7 +23,7 @@ Everything goes through the `lark` CLI. Find the area below, read its reference,
 | api | Execute raw HTTP requests against any Lark Open API endpoint via the `lark api` passthrough | [references/api.md](references/api.md) |
 | approval | Manage Lark approval workflows - list pending tasks, view instance details, approve/reject/transfer tasks, cancel instances, cc additional users | [references/approval.md](references/approval.md) |
 | attendance | Query Lark Attendance check-in records from the CLI - list clock-in/out tasks for the current user or a teammate over a date range | [references/attendance.md](references/attendance.md) |
-| bitable | Full CRUD over Lark Bitable (multi-dimensional databases) - create Bitables, manage tables/fields, read/write/search records, and do batch operations | [references/bitable.md](references/bitable.md) |
+| bitable | Full CRUD over Lark Bitable (multi-dimensional databases) - create Bitables, manage tables/fields, read/write/search records, batch operations, and fill/submit Base forms (form views, e.g. request forms whose cards a bot posts "From Form") with dry-run | [references/bitable.md](references/bitable.md) |
 | calendar | Manage Lark calendar - view schedule, create/update/delete events, check availability, find meeting slots, RSVP to invitations | [references/calendar.md](references/calendar.md) |
 | contacts | Look up employee information via Lark - find colleagues by ID, list department members, search users by name, search departments | [references/contacts.md](references/contacts.md) |
 | docs | Read and write Lark documents - get content as markdown or blocks, create new documents, append content (text, headings, lists, code), download images, list folders | [references/docs.md](references/docs.md) |

@@ -1899,10 +1899,25 @@ type BitableTable struct {
 
 // BitableField represents a field (column) in a Bitable table
 type BitableField struct {
-	FieldID   string `json:"field_id"`
-	FieldName string `json:"field_name"`
-	Type      int    `json:"type"`
-	IsPrimary bool   `json:"is_primary,omitempty"`
+	FieldID   string                `json:"field_id"`
+	FieldName string                `json:"field_name"`
+	Type      int                   `json:"type"`
+	UIType    string                `json:"ui_type,omitempty"`
+	IsPrimary bool                  `json:"is_primary,omitempty"`
+	Property  *BitableFieldProperty `json:"property,omitempty"`
+}
+
+// BitableFieldProperty holds the parts of a field's property that form
+// validation needs: select options and whether a person field takes several.
+type BitableFieldProperty struct {
+	Options  []BitableFieldOption `json:"options,omitempty"`
+	Multiple *bool                `json:"multiple,omitempty"`
+}
+
+// BitableFieldOption is one option of a select field.
+type BitableFieldOption struct {
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name"`
 }
 
 // BitableRecord represents a record (row) in a Bitable table

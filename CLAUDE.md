@@ -80,6 +80,7 @@ See `USAGE.md` for full CLI documentation. Main commands:
 - `msg resource` - Download message attachments
 - `msg send` - Send messages to users or chats
 - `msg recall` - Recall/delete a message
+- `msg link <om_id>` - Shareable applink (`--method auto|copy|position`; position needs no browser)
 - `msg react` - Add/list/remove reactions
 - `chat search` - Find chats and groups
 
@@ -116,6 +117,7 @@ See `USAGE.md` for full CLI documentation. Main commands:
 - `bitable tables <app_token>` - List tables in a Bitable
 - `bitable fields <app_token> <table_id>` - List fields in a table
 - `bitable records <app_token> <table_id>` - List records
+- `bitable form list|fields|submit <base>` - Base forms: list form views, show questions, submit answers (`--dry-run` validates and prints the request)
 
 ### Tasks (`task`)
 - `task list` - List your tasks (incomplete by default)
