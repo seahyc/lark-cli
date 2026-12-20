@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -263,24 +264,57 @@ func browserctrlEnv() []string {
 	return append(env, "BROWSERCTRL_REDACT=0")
 }
 
-// evalInMessengerTab opens a dedicated background Messenger tab in the selected
-// browser, evaluates the script built for the workspace origin, and always closes
-// the tab. It never focuses or raises the tab. The script must return a string.
-func evalInMessengerTab(ctx context.Context, buildScript func(origin string) string) ([]byte, error) {
-	var err error
-	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
-	defer cancel()
-	agent := fmt.Sprintf("lark-msg-link-%d", os.Getpid())
+// linkBrowser is the browser chosen for message links: flag, env, config, BROWSERCTRL_BROWSER, then the
+// system default.
+func linkBrowser(ctx context.Context) (string, error) {
 	browser := firstLinkSetting(msgLinkBrowser, os.Getenv("LARK_MSG_LINK_BROWSER"), config.Get().MessageLinks.Browser, os.Getenv("BROWSERCTRL_BROWSER"))
 	if browser == "" {
-		browser, err = systemDefaultLinkBrowser(ctx)
+		var err error
+		if browser, err = systemDefaultLinkBrowser(ctx); err != nil {
+			return "", err
+		}
 	}
+	if !supportedLinkBrowser(browser) {
+		return "", fmt.Errorf("default/selected browser %q is not supported for background resolution; use --browser with a browserctrl-enabled Chromium browser", browser)
+	}
+	return browser, nil
+}
+
+func linkConfigWorkspace() string { return config.Get().MessageLinks.WorkspaceURL }
+
+// cacheDiscoveredWorkspace stores an origin seen on a Messenger tab; it never overwrites a value or fails the command.
+func cacheDiscoveredWorkspace(origin string) {
+	wrote, werr := config.SetFileValueIfUnset("message_links.workspace_url", origin)
+	if werr != nil {
+		fmt.Fprintf(os.Stderr, "lark: warning: could not cache message_links.workspace_url=%s: %v\n", origin, werr)
+	} else if wrote {
+		fmt.Fprintf(os.Stderr, "lark: cached message_links.workspace_url=%s (change with: lark config set message_links.workspace_url <url>)\n", origin)
+	}
+}
+
+// evalInMessengerTab evaluates the script built for the workspace origin in a signed-in Messenger tab of the
+// selected browser. It never focuses or raises a tab. The script must return a string. It first tries the
+// browser's DevTools port directly (a kept or already-open Messenger tab, see devtoolsEvalInMessenger), and falls
+// back to browserctrl alone when that port cannot be reached.
+func evalInMessengerTab(ctx context.Context, buildScript func(origin string) string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	defer cancel()
+	browser, err := linkBrowser(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if !supportedLinkBrowser(browser) {
-		return nil, fmt.Errorf("default/selected browser %q is not supported for background resolution; use --browser with a browserctrl-enabled Chromium browser", browser)
+	out, err := devtoolsEvalInMessenger(ctx, browser, buildScript)
+	if !errors.Is(err, errNoDevTools) {
+		return out, err
 	}
+	return browserctrlEvalInMessenger(ctx, browser, buildScript)
+}
+
+// browserctrlEvalInMessenger opens a dedicated background Messenger tab through browserctrl, evaluates the script
+// there, and always closes the tab.
+func browserctrlEvalInMessenger(ctx context.Context, browser string, buildScript func(origin string) string) ([]byte, error) {
+	var err error
+	agent := fmt.Sprintf("lark-msg-link-%d", os.Getpid())
 	run := func(args ...string) ([]byte, error) {
 		args = append([]string{"--browser", browser, "--agent-id", agent}, args...)
 		c := exec.CommandContext(ctx, "browserctrl", args...)
@@ -328,7 +362,9 @@ func evalInMessengerTab(ctx context.Context, buildScript func(origin string) str
 	if origin == "" {
 		return nil, fmt.Errorf("no Lark workspace found in the browser tabs; run `lark config set message_links.workspace_url https://<team>.larksuite.com`, or pass --workspace-url, or set LARK_MSG_LINK_WORKSPACE_URL, or open any signed-in Lark tab in the selected browser")
 	}
-	b, err := run("open", origin, "--id")
+	// The web client keeps loading long after it is usable, so do not wait for the load event; the script waits
+	// for the client's transport itself.
+	b, err := run("open", origin, "--id", "--until", "domcontentloaded")
 	if err != nil {
 		return nil, err
 	}
@@ -345,13 +381,7 @@ func evalInMessengerTab(ctx context.Context, buildScript func(origin string) str
 	}()
 	result, err := run("eval", tab, buildScript(origin))
 	if err == nil && discovered {
-		// Cache for next time; never overwrite an existing value, never fail the command.
-		wrote, werr := config.SetFileValueIfUnset("message_links.workspace_url", origin)
-		if werr != nil {
-			fmt.Fprintf(os.Stderr, "lark: warning: could not cache message_links.workspace_url=%s: %v\n", origin, werr)
-		} else if wrote {
-			fmt.Fprintf(os.Stderr, "lark: cached message_links.workspace_url=%s (change with: lark config set message_links.workspace_url <url>)\n", origin)
-		}
+		cacheDiscoveredWorkspace(origin)
 	}
 	return result, err
 }
@@ -360,35 +390,99 @@ func evalInMessengerTab(ctx context.Context, buildScript func(origin string) str
 // workspace and waits for the in-page transport. It evaluates to a statement list.
 func messengerGuardJS(origin string) string {
 	expectedOrigin, _ := json.Marshal(strings.TrimSuffix(origin, "/messenger/"))
-	return `if(location.origin!==` + string(expectedOrigin) + `||!/^\/(next\/)?messenger\/?$/.test(location.pathname))throw Error("Lark Messenger session unavailable");for(let i=0;i<100&&!window.LarkAPI?.transport?.callServerApi;i++)await new Promise(r=>setTimeout(r,100));if(!window.LarkAPI?.transport?.callServerApi)throw Error("Lark session unavailable");`
+	// The wait is bounded by wall time, not by a count of timer ticks: background tabs throttle timers to as
+	// little as one tick a minute.
+	return `if(location.origin!==` + string(expectedOrigin) + `||!/^\/(next\/)?messenger\/?$/.test(location.pathname))throw Error(/accounts|login|passport/.test(location.href)?"Lark web session is signed out":"Lark Messenger session unavailable");for(const t=Date.now()+45000;!window.LarkAPI?.transport?.callServerApi&&Date.now()<t;)await new Promise(r=>setTimeout(r,100));if(!window.LarkAPI?.transport?.callServerApi)throw Error("Lark session unavailable");`
 }
 
-// resolveMessageURL uses only a read operation in a dedicated background tab.
-// The session stays in the browser; only the canonical jump URL is returned.
+// resolvedMessageLink is where a token link points, plus the message's create time when the page could read it.
+type resolvedMessageLink struct {
+	Target   messageLinkTarget
+	CreateMs string
+}
+
+// resolveMessageScript asks Lark where a link token points (a read operation, as opening the link does) and
+// reads the create time of the message at that position, so the Open API lookup can go straight to it.
+func resolveMessageScript(origin, token string) string {
+	t, _ := json.Marshal(token)
+	return `(async()=>{` + messengerGuardJS(origin) + `const call=(c,p)=>LarkAPI.transport.callServerApi(c,p);const r=await call("1151|messages.GetMessageLinkPermissionRequest|messages.GetMessageLinkPermissionResponse",{token:` + string(t) + `});const out={permission:r.data?.permission,url:r.data?.applinkUrl};try{const q=new URL(out.url).searchParams,c=q.get("chatId"),p=q.get("position");if(out.permission===1&&c&&p&&!q.get("threadId")){const m=(await call("43|messages.PullMessagesByPositionsRequest|messages.PullMessagesByPositionsResponse",{chatId:c,positions:[Number(p)]})).data?.messages?.[p];if(m?.createTimeMs)out.createMs=String(m.createTimeMs);}}catch(e){}return JSON.stringify(out);})()`
+}
+
+// resolveMessageURL turns a token link into its chat and position. A token always names the same message, so
+// the answer is cached on disk; otherwise it runs one read operation in a signed-in Messenger tab. The session
+// stays in the browser; only the canonical jump URL is returned.
 func resolveMessageURL(ctx context.Context, raw string) (messageLinkTarget, error) {
+	r, err := resolveMessageLink(ctx, raw)
+	return r.Target, err
+}
+
+func resolveMessageLink(ctx context.Context, raw string) (resolvedMessageLink, error) {
 	u, err := larkMessageURL(raw)
 	if err != nil {
-		return messageLinkTarget{}, err
+		return resolvedMessageLink{}, err
 	}
-	token, _ := json.Marshal(u.Query().Get("token"))
-	b, err := evalInMessengerTab(ctx, func(origin string) string {
-		return `(async()=>{` + messengerGuardJS(origin) + `const r=await LarkAPI.transport.callServerApi("1151|messages.GetMessageLinkPermissionRequest|messages.GetMessageLinkPermissionResponse",{token:` + string(token) + `});return JSON.stringify({permission:r.data?.permission,url:r.data?.applinkUrl});})()`
-	})
+	token := u.Query().Get("token")
+	if e, ok := loadLinkState().Tokens[token]; ok && e.ChatID != "" && e.Position != "" {
+		return resolvedMessageLink{messageLinkTarget{e.ChatID, e.Position}, e.CreateMs}, nil
+	}
+	b, err := evalInMessengerTab(ctx, func(origin string) string { return resolveMessageScript(origin, token) })
 	if err != nil {
-		return messageLinkTarget{}, err
+		return resolvedMessageLink{}, err
 	}
 	var response struct {
 		Permission int    `json:"permission"`
 		URL        string `json:"url"`
+		CreateMs   string `json:"createMs"`
 	}
 	if json.Unmarshal(b, &response) != nil || response.Permission != 1 || response.URL == "" {
-		return messageLinkTarget{}, fmt.Errorf("Lark did not grant access to the linked message")
+		return resolvedMessageLink{}, fmt.Errorf("Lark did not grant access to the linked message")
 	}
-	return messageTargetFromJump(response.URL)
+	target, err := messageTargetFromJump(response.URL)
+	if err != nil {
+		return resolvedMessageLink{}, err
+	}
+	if _, e := strconv.ParseInt(response.CreateMs, 10, 64); e != nil {
+		response.CreateMs = ""
+	}
+	cacheLinkToken(token, target, response.CreateMs)
+	return resolvedMessageLink{target, response.CreateMs}, nil
+}
+
+func cacheLinkToken(token string, target messageLinkTarget, createMs string) {
+	updateLinkState(func(s *linkState) {
+		s.Tokens[token] = linkTokenEntry{ChatID: target.ChatID, Position: target.Position, CreateMs: createMs, At: time.Now()}
+	})
 }
 
 type linkedMessageReader interface {
 	ListMessagesAsUser(string, string, *api.ListMessagesOptions) ([]api.Message, bool, string, error)
+}
+
+// findLinkedMessageNear looks for the message in a few seconds of history around its create time: one Open API
+// call instead of paging back through the whole chat. The position match is still exact; when the window misses
+// (or the time is unknown) it pages through the history as before.
+func findLinkedMessageNear(client linkedMessageReader, target messageLinkTarget, createMs string) (*api.Message, error) {
+	if ms, err := strconv.ParseInt(createMs, 10, 64); err == nil && ms > 0 {
+		sec := ms / 1000
+		page := ""
+		for i := 0; i < 4; i++ {
+			messages, more, next, err := client.ListMessagesAsUser("chat", target.ChatID, &api.ListMessagesOptions{PageSize: 50, PageToken: page, SortType: "ByCreateTimeDesc", StartTime: strconv.FormatInt(sec-2, 10), EndTime: strconv.FormatInt(sec+2, 10)})
+			if err != nil {
+				break
+			}
+			for _, m := range messages {
+				if m.MessagePosition == target.Position {
+					result := m
+					return &result, nil
+				}
+			}
+			if !more || next == "" || next == page {
+				break
+			}
+			page = next
+		}
+	}
+	return findLinkedMessage(client, target)
 }
 
 func findLinkedMessage(client linkedMessageReader, target messageLinkTarget) (*api.Message, error) {
@@ -421,9 +515,16 @@ func messageFromURL(ctx context.Context, client linkedMessageReader, raw string)
 	if target, ok := positionLinkTarget(raw); ok {
 		return findLinkedMessage(client, target)
 	}
-	target, err := resolveMessageURL(ctx, raw)
+	r, err := resolveMessageLink(ctx, raw)
 	if err != nil {
 		return nil, err
 	}
-	return findLinkedMessage(client, target)
+	traceLink("link points at chat %s position %s", r.Target.ChatID, r.Target.Position)
+	m, err := findLinkedMessageNear(client, r.Target, r.CreateMs)
+	traceLink("Open API lookup done (err %v)", err)
+	if err == nil && strings.HasPrefix(m.ChatID, "oc_") && r.Target.ChatID != "" && !strings.HasPrefix(r.Target.ChatID, "oc_") {
+		// Remember the internal id of this chat: creating a copy link for it then needs no chat-list scan.
+		updateLinkState(func(s *linkState) { s.Chats[m.ChatID] = r.Target.ChatID })
+	}
+	return m, err
 }

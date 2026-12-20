@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -26,6 +27,7 @@ type messageLinkPlan struct {
 	ThreadPos    int64  `json:"threadPos"`    // position inside the thread (thread replies only)
 	MessageMs    string `json:"messageMs"`    // create time of the target message in ms
 	InternalChat string `json:"internalChat"` // optional internal chat id override
+	HintChat     string `json:"hintChat"`     // internal chat id remembered from an earlier run; tried first, then the feed
 }
 
 type messageLinkReader interface {
@@ -112,7 +114,7 @@ const scroller=()=>{let s=document.querySelector("[data-feed-id]");while(s&&!(s.
 const tried=new Set();let chatId,anchor,idle=0;
 const deadline=Date.now()+20000;
 while(!chatId&&Date.now()<deadline){
-const fresh=(P.internalChat?[P.internalChat]:feed()).filter(c=>!tried.has(c));
+const fresh=(P.internalChat?[P.internalChat]:[...(P.hintChat?[P.hintChat]:[]),...feed()]).filter(c=>!tried.has(c));
 for(const c of fresh){tried.add(c);try{const r=await call("43|messages.PullMessagesByPositionsRequest|messages.PullMessagesByPositionsResponse",{chatId:c,positions:[P.position]});const m=r.data?.messages?.[String(P.position)];if(m&&m.createTimeMs===P.anchorMs){chatId=c;anchor=m;break;}}catch(e){}}
 if(chatId||P.internalChat)break;
 if(fresh.length||!tried.size)idle=0;else if(++idle>=8)break;
@@ -123,7 +125,7 @@ let from=1,fromId=chatId,copied=anchor.id;
 if(P.thread){const r=await call("8109|thread.PullThreadMessagesByPositionsRequest|thread.PullThreadMessagesByPositionsResponse",{threadId:anchor.id,positions:[P.threadPos]});const m=r.data?.messages?.[String(P.threadPos)];if(!m||m.createTimeMs!==P.messageMs)throw Error("thread message not found");from=3;fromId=anchor.id;copied=m.id;}
 else if(anchor.createTimeMs!==P.messageMs)throw Error("message mismatch");
 const r=await call("1150|messages.PutMessageLinkRequest|messages.PutMessageLinkResponse",{fromId:fromId,from:from,copiedId:[copied]});
-return JSON.stringify({url:r.data?.tokenUrl});})()`
+return JSON.stringify({url:r.data?.tokenUrl,chatId:chatId});})()`
 }
 
 func validMessageLinkURL(raw string) (string, error) {
@@ -134,18 +136,39 @@ func validMessageLinkURL(raw string) (string, error) {
 	return u.Scheme + "://" + u.Host + u.Path + "?token=" + url.QueryEscape(u.Query().Get("token")), nil
 }
 
-func createMessageLink(ctx context.Context, plan messageLinkPlan) (string, error) {
+// createMessageLink creates a copy link. openChatID (oc_..., may be empty) keys the remembered internal chat id,
+// and a new link for a chat message is cached, so reading it back needs no browser.
+func createMessageLink(ctx context.Context, plan messageLinkPlan, openChatID string) (string, error) {
+	if plan.InternalChat == "" && openChatID != "" {
+		plan.HintChat = loadLinkState().Chats[openChatID]
+	}
 	b, err := evalInMessengerTab(ctx, func(origin string) string { return createMessageLinkScript(origin, plan) })
 	if err != nil {
 		return "", err
 	}
 	var response struct {
-		URL string `json:"url"`
+		URL    string `json:"url"`
+		ChatID string `json:"chatId"`
 	}
 	if json.Unmarshal(b, &response) != nil || response.URL == "" {
 		return "", fmt.Errorf("Lark did not return a message link")
 	}
-	return validMessageLinkURL(response.URL)
+	link, err := validMessageLinkURL(response.URL)
+	if err != nil {
+		return "", err
+	}
+	if response.ChatID != "" {
+		u, _ := larkMessageURL(link)
+		updateLinkState(func(s *linkState) {
+			if openChatID != "" {
+				s.Chats[openChatID] = response.ChatID
+			}
+			if !plan.Thread && u != nil {
+				s.Tokens[u.Query().Get("token")] = linkTokenEntry{ChatID: response.ChatID, Position: strconv.FormatInt(plan.Position, 10), CreateMs: plan.MessageMs, At: time.Now()}
+			}
+		})
+	}
+	return link, nil
 }
 
 // positionMessageLink builds the applink that opens a chat at a message's
@@ -244,7 +267,7 @@ Examples:
 			return
 		}
 		plan.InternalChat = msgLinkInternalChatID
-		link, err := createMessageLink(cmd.Context(), *plan)
+		link, err := createMessageLink(cmd.Context(), *plan, m.ChatID)
 		if err != nil {
 			if msgLinkMethod == "copy" {
 				output.Fatal("LINK_CREATION_ERROR", fmt.Errorf("%w (--method position builds a link without the browser)", err))
