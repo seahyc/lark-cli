@@ -307,6 +307,9 @@ func (u *Updater) PrevPath() string { return u.Exe + ".prev" }
 // swap writes bin beside the running binary, checks it runs, keeps the old
 // binary as <exe>.prev and renames the new one into place.
 func (u *Updater) swap(ctx context.Context, bin []byte, version string) error {
+	if strings.HasSuffix(u.Exe, ".prev") {
+		return fmt.Errorf("%s is the rollback copy; run the update from the installed lark binary", u.Exe)
+	}
 	dir := filepath.Dir(u.Exe)
 	tmp, err := os.CreateTemp(dir, ".lark-update-*")
 	if err != nil {
