@@ -449,8 +449,10 @@ Files over Lark's IM limit (30 MiB per file, 10 MiB per image) fail with
 # Bold and italic
 ./lark msg send --to oc_xxxx --text "**Status:** *Green*"
 
-# Mention users with @{open_id}
+# Mention users with @{open_id}, @{email} or @{Display Name}
+# (emails and names are resolved to open_ids; unresolved mentions stop the send)
 ./lark msg send --to oc_xxxx --text "Please review @{ou_user1}"
+./lark msg send --to oc_xxxx --text "Please review @{omar@glints.com}"
 
 # With link
 ./lark msg send --to ou_xxxx --text "Check this out [Our Docs](https://docs.example.com)"

@@ -641,7 +641,7 @@ Returns a shareable join link for the chat.
 ## Tips
 
 - Use `\n` for line breaks and `\t` for indentation in `--text`
-- Use `@{ou_xxx}` to mention users in group chats
+- Use `@{ou_xxx}`, `@{person@company.com}` or `@{Display Name}` to mention users in group chats (`msg send` and `msg edit`). Emails and names are resolved to open_ids first; a mention that cannot be resolved, or a name matching several people, fails before anything is sent. `--dry-run` shows each resolution under `message.mentions`. An unresolved token used to be sent as an empty mention that notified nobody
 - Use `{{image}}` in text to place images in order
 - Chat IDs start with `oc_`; thread IDs start with `thread_` or `omt_`; message IDs start with `om_`
 - The CLI auto-detects recipient type; override with `--to-type` if needed
