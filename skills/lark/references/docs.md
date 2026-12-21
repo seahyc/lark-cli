@@ -170,6 +170,8 @@ lark doc download <file_token> -o <output_path>
 
 Downloads a file from Lark Drive. The file token is obtained from `doc list` or `doc search` output. Only files with type "file" can be downloaded (not docs, sheets, etc - those are Lark native formats).
 
+A wiki node can wrap a file: `lark wiki get <node>` shows `obj_type: file` and the `obj_token` to pass here. If the owner has turned off download for viewers, the command fails with `DOWNLOAD_DISABLED` and names the owner; you can still read the file in a signed-in browser. `NO_ACCESS` means you lack even view rights.
+
 Options:
 - `-o, --output`: Output file path (required)
 
