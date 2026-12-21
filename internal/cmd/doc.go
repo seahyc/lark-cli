@@ -845,6 +845,9 @@ Examples:
 		// Download the file
 		reader, contentType, err := client.DownloadDriveFile(fileToken)
 		if err != nil {
+			if strings.Contains(err.Error(), "HTTP 403") {
+				explainDownload403(client, fileToken, err)
+			}
 			output.Fatal("API_ERROR", err)
 		}
 		defer reader.Close()
@@ -2657,4 +2660,28 @@ func init() {
 	// Flags for doc move-range
 	docMoveRangeCmd.Flags().Int("index", -1, "Target position index in the destination parent")
 	docMoveRangeCmd.Flags().String("after", "", "Insert after this block ID (mutually exclusive with --index)")
+}
+
+// explainDownload403 replaces Lark's empty 403 body with the actual reason,
+// using the Drive permission check. It returns only when it cannot tell.
+func explainDownload403(client *api.Client, fileToken string, original error) {
+	view, err := client.CheckFilePermission(fileToken, "file", "view")
+	if err != nil {
+		return
+	}
+	export, err := client.CheckFilePermission(fileToken, "file", "export")
+	if err != nil {
+		return
+	}
+	owner := view.OwnerID
+	if owner == "" {
+		owner = export.OwnerID
+	}
+	if owner != "" {
+		if u, err := client.GetUser(owner, "open_id"); err == nil && u != nil && u.Name != "" {
+			owner = u.Name
+		}
+	}
+	code, msg := api.DownloadDeniedReason(view.Allowed, export.Allowed, owner)
+	output.Fatal(code, fmt.Errorf("%s (%v)", msg, original))
 }
