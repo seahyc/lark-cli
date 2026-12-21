@@ -152,12 +152,13 @@ type sendChatInfo struct {
 
 // sendMessagePlan describes the message(s) that would be sent.
 type sendMessagePlan struct {
-	MsgType     string           `json:"msg_type"`
-	Count       int              `json:"count"`
-	TextChars   int              `json:"text_chars,omitempty"`
-	Attachments []sendAttachment `json:"attachments,omitempty"`
-	ParentID    string           `json:"parent_id,omitempty"`
-	RootID      string           `json:"root_id,omitempty"`
+	MsgType     string            `json:"msg_type"`
+	Count       int               `json:"count"`
+	TextChars   int               `json:"text_chars,omitempty"`
+	Mentions    []resolvedMention `json:"mentions,omitempty"`
+	Attachments []sendAttachment  `json:"attachments,omitempty"`
+	ParentID    string            `json:"parent_id,omitempty"`
+	RootID      string            `json:"root_id,omitempty"`
 }
 
 // sendDryRun is the JSON report printed by `lark msg send --dry-run`.
@@ -183,6 +184,8 @@ type sendDryRunInput struct {
 	ReceiveID     string
 	MsgType       string // text or post (ignored for files)
 	Text          string
+	Mentions      []resolvedMention
+	MentionErr    error
 	Attachments   []sendAttachment
 	FileCount     int
 	ParentID      string
@@ -245,6 +248,10 @@ func buildSendDryRun(dir recipientDirectory, in sendDryRunInput) *sendDryRun {
 		r.Message = sendMessagePlan{MsgType: in.MsgType, Count: 1, TextChars: len([]rune(in.Text))}
 	}
 	r.Message.Attachments = in.Attachments
+	r.Message.Mentions = in.Mentions
+	if in.MentionErr != nil {
+		r.Problems = append(r.Problems, in.MentionErr.Error())
+	}
 	r.Message.ParentID, r.Message.RootID = in.ParentID, in.RootID
 	if in.ParentID != "" {
 		r.Warnings = append(r.Warnings, "--parent-id is set: the message is delivered as a reply in the parent message's chat, not to --to")

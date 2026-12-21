@@ -163,9 +163,15 @@ func nameTokensMatch(query, name string) bool {
 //  3. otherwise fail: AMBIGUOUS_RECIPIENT (several plausible) or
 //     RECIPIENT_NOT_FOUND (none plausible), listing candidates.
 func resolvePersonByName(dir recipientDirectory, name string) (*recipientPerson, error) {
+	return resolvePersonByNameFor(dir, name, "--to")
+}
+
+// resolvePersonByNameFor is resolvePersonByName with the flag or syntax that
+// held the name (for example "--to" or "@{...}") worded into its errors.
+func resolvePersonByNameFor(dir recipientDirectory, name, subject string) (*recipientPerson, error) {
 	query := strings.TrimSpace(name)
 	if query == "" {
-		return nil, &recipientError{Code: "VALIDATION_ERROR", Message: "--to name is empty"}
+		return nil, &recipientError{Code: "VALIDATION_ERROR", Message: subject + " name is empty"}
 	}
 	hits, err := dir.SearchUsers(query)
 	if err != nil {
@@ -206,13 +212,13 @@ func resolvePersonByName(dir recipientDirectory, name string) (*recipientPerson,
 		}
 		return nil, &recipientError{
 			Code:       "AMBIGUOUS_RECIPIENT",
-			Message:    fmt.Sprintf("%d people match %q; re-run with --to set to the intended person's ou_ open_id or email", len(pool), query),
+			Message:    fmt.Sprintf("%d people match %q; re-run with %s set to the intended person's ou_ open_id or email", len(pool), query, subject),
 			Candidates: describeCandidates(dir, pool),
 		}
 	}
 	msg := fmt.Sprintf("no Lark user matches %q; try `lark contact search`, an email, or an ou_ open_id", query)
 	if len(unique) > 0 {
-		msg = fmt.Sprintf("no Lark user name matches %q exactly; similar people are listed; re-run with --to set to an ou_ open_id or email", query)
+		msg = fmt.Sprintf("no Lark user name matches %q exactly; similar people are listed; re-run with %s set to an ou_ open_id or email", query, subject)
 	}
 	return nil, &recipientError{Code: "RECIPIENT_NOT_FOUND", Message: msg, Candidates: describeCandidates(dir, unique)}
 }

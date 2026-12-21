@@ -401,6 +401,10 @@ Message format:
 - Plain text (default): sent as-is, no formatting applied
 - Markdown-lite: use --text with **bold**, *italic*, [text](url), or @{ou_xxx}
   mentions, or pass --image — any of these auto-upgrades to --msg-type post
+- Mentions: @{ou_xxx}, @{person@company.com} or @{Display Name}. Emails and names
+  are resolved to open_ids first; a mention that cannot be resolved (or a name
+  that matches several people) stops the command before anything is sent, and
+  --dry-run lists what each one resolved to
 - Message type: text (default) or post (rich; auto-selected when needed)
 
 Examples:
@@ -421,8 +425,9 @@ Examples:
 	# Bold and italic
 	lark msg send --to oc_xxx --text "**Status:** *Green*"
 
-	# Mention users with @{open_id}
+	# Mention users with @{open_id}, @{email} or @{Display Name}
 	lark msg send --to oc_xxx --text "Please review @{ou_user1}"
+	lark msg send --to oc_xxx --text "Please review @{omar@glints.com}"
 
 	# With link
 	lark msg send --to ou_xxx --text "Check this [Google](https://google.com)"
@@ -500,8 +505,26 @@ Examples:
 			output.Fatal("BOT_CHAT_ID_REQUIRED", targetErr)
 		}
 
+		// Resolve @{email} and @{name} mentions to open_ids. A real send stops
+		// on the first one that cannot be resolved; a dry run reports it.
+		var mentions []resolvedMention
+		var mentionErr error
+		if len(msgSendFiles) == 0 && strings.Contains(msgSendText, "@{") {
+			if msgSendDryRun {
+				var resolved string
+				resolved, mentions, mentionErr = resolveMentions(dir, msgSendText)
+				if mentionErr == nil {
+					msgSendText = resolved
+				}
+			} else {
+				msgSendText = resolveMessageMentions(dir, msgSendText)
+			}
+		}
+
 		if msgSendDryRun {
 			report := buildSendDryRun(dir, sendDryRunInput{
+				Mentions:      mentions,
+				MentionErr:    mentionErr,
 				AsUser:        asUser,
 				Recipient:     recipient,
 				ReceiveIDType: receiveIDType,
@@ -1224,6 +1247,9 @@ func buildMarkdownPostContentWithImages(text string, imageKeys []string) (string
 			for index, segment := range segments {
 				if segment != "" {
 					elements := parseMarkdownLine(segment)
+					if err := checkMentionElements(elements); err != nil {
+						return "", err
+					}
 					if len(elements) == 0 {
 						elements = append(elements, postElement{tag: "text", text: ""})
 					}
@@ -1246,6 +1272,9 @@ func buildMarkdownPostContentWithImages(text string, imageKeys []string) (string
 		}
 
 		elements := parseMarkdownLine(line)
+		if err := checkMentionElements(elements); err != nil {
+			return "", err
+		}
 		if len(elements) == 0 {
 			elements = append(elements, postElement{tag: "text", text: ""})
 		}
@@ -1491,7 +1520,8 @@ desktop bridge for those.
 
 Examples:
   lark msg edit --message-id om_xxx --text "Updated text"
-  lark msg edit --message-id om_xxx --text "**Bold** and @{ou_xxx} mention"`,
+  lark msg edit --message-id om_xxx --text "**Bold** and @{ou_xxx} mention"
+  lark msg edit --message-id om_xxx --text "Updated for @{omar@glints.com}"`,
 	Run: func(cmd *cobra.Command, args []string) {
 		if msgEditMessageID == "" {
 			output.Fatalf("VALIDATION_ERROR", "--message-id is required")
@@ -1513,6 +1543,11 @@ Examples:
 			fmt.Fprintf(os.Stderr, "note: auto-upgraded --msg-type from text to post (mentions/markdown detected)\n")
 		}
 
+		client := api.NewClient()
+		if msgType == "post" {
+			msgEditText = resolveMessageMentions(newAPIRecipientDirectory(client, config.GetAppID()), msgEditText)
+		}
+
 		var content string
 		var err error
 		if msgType == "text" {
@@ -1524,7 +1559,6 @@ Examples:
 			output.Fatal("VALIDATION_ERROR", err)
 		}
 
-		client := api.NewClient()
 		var editErr error
 		if msgEditAs == "user" {
 			editErr = client.EditMessageAsUser(msgEditMessageID, msgType, content)
