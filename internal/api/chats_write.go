@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/url"
+	"strings"
 )
 
 // CreateChat creates a new group chat
@@ -86,39 +87,76 @@ func (c *Client) ListChatMembers(chatID string, pageSize int, pageToken string, 
 	return resp.Data.Items, resp.Data.HasMore, resp.Data.PageToken, nil
 }
 
-// AddChatMembers adds members to a chat
-func (c *Client) AddChatMembers(chatID string, memberIDs []string, asUser bool) error {
-	path := fmt.Sprintf("/im/v1/chats/%s/members?member_id_type=open_id", chatID)
-	req := &ModifyChatMembersRequest{IDList: memberIDs}
-	var resp BaseResponse
-	if asUser {
-		if err := c.Post(path, req, &resp); err != nil {
-			return err
-		}
-	} else {
-		if err := c.PostWithTenantToken(path, req, &resp); err != nil {
-			return err
-		}
+// ChatMemberIDType returns the member_id_type the chat members API expects for id:
+// "app_id" for a bot's app ID (cli_...), "open_id" for everything else.
+func ChatMemberIDType(id string) string {
+	if strings.HasPrefix(id, "cli_") {
+		return "app_id"
 	}
-	return resp.Err()
+	return "open_id"
 }
 
-// RemoveChatMembers removes members from a chat
-func (c *Client) RemoveChatMembers(chatID string, memberIDs []string, asUser bool) error {
-	path := fmt.Sprintf("/im/v1/chats/%s/members?member_id_type=open_id", chatID)
-	req := &ModifyChatMembersRequest{IDList: memberIDs}
-	var resp BaseResponse
-	if asUser {
-		if err := c.DeleteWithBody(path, req, &resp); err != nil {
+// groupChatMemberIDs splits ids by member_id_type, keeping the first-seen order of the types.
+func groupChatMemberIDs(ids []string) ([]string, map[string][]string) {
+	var order []string
+	groups := map[string][]string{}
+	for _, id := range ids {
+		t := ChatMemberIDType(id)
+		if _, ok := groups[t]; !ok {
+			order = append(order, t)
+		}
+		groups[t] = append(groups[t], id)
+	}
+	return order, groups
+}
+
+// AddChatMembers adds members to a chat. memberIDs may mix user open_ids (ou_...) and bot
+// app IDs (cli_...); each kind goes in its own request with the matching member_id_type.
+func (c *Client) AddChatMembers(chatID string, memberIDs []string, asUser bool) error {
+	order, groups := groupChatMemberIDs(memberIDs)
+	for _, t := range order {
+		path := fmt.Sprintf("/im/v1/chats/%s/members?member_id_type=%s", chatID, t)
+		req := &ModifyChatMembersRequest{IDList: groups[t]}
+		var resp BaseResponse
+		var err error
+		if asUser {
+			err = c.Post(path, req, &resp)
+		} else {
+			err = c.PostWithTenantToken(path, req, &resp)
+		}
+		if err != nil {
 			return err
 		}
-	} else {
-		// No tenant delete-with-body exists, use raw approach
-		if err := c.doRequestWithTenantToken("DELETE", path, req, &resp); err != nil {
+		if err := resp.Err(); err != nil {
 			return err
 		}
 	}
-	return resp.Err()
+	return nil
+}
+
+// RemoveChatMembers removes members from a chat. Like AddChatMembers, it accepts user
+// open_ids and bot app IDs in one list.
+func (c *Client) RemoveChatMembers(chatID string, memberIDs []string, asUser bool) error {
+	order, groups := groupChatMemberIDs(memberIDs)
+	for _, t := range order {
+		path := fmt.Sprintf("/im/v1/chats/%s/members?member_id_type=%s", chatID, t)
+		req := &ModifyChatMembersRequest{IDList: groups[t]}
+		var resp BaseResponse
+		var err error
+		if asUser {
+			err = c.DeleteWithBody(path, req, &resp)
+		} else {
+			// No tenant delete-with-body exists, use raw approach
+			err = c.doRequestWithTenantToken("DELETE", path, req, &resp)
+		}
+		if err != nil {
+			return err
+		}
+		if err := resp.Err(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // PinMessage pins a message in a chat
