@@ -7,6 +7,7 @@ func TestClassifyMemberIdent(t *testing.T) {
 		in, want string
 	}{
 		{"ou_abcd1234", "open_id"},
+		{"cli_a8105c0b53f9902f", "app_id"},
 		{"alice@example.com", "email"},
 		{"Alice", "name"},
 		{"Alice Wong", "name"},

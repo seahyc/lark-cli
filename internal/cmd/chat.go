@@ -714,13 +714,15 @@ Examples:
 	},
 }
 
-// classifyMemberIdent returns one of "open_id", "email", or "name" based on the
-// shape of the argument. open_id wins on the "ou_" prefix; any string containing
-// "@" is treated as an email; everything else is a name.
+// classifyMemberIdent returns one of "open_id", "app_id", "email", or "name" based on the
+// shape of the argument. open_id wins on the "ou_" prefix; "cli_" is a bot's app ID; any
+// string containing "@" is treated as an email; everything else is a name.
 func classifyMemberIdent(m string) string {
 	switch {
 	case strings.HasPrefix(m, "ou_"):
 		return "open_id"
+	case strings.HasPrefix(m, "cli_"):
+		return "app_id"
 	case strings.Contains(m, "@"):
 		return "email"
 	default:
@@ -728,13 +730,14 @@ func classifyMemberIdent(m string) string {
 	}
 }
 
-// resolveMembers converts emails or names to open_ids, passes through ou_* IDs unchanged.
+// resolveMembers converts emails or names to open_ids, and passes ou_* open_ids and cli_* bot
+// app IDs through unchanged.
 func resolveMembers(members []string) []string {
 	var resolved []string
 	client := api.NewClient()
 	for _, m := range members {
 		switch classifyMemberIdent(m) {
-		case "open_id":
+		case "open_id", "app_id":
 			resolved = append(resolved, m)
 		case "email":
 			users, err := client.LookupUsers(api.UserLookupOptions{Emails: []string{m}})
@@ -770,8 +773,8 @@ func init() {
 	chatUpdateCmd.Flags().StringVar(&chatUpdateName, "name", "", "New chat name")
 	chatUpdateCmd.Flags().StringVar(&chatUpdateDescription, "description", "", "New description")
 
-	chatMemberAddCmd.Flags().StringSliceVar(&chatMemberAddMembers, "members", nil, "Member IDs or emails to add")
-	chatMemberRemoveCmd.Flags().StringSliceVar(&chatMemberRemoveMembers, "members", nil, "Member IDs or emails to remove")
+	chatMemberAddCmd.Flags().StringSliceVar(&chatMemberAddMembers, "members", nil, "Member open_ids, bot app IDs (cli_...), or emails to add")
+	chatMemberRemoveCmd.Flags().StringSliceVar(&chatMemberRemoveMembers, "members", nil, "Member open_ids, bot app IDs (cli_...), or emails to remove")
 
 	chatPinCmd.Flags().StringVar(&chatPinMessageID, "message-id", "", "Message ID to pin")
 	chatUnpinCmd.Flags().StringVar(&chatPinMessageID, "message-id", "", "Message ID to unpin")
