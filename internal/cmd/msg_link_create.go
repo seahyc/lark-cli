@@ -142,7 +142,12 @@ func createMessageLink(ctx context.Context, plan messageLinkPlan, openChatID str
 	if plan.InternalChat == "" && openChatID != "" {
 		plan.HintChat = loadLinkState().Chats[openChatID]
 	}
-	b, err := evalInMessengerTab(ctx, func(origin string) string { return createMessageLinkScript(origin, plan) })
+	// A chat whose internal id is known needs no Messenger tab: two direct requests to Lark's web gateway.
+	b, err := createLinkViaGateway(ctx, plan)
+	if err != nil {
+		traceLink("gateway route failed (%v); using a Messenger tab", err)
+		b, err = evalInMessengerTab(ctx, func(origin string) string { return createMessageLinkScript(origin, plan) })
+	}
 	if err != nil {
 		return "", err
 	}

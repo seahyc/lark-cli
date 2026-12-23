@@ -106,8 +106,67 @@ func grantingGateway(command int, message []pbItem) []byte {
 		m = pbUint(m, 62, 1700000000123)    // create time, milliseconds
 		m = pbUint(m, 76, 1700000999456)    // update time, milliseconds
 		return pbBytes(nil, 1, pbBytes(pbUint(nil, 1, 7), 2, m))
+	case 1150:
+		want := map[int]uint64{1: 123, 2: 1, 3: 7000000000000000001}
+		for _, f := range message {
+			if f.data != nil || want[f.field] != f.varint {
+				return pbUint(nil, 9, 0) // a reply without a link
+			}
+			delete(want, f.field)
+		}
+		if len(want) != 0 {
+			return pbUint(nil, 9, 0)
+		}
+		return pbBytes(pbBytes(nil, 1, []byte("NEW")), 2, []byte("https://applink.larksuite.com/client/message/link/open?token=NEW"))
 	}
 	return nil
+}
+
+func TestGatewayCreatesALinkForARememberedChatWithoutATab(t *testing.T) {
+	isolateConfig(t)
+	noBrowserctrl(t)
+	f := newFakeDevtools(t, &fakeTab{id: "OTHER", url: "https://example.com/"})
+	g := addFakeGateway(t, f, "SESSION-SECRET", grantingGateway)
+	updateLinkState(func(s *linkState) { s.Chats["oc_known"] = "123" })
+	plan := messageLinkPlan{Position: 7, AnchorMs: "1700000000123", MessageMs: "1700000000123"}
+	link, err := createMessageLink(context.Background(), plan, "oc_known")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if link != "https://applink.larksuite.com/client/message/link/open?token=NEW" {
+		t.Fatalf("link = %q", link)
+	}
+	if len(g.calls) != 2 || g.calls[0] != 43 || g.calls[1] != 1150 {
+		t.Fatalf("gateway commands: %v", g.calls)
+	}
+	if f.tab("OTHER").evals != 0 || len(f.tab("OTHER").navigated) != 0 {
+		t.Fatal("touched a tab")
+	}
+	if e := loadLinkState().Tokens["NEW"]; e.ChatID != "123" || e.Position != "7" {
+		t.Fatalf("new link not cached for reading back: %+v", e)
+	}
+}
+
+// A chat position that holds a different message (a stale remembered chat id) must never get a link.
+func TestGatewayCreateRefusesAMessageThatDoesNotMatch(t *testing.T) {
+	isolateConfig(t)
+	f := newFakeDevtools(t, &fakeTab{id: "OTHER", url: "https://example.com/"})
+	g := addFakeGateway(t, f, "S", grantingGateway)
+	for name, plan := range map[string]messageLinkPlan{
+		"other create time": {Position: 7, AnchorMs: "1700000000999", MessageMs: "1700000000999", HintChat: "123"},
+		"update time":       {Position: 7, AnchorMs: "1700000999456", MessageMs: "1700000999456", HintChat: "123"},
+		"thread reply":      {Thread: true, Position: 7, AnchorMs: "1700000000123", MessageMs: "1700000000500", HintChat: "123"},
+		"unknown chat":      {Position: 7, AnchorMs: "1700000000123", MessageMs: "1700000000123"},
+	} {
+		if _, err := createLinkViaGateway(context.Background(), plan); err == nil {
+			t.Errorf("%s: created a link", name)
+		}
+	}
+	for _, c := range g.calls {
+		if c == 1150 {
+			t.Fatal("asked Lark to create a link for a message that did not match")
+		}
+	}
 }
 
 func TestGatewayResolvesALinkWithoutAnyMessengerTab(t *testing.T) {

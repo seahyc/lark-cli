@@ -32,7 +32,9 @@ import (
 //
 //	1151 GetMessageLinkPermission  request {1: token}             response {1: permission, 2: applink URL}
 //	43   PullMessagesByPositions   request {1: chat id, 2: pos}   response {1: [{1: pos, 2: message}]}
-//	     message {4: create time in seconds, ...: the same time in milliseconds}
+//	     message {1: internal id, 4: create time in seconds, ...: the same time in milliseconds}
+//	1150 PutMessageLink            request {1: chat id, 2: 1 (from a chat), 3: internal message id}
+//	                               response {1: token, 2: link URL}
 
 var errGatewaySignedOut = errors.New("the Lark web session is signed out")
 
@@ -240,33 +242,43 @@ func gatewayCall(ctx context.Context, base, session string, command int, message
 	return nil, fmt.Errorf("Lark gateway answered without a message")
 }
 
+// gatewaySession returns the gateway to call and the browser's web session cookie, for the first of the given
+// Lark domains the browser is signed in to.
+func gatewaySession(ctx context.Context, domains ...string) (base, session string, err error) {
+	if os.Getenv("LARK_MSG_LINK_NO_GATEWAY") != "" {
+		return "", "", fmt.Errorf("gateway route switched off by LARK_MSG_LINK_NO_GATEWAY")
+	}
+	browser, err := linkBrowser(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	port, _ := devtoolsPort(ctx, browser, loadLinkState())
+	if port == 0 {
+		return "", "", errNoDevTools
+	}
+	for _, domain := range domains {
+		if session, err = browserSessionCookie(ctx, port, domain); err == nil {
+			if base, err = gatewayBase(domain); err != nil {
+				return "", "", err
+			}
+			traceLink("gateway route: %s session cookie read from %s", domain, browser)
+			return base, session, nil
+		}
+	}
+	return "", "", err
+}
+
 // resolveLinkViaGateway answers like resolveMessageScript does in a Messenger tab: the link's permission
 // and jump URL, plus the message's create time when it can be read.
 func resolveLinkViaGateway(ctx context.Context, linkHost, token string) ([]byte, error) {
-	if os.Getenv("LARK_MSG_LINK_NO_GATEWAY") != "" {
-		return nil, fmt.Errorf("gateway route switched off by LARK_MSG_LINK_NO_GATEWAY")
-	}
 	domain, err := larkWebDomain(linkHost)
 	if err != nil {
 		return nil, err
 	}
-	base, err := gatewayBase(domain)
+	base, session, err := gatewaySession(ctx, domain)
 	if err != nil {
 		return nil, err
 	}
-	browser, err := linkBrowser(ctx)
-	if err != nil {
-		return nil, err
-	}
-	port, _ := devtoolsPort(ctx, browser, loadLinkState())
-	if port == 0 {
-		return nil, errNoDevTools
-	}
-	session, err := browserSessionCookie(ctx, port, domain)
-	if err != nil {
-		return nil, err
-	}
-	traceLink("gateway route: session cookie read from %s", browser)
 	answer, err := gatewayCall(ctx, base, session, 1151, pbBytes(nil, 1, []byte(token)))
 	if err != nil {
 		return nil, err
@@ -301,16 +313,25 @@ func resolveLinkViaGateway(ctx context.Context, linkHost, token string) ([]byte,
 	return json.Marshal(out)
 }
 
-// gatewayCreateMs reads the create time (ms) of the message at a chat position, or "" when it cannot. The
-// millisecond field is found by value (the one that matches the seconds field), not by a fixed number.
+// gatewayCreateMs reads the create time (ms) of the message at a chat position, or "" when it cannot.
 func gatewayCreateMs(ctx context.Context, base, session, chat string, position uint64) string {
+	if _, times, err := gatewayMessageAt(ctx, base, session, chat, position); err == nil && len(times) > 0 {
+		return times[0]
+	}
+	return ""
+}
+
+// gatewayMessageAt reads the message at a chat position: its internal id and its create time in ms. The
+// millisecond field is found by value (a field that matches the create time in seconds, field 4), not by a
+// fixed number, so more than one candidate can come back; the create time is the first.
+func gatewayMessageAt(ctx context.Context, base, session, chat string, position uint64) (id uint64, createMs []string, err error) {
 	answer, err := gatewayCall(ctx, base, session, 43, pbUint(pbBytes(nil, 1, []byte(chat)), 2, position))
 	if err != nil {
-		return ""
+		return 0, nil, err
 	}
 	entries, err := pbParse(answer)
 	if err != nil {
-		return ""
+		return 0, nil, err
 	}
 	for _, entry := range entries {
 		if entry.field != 1 || entry.data == nil {
@@ -334,19 +355,77 @@ func gatewayCreateMs(ctx context.Context, base, session, chat string, position u
 		}
 		fields, err := pbParse(message)
 		if err != nil {
-			return ""
+			return 0, nil, err
 		}
 		var seconds uint64
 		for _, f := range fields {
-			if f.field == 4 && f.data == nil {
+			switch {
+			case f.field == 1 && f.data != nil:
+				id, _ = strconv.ParseUint(string(f.data), 10, 64)
+			case f.field == 4 && f.data == nil:
 				seconds = f.varint
 			}
 		}
 		for _, f := range fields {
 			if f.data == nil && seconds > 0 && f.varint/1000 == seconds && f.varint >= 1e12 {
-				return strconv.FormatUint(f.varint, 10)
+				createMs = append(createMs, strconv.FormatUint(f.varint, 10))
 			}
 		}
+		return id, createMs, nil
 	}
-	return ""
+	return 0, nil, fmt.Errorf("no message at that position")
+}
+
+// createLinkViaGateway creates a copy link like createMessageLinkScript does in a Messenger tab, for a chat
+// whose internal id is already known (remembered from an earlier link, or given). Finding a chat's internal
+// id for the first time needs the Messenger chat list, and a thread reply needs the thread's messages; both
+// stay on the tab route.
+func createLinkViaGateway(ctx context.Context, plan messageLinkPlan) ([]byte, error) {
+	if plan.Thread {
+		return nil, fmt.Errorf("thread replies are not on the gateway route")
+	}
+	chat := plan.InternalChat
+	if chat == "" {
+		chat = plan.HintChat
+	}
+	chatID, err := strconv.ParseUint(chat, 10, 64)
+	if err != nil || plan.Position <= 0 {
+		return nil, fmt.Errorf("the chat's internal id is not known yet")
+	}
+	base, session, err := gatewaySession(ctx, "larksuite.com", "feishu.cn")
+	if err != nil {
+		return nil, err
+	}
+	// The same check the tab script makes: the message at this position must have this create time.
+	id, times, err := gatewayMessageAt(ctx, base, session, chat, uint64(plan.Position))
+	if err != nil {
+		return nil, err
+	}
+	match := false
+	for _, t := range times {
+		match = match || (t == plan.AnchorMs && t == plan.MessageMs)
+	}
+	if id == 0 || !match {
+		return nil, fmt.Errorf("the remembered chat does not hold this message")
+	}
+	// 1150 PutMessageLinkRequest {1: from id, 2: from (1 = chat), 3: copied message ids}
+	answer, err := gatewayCall(ctx, base, session, 1150, pbUint(pbUint(pbUint(nil, 1, chatID), 2, 1), 3, id))
+	if err != nil {
+		return nil, err
+	}
+	fields, err := pbParse(answer)
+	if err != nil {
+		return nil, err
+	}
+	out := struct {
+		URL    string `json:"url"`
+		ChatID string `json:"chatId"`
+	}{ChatID: chat}
+	for _, f := range fields {
+		if f.field == 2 && f.data != nil {
+			out.URL = string(f.data)
+		}
+	}
+	traceLink("gateway route: link created: %t", out.URL != "")
+	return json.Marshal(out)
 }
