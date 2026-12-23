@@ -1382,6 +1382,9 @@ type OutputMessage struct {
 	IsReply    bool                   `json:"is_reply,omitempty"`
 	ThreadID   string                 `json:"thread_id,omitempty"`
 	Deleted    bool                   `json:"deleted,omitempty"`
+	ChatID     string                 `json:"chat_id,omitempty"`
+	RootID     string                 `json:"root_id,omitempty"`
+	ParentID   string                 `json:"parent_id,omitempty"`
 	Context    *MessageReadContext    `json:"context,omitempty"`
 }
 
@@ -1416,6 +1419,8 @@ type OutputMessageList struct {
 	Messages []OutputMessage `json:"messages"`
 	Count    int             `json:"count"`
 	ChatID   string          `json:"chat_id"`
+	Identity string          `json:"identity,omitempty"` // "user" or "bot": who the messages were read as
+	HasMore  bool            `json:"has_more,omitempty"` // Older or newer messages were left out by the limit
 }
 
 // OutputMessageReaction is the simplified reaction format for CLI output

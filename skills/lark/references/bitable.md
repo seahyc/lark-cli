@@ -62,6 +62,14 @@ lark bitable form submit <app_token_or_url> --dry-run --field "Question=Value" .
 
 ## Commands Reference
 
+### Get records by ID
+
+```bash
+lark bitable record get <app-token-or-url> <table_id> <record_id>... [--field Item --field Status] [--as bot]
+```
+
+Returns `{"records":[{record_id, fields, record_url, shared_url}], "count", "identity"}`. Text fields come back as plain strings and people as `{id, name}`; `--raw` keeps Lark's shapes. Use this instead of `lark api GET .../records/<id>`. `lark base ...` works the same as `lark bitable ...`.
+
 ### Read
 
 #### List Tables

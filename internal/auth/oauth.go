@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yjwong/lark-cli/internal/config"
@@ -273,8 +274,17 @@ func RefreshAccessToken() error {
 	return nil
 }
 
+var tokenMu sync.Mutex
+
 // EnsureValidToken checks and refreshes the token if needed
 func EnsureValidToken() error {
+	// Commands read in parallel, and a refresh token works only once.
+	tokenMu.Lock()
+	defer tokenMu.Unlock()
+	return ensureValidToken()
+}
+
+func ensureValidToken() error {
 	store := GetTokenStore()
 
 	if store.IsValid() {
@@ -305,6 +315,13 @@ func Logout() error {
 
 // EnsureValidTenantToken ensures we have a valid tenant access token
 func EnsureValidTenantToken() error {
+	// Commands read in parallel, and a refresh token works only once.
+	tokenMu.Lock()
+	defer tokenMu.Unlock()
+	return ensureValidTenantToken()
+}
+
+func ensureValidTenantToken() error {
 	store := GetTenantTokenStore()
 
 	if store.IsValid() {

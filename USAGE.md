@@ -339,6 +339,15 @@ Output:
 
 # Get thread messages
 ./lark msg history --chat-id thread_xxxxx --type thread
+
+# Without --limit or --start: the newest 20 messages of a chat (--limit 0 for all)
+# A message, its whole thread, or either as the bot
+./lark msg get om_xxxxx
+./lark msg get om_xxxxx --thread --format text
+./lark msg get om_xxxxx --thread --as bot
+
+# Records by ID, flattened, with their links
+./lark bitable record get <app-token> <table-id> <record-id>...
 ```
 
 Flags:

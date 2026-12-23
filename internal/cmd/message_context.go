@@ -2,11 +2,15 @@ package cmd
 
 import (
 	"sort"
+	"sync"
 
 	"github.com/yjwong/lark-cli/internal/api"
 )
 
 const messageThreadPreviewLimit = 3
+
+// messageContextWorkers bounds the parallel context reads.
+const messageContextWorkers = 6
 
 type messageReadContextClient interface {
 	ListMessageReactions(string, *api.ListMessageReactionsOptions) ([]api.MessageReaction, bool, string, error)
@@ -20,17 +24,31 @@ type messageReadContextClient interface {
 // the original message remains readable if a reaction or thread endpoint is
 // unavailable in a particular chat.
 func enrichMessageReadContexts(client messageReadContextClient, messages []api.Message, asUser bool, resolver *nameResolver) map[string]*api.MessageReadContext {
-	contexts := make(map[string]*api.MessageReadContext, len(messages))
-	for _, message := range messages {
+	// Lark has no batch call for reactions or thread replies, so fetch several
+	// messages at once. Names are resolved afterwards, on one goroutine.
+	reactions := make([][]api.MessageReaction, len(messages))
+	replies := make([][]api.Message, len(messages))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, messageContextWorkers)
+	for i, message := range messages {
 		if message.MessageID == "" {
 			continue
 		}
-		reactions := listAllMessageReactions(client, message.MessageID, asUser)
-		var replies []api.Message
-		if message.ThreadID != "" && message.RootID == "" && message.ParentID == "" {
-			replies = listAllThreadReplies(client, message.ThreadID, asUser)
-		}
-		if context := buildMessageReadContext(reactions, replies, resolver); context != nil {
+		wg.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			reactions[i] = listAllMessageReactions(client, message.MessageID, asUser)
+			if message.ThreadID != "" && message.RootID == "" && message.ParentID == "" {
+				replies[i] = listAllThreadReplies(client, message.ThreadID, asUser)
+			}
+		}()
+	}
+	wg.Wait()
+
+	contexts := make(map[string]*api.MessageReadContext, len(messages))
+	for i, message := range messages {
+		if context := buildMessageReadContext(reactions[i], replies[i], resolver); context != nil {
 			contexts[message.MessageID] = context
 		}
 	}

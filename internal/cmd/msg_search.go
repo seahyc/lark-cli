@@ -177,6 +177,14 @@ Examples:
 			output.Fatalf("VALIDATION_ERROR", "at least one message ID is required")
 		}
 
+		if msgGetAs != "bot" && msgGetAs != "user" {
+			output.Fatalf("VALIDATION_ERROR", "--as must be 'bot' or 'user'")
+		}
+		asUser := msgGetAs == "user"
+		if msgGetThread && len(ids) != 1 {
+			output.Fatalf("VALIDATION_ERROR", "--thread takes exactly one message ID")
+		}
+
 		client := api.NewClient()
 		for i, id := range ids {
 			if strings.Contains(id, "://") {
@@ -188,9 +196,15 @@ Examples:
 				ids[i] = message.MessageID
 			}
 		}
-		messages, err := client.BatchGetMessages(ids)
+		messages, err := client.GetMessages(ids, asUser)
 		if err != nil {
 			output.Fatal("API_ERROR", err)
+		}
+		if msgGetThread && len(messages) > 0 && messages[0].ThreadID != "" {
+			messages, err = wholeThread(client, messages[0].ThreadID, asUser)
+			if err != nil {
+				output.Fatal("API_ERROR", err)
+			}
 		}
 		resolver := newNameResolver(client)
 		for _, m := range messages {
@@ -200,7 +214,7 @@ Examples:
 				}
 			}
 		}
-		contexts := enrichMessageReadContexts(client, messages, false, resolver)
+		contexts := enrichMessageReadContexts(client, messages, asUser, resolver)
 		if output.Format == output.FormatText {
 			printTranscriptWithContexts(messages, contexts, resolver)
 			return
@@ -209,6 +223,7 @@ Examples:
 		outputMessages := make([]api.OutputMessage, len(messages))
 		for i, m := range messages {
 			outputMessages[i] = convertMessage(m)
+			outputMessages[i].ChatID = m.ChatID
 			outputMessages[i].Context = contexts[m.MessageID]
 			if outputMessages[i].Sender != nil && m.Sender != nil && m.Sender.SenderType == "user" {
 				outputMessages[i].Sender.Name = resolver.resolve(m.Sender.ID)
@@ -217,6 +232,7 @@ Examples:
 		output.JSON(map[string]interface{}{
 			"messages": outputMessages,
 			"count":    len(outputMessages),
+			"identity": msgGetAs,
 		})
 	},
 }
