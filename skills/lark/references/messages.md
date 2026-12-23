@@ -363,8 +363,12 @@ How it stays fast (a warm resolve takes about 2 s, most of it Open API calls):
   never written to disk or printed, and it is only sent to Lark's gateway host.
   The browser must be running and signed in to Lark, with or without a Lark tab.
   `LARK_MSG_LINK_NO_GATEWAY=1` switches this route off.
-- If the gateway route fails (Lark changed it, the browser is unreachable), and
-  for creating a copy link, the CLI falls back to a Messenger tab. It talks to the
+- Creating a copy link (`lark msg link`) uses the same route, with no tab, once
+  the chat's internal id is known. The CLI remembers it the first time it reads
+  or creates a link in that chat.
+- A Messenger tab is the fallback: when the gateway route fails (Lark changed it),
+  for the first copy link in a chat the CLI has not seen (it needs the Messenger
+  chat list), and for links to thread replies. There the CLI talks to the
   browser's DevTools port directly and runs one call in a Messenger tab that is
   already loaded: its own kept tab first, then any other Messenger tab of the
   workspace. It never navigates, focuses or closes another tab.
@@ -374,7 +378,7 @@ How it stays fast (a warm resolve takes about 2 s, most of it Open API calls):
   first call. Opening or reloading a Messenger tab can put the workspace's other
   Messenger tabs into "degraded" mode, so a degraded kept tab is reloaded only when
   no other tab is ready.
-- A kept tab (fallback route and copy-link creation only) is a live Messenger: it
+- A kept tab (fallback route only) is a live Messenger: it
   keeps syncing in the background. On a small shared machine that can cost a CPU
   core or more and steady disk writes. There, run `lark msg close-tab` from a timer: it closes the kept tab once no lookup has
   used it for `--idle` (default 10m; `--idle 0s` closes it now) and prints
