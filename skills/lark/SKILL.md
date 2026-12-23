@@ -15,6 +15,10 @@ Everything goes through the `lark` CLI. Find the area below, read its reference,
   missing scope or a wrong ID.
 - Sending, replying, reacting, editing, creating or deleting reaches real colleagues. Follow the
   host's rules for outbound messages and approvals before any such command.
+- Naming someone in a group or thread message? Tag them, so they are notified. Write
+  `@{ou_xxx}`, `@{person@company.com}` or `@{Display Name}` in `--text`; a typed name or a plain
+  `@Name` notifies nobody. See "Mentioning people" in
+  [references/messages.md](references/messages.md).
 - `lark` keeps itself on the latest release. About once a day, a command starts a detached
   background update, so the next run uses the new version. Don't install releases by hand.
   `lark update --status` shows the version, the last automatic result and any failure.

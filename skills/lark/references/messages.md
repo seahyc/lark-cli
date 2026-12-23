@@ -658,10 +658,30 @@ lark chat link <chat-id>
 
 Returns a shareable join link for the chat.
 
+## Mentioning people
+
+In a group or thread, tag everyone the message asks something of or is addressed to. A typed name
+or a plain `@Name` looks right but notifies nobody. In a one-to-one chat no tag is needed.
+
+```bash
+lark msg send --as bot --to oc_xxx --parent-id om_xxx --dry-run \
+  --text "Hi @{ou_aaa} and @{person@company.com}, could you check this?"
+```
+
+1. Write `@{ou_xxx}`, `@{person@company.com}` or `@{Display Name}` in `--text` (`msg send` and
+   `msg edit`). Prefer the open_id: take it from the sender or `mentions` of the thread you are
+   replying to. Emails and names are looked up first, and one that matches nobody, or several
+   people, fails before anything is sent.
+2. Tag only the people who need to act or know. Mention others by name without a tag.
+3. In a draft shown for approval, write each tag as `@Full Name`, so the approver sees who will
+   be notified.
+4. Run `--dry-run` and check that `message.mentions` lists every person.
+5. After sending, read the message back and check its `mentions` has the same people.
+
 ## Tips
 
 - Use `\n` for line breaks and `\t` for indentation in `--text`
-- Use `@{ou_xxx}`, `@{person@company.com}` or `@{Display Name}` to mention users in group chats (`msg send` and `msg edit`). Emails and names are resolved to open_ids first; a mention that cannot be resolved, or a name matching several people, fails before anything is sent. `--dry-run` shows each resolution under `message.mentions`. An unresolved token used to be sent as an empty mention that notified nobody
+- To tag people, see [Mentioning people](#mentioning-people)
 - Use `{{image}}` in text to place images in order
 - Chat IDs start with `oc_`; thread IDs start with `thread_` or `omt_`; message IDs start with `om_`
 - The CLI auto-detects recipient type; override with `--to-type` if needed
