@@ -356,8 +356,16 @@ How it stays fast (a warm resolve takes about 2 s, most of it Open API calls):
   A cached link needs no browser at all. The file also remembers each chat's
   internal id (so `msg link --method copy` skips the chat-list scan) and the
   browser's DevTools port and resolver tab.
-- The CLI talks to the browser's DevTools port directly (from `browserctrl browsers`,
-  or `LARK_CDP_PORT`) and runs one read-only call in a Messenger tab that is
+- Reading a link needs no Messenger tab. The CLI reads the Lark `session` cookie
+  from the running browser over its DevTools port (from `browserctrl browsers`, or
+  `LARK_CDP_PORT`) and asks Lark's web gateway directly: one small request, the
+  same one the web client sends. The cookie is used for that request only; it is
+  never written to disk or printed, and it is only sent to Lark's gateway host.
+  The browser must be running and signed in to Lark, with or without a Lark tab.
+  `LARK_MSG_LINK_NO_GATEWAY=1` switches this route off.
+- If the gateway route fails (Lark changed it, the browser is unreachable), and
+  for creating a copy link, the CLI falls back to a Messenger tab. It talks to the
+  browser's DevTools port directly and runs one call in a Messenger tab that is
   already loaded: its own kept tab first, then any other Messenger tab of the
   workspace. It never navigates, focuses or closes another tab.
 - Only when no Messenger tab is usable does it open one in the background
@@ -366,9 +374,9 @@ How it stays fast (a warm resolve takes about 2 s, most of it Open API calls):
   first call. Opening or reloading a Messenger tab can put the workspace's other
   Messenger tabs into "degraded" mode, so a degraded kept tab is reloaded only when
   no other tab is ready.
-- The kept tab is a live Messenger: it keeps syncing in the background. On a small
-  shared machine that can cost a CPU core or more and steady disk writes. There,
-  run `lark msg close-tab` from a timer: it closes the kept tab once no lookup has
+- A kept tab (fallback route and copy-link creation only) is a live Messenger: it
+  keeps syncing in the background. On a small shared machine that can cost a CPU
+  core or more and steady disk writes. There, run `lark msg close-tab` from a timer: it closes the kept tab once no lookup has
   used it for `--idle` (default 10m; `--idle 0s` closes it now) and prints
   `{"closed": true|false, "reason": "..."}`. It only closes the tab lark opened,
   only while it still shows Messenger, and never a browser's last tab. The next
