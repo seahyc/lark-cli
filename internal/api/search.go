@@ -66,12 +66,21 @@ func (c *Client) SearchMessages(query string, opts *SearchMessagesOptions) ([]Se
 
 // BatchGetMessages fetches multiple messages by ID
 func (c *Client) BatchGetMessages(messageIDs []string) ([]Message, error) {
+	return c.GetMessages(messageIDs, true)
+}
+
+// GetMessages fetches messages by ID as the user or as the bot.
+func (c *Client) GetMessages(messageIDs []string, asUser bool) ([]Message, error) {
 	// Lark has no batch endpoint — fetch each message individually.
 	results := make([]Message, 0, len(messageIDs))
 	for _, id := range messageIDs {
 		var resp BatchGetMessagesResponse
 		path := fmt.Sprintf("/im/v1/messages/%s", url.PathEscape(id))
-		if err := c.Get(path, &resp); err != nil {
+		get := c.GetWithTenantToken
+		if asUser {
+			get = c.Get
+		}
+		if err := get(path, &resp); err != nil {
 			return nil, err
 		}
 		if err := resp.Err(); err != nil {

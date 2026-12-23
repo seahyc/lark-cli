@@ -8,6 +8,7 @@ import (
 
 var bitableCmd = &cobra.Command{
 	Use:   "bitable",
+	Aliases: []string{"base"},
 	Short: "Bitable (database) commands",
 	Long:  "Access Lark Bitable databases - list tables, fields, and records",
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {

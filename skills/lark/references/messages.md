@@ -200,6 +200,19 @@ Notes:
   `--parent-id`; post the card to the chat directly (or as a normal reply +
   separate card).
 
+### Read a message or its thread (use these, not `lark api`)
+
+| You want | Command | Not |
+|---|---|---|
+| One message, with `chat_id`, `root_id`, `parent_id`, `thread_id` | `lark msg get om_x --format json` | `lark api GET .../im/v1/messages/om_x` |
+| The whole thread a message is in | `lark msg get om_x --thread --format text` | get, parse `thread_id`, list |
+| Either of those as the bot | add `--as bot` | |
+| Latest N messages of a chat | `lark msg history --chat-id oc_x --limit N --format text` | `lark api GET .../im/v1/messages?container_id=...` |
+
+JSON from `msg get` and `msg history` is `{"messages":[{message_id, msg_type, content, sender, create_time, mentions, thread_id, root_id, parent_id, context}], "count", "identity"}`, not the raw `data.items`.
+
+Without `--limit` or `--start`, `msg history` returns the newest 20 messages of a chat and sets `has_more`. `--limit 0` reads everything. Threads are read whole. `--chat-id` also takes a message ID, meaning that message's thread.
+
 ### Read Chat History
 
 ```bash

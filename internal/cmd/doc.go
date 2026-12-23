@@ -18,6 +18,7 @@ import (
 
 var docCmd = &cobra.Command{
 	Use:   "doc",
+	Aliases: []string{"docs"},
 	Short: "Document commands",
 	Long:  "Query and retrieve Lark document content",
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {

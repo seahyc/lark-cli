@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"slices"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 
 var msgCmd = &cobra.Command{
 	Use:   "msg",
+	Aliases: []string{"im", "message", "messages"},
 	Short: "Message commands",
 	Long:  "Retrieve and manage messages in Lark chats",
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
@@ -81,6 +83,22 @@ Examples:
 			msgHistoryChatID, msgHistoryType = message.ThreadID, "thread"
 		}
 
+		// A message ID means "the thread this message is in".
+		if strings.HasPrefix(msgHistoryChatID, "om_") {
+			threadID, err := threadOfMessage(client, msgHistoryChatID, historyAsUser)
+			if err != nil {
+				output.Fatal("API_ERROR", err)
+			}
+			msgHistoryChatID, msgHistoryType = threadID, "thread"
+		}
+
+		// Without --limit or --start, a chat read returns the newest messages
+		// only, never the whole chat.
+		window := defaultHistoryWindow(msgHistoryType, cmd.Flags().Changed("limit"), msgHistoryStartTime)
+		if window > 0 {
+			msgHistoryLimit = window
+		}
+
 		// Build options
 		opts := &api.ListMessagesOptions{}
 
@@ -98,6 +116,10 @@ Examples:
 			} else {
 				output.Fatalf("VALIDATION_ERROR", "sort must be 'asc' or 'desc'")
 			}
+		}
+
+		if window > 0 {
+			opts.SortType = "ByCreateTimeDesc"
 		}
 
 		// Fetch messages with pagination
@@ -144,6 +166,15 @@ Examples:
 		// Trim to limit if needed
 		if msgHistoryLimit > 0 && len(allMessages) > msgHistoryLimit {
 			allMessages = allMessages[:msgHistoryLimit]
+			hasMore = true
+		}
+		if window > 0 {
+			if msgHistorySort != "desc" {
+				slices.Reverse(allMessages)
+			}
+			if hasMore {
+				fmt.Fprintf(os.Stderr, "note: showing the newest %d messages; use --limit N (0 = all) or --start for more\n", len(allMessages))
+			}
 		}
 
 		// Resolve sender + mention names once per run (batched + cached).
@@ -178,6 +209,8 @@ Examples:
 			Messages: outputMessages,
 			Count:    len(outputMessages),
 			ChatID:   msgHistoryChatID,
+			Identity: msgHistoryAs,
+			HasMore:  hasMore,
 		}
 
 		output.JSON(result)
@@ -220,6 +253,8 @@ func convertMessage(m api.Message) api.OutputMessage {
 		MsgType:    m.MsgType,
 		CreateTime: formatMessageTime(m.CreateTime),
 		IsReply:    m.RootID != "" || m.ParentID != "",
+		RootID:     m.RootID,
+		ParentID:   m.ParentID,
 		ThreadID:   m.ThreadID,
 		Deleted:    m.Deleted,
 	}
@@ -1613,12 +1648,12 @@ Examples:
 
 func init() {
 	// msg history flags
-	msgHistoryCmd.Flags().StringVar(&msgHistoryChatID, "chat-id", "", "Chat ID or thread ID (required)")
+	msgHistoryCmd.Flags().StringVar(&msgHistoryChatID, "chat-id", "", "Chat ID, thread ID, or a message ID to read its thread (required)")
 	msgHistoryCmd.Flags().StringVar(&msgHistoryType, "type", "chat", "Container type: 'chat' or 'thread'")
 	msgHistoryCmd.Flags().StringVar(&msgHistoryStartTime, "start", "", "Start time (Unix timestamp or ISO 8601)")
 	msgHistoryCmd.Flags().StringVar(&msgHistoryEndTime, "end", "", "End time (Unix timestamp or ISO 8601)")
 	msgHistoryCmd.Flags().StringVar(&msgHistorySort, "sort", "", "Sort order: 'asc' or 'desc' (default: asc)")
-	msgHistoryCmd.Flags().IntVar(&msgHistoryLimit, "limit", 0, "Maximum number of messages to retrieve (0 = no limit)")
+	msgHistoryCmd.Flags().IntVar(&msgHistoryLimit, "limit", 0, "Maximum number of messages (0 = no limit; default: newest 20 of a chat unless --start is set)")
 	msgHistoryCmd.Flags().StringVar(&msgHistoryAs, "as", "user", "Read as 'user' (default, your identity) or 'bot'")
 
 	// msg resource flags
