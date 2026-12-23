@@ -366,6 +366,13 @@ How it stays fast (a warm resolve takes about 2 s, most of it Open API calls):
   first call. Opening or reloading a Messenger tab can put the workspace's other
   Messenger tabs into "degraded" mode, so a degraded kept tab is reloaded only when
   no other tab is ready.
+- The kept tab is a live Messenger: it keeps syncing in the background. On a small
+  shared machine that can cost a CPU core or more and steady disk writes. There,
+  run `lark msg close-tab` from a timer: it closes the kept tab once no lookup has
+  used it for `--idle` (default 10m; `--idle 0s` closes it now) and prints
+  `{"closed": true|false, "reason": "..."}`. It only closes the tab lark opened,
+  only while it still shows Messenger, and never a browser's last tab. The next
+  lookup opens a fresh tab and pays the first-load cost again.
 - A signed-out session fails at once with a message naming the browser and the
   sign-in page.
 - When the DevTools port cannot be reached, it falls back to browserctrl alone

@@ -382,7 +382,13 @@ func devtoolsEvalInMessenger(ctx context.Context, browser string, buildScript fu
 	own := st.Browsers[browser].TargetID
 	traceLink("%d tabs listed; kept tab %q", len(targets), own)
 	remember := func(targetID string) {
-		updateLinkState(func(s *linkState) { s.Browsers[browser] = linkBrowserEntry{Port: port, TargetID: targetID} })
+		updateLinkState(func(s *linkState) {
+			s.Browsers[browser] = linkBrowserEntry{Port: port, TargetID: targetID, UsedAt: time.Now()}
+		})
+	}
+	if own != "" {
+		// Mark the kept tab as in use before touching it, so "lark msg close-tab" does not close it mid-lookup.
+		remember(own)
 	}
 
 	run := func(t devtoolsTarget, wait time.Duration, mine bool) ([]byte, bool, error) {

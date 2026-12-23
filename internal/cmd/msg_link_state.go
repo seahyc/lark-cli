@@ -28,6 +28,9 @@ type linkTokenEntry struct {
 type linkBrowserEntry struct {
 	Port     int    `json:"port,omitempty"`
 	TargetID string `json:"target_id,omitempty"` // the Messenger tab lark opened and keeps for reuse
+	// UsedAt is when a lookup last started or finished in this browser. "lark msg close-tab" reads it to
+	// close the kept tab once lookups have gone quiet.
+	UsedAt time.Time `json:"used_at,omitzero"`
 }
 
 const maxCachedLinkTokens = 2000

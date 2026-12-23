@@ -24,6 +24,9 @@ var msgCmd = &cobra.Command{
 	Short: "Message commands",
 	Long:  "Retrieve and manage messages in Lark chats",
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
+		if cmd.Name() == "close-tab" {
+			return // browser housekeeping: it must keep working from a timer when the Lark sign-in has lapsed
+		}
 		validateScopeGroup("messages")
 	},
 }
