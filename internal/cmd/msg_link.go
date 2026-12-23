@@ -409,8 +409,9 @@ func resolveMessageScript(origin, token string) string {
 }
 
 // resolveMessageURL turns a token link into its chat and position. A token always names the same message, so
-// the answer is cached on disk; otherwise it runs one read operation in a signed-in Messenger tab. The session
-// stays in the browser; only the canonical jump URL is returned.
+// the answer is cached on disk; otherwise it asks Lark's web gateway with the browser's session cookie
+// (msg_link_gateway.go), or failing that runs the same read operation in a signed-in Messenger tab. Only the
+// canonical jump URL is returned.
 func resolveMessageURL(ctx context.Context, raw string) (messageLinkTarget, error) {
 	r, err := resolveMessageLink(ctx, raw)
 	return r.Target, err
@@ -425,7 +426,12 @@ func resolveMessageLink(ctx context.Context, raw string) (resolvedMessageLink, e
 	if e, ok := loadLinkState().Tokens[token]; ok && e.ChatID != "" && e.Position != "" {
 		return resolvedMessageLink{messageLinkTarget{e.ChatID, e.Position}, e.CreateMs}, nil
 	}
-	b, err := evalInMessengerTab(ctx, func(origin string) string { return resolveMessageScript(origin, token) })
+	// One direct request to Lark's web gateway first: no Messenger tab. The tab is the fallback.
+	b, err := resolveLinkViaGateway(ctx, u.Hostname(), token)
+	if err != nil {
+		traceLink("gateway route failed (%v); using a Messenger tab", err)
+		b, err = evalInMessengerTab(ctx, func(origin string) string { return resolveMessageScript(origin, token) })
+	}
 	if err != nil {
 		return resolvedMessageLink{}, err
 	}

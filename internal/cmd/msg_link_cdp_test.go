@@ -22,6 +22,8 @@ func TestMain(m *testing.M) {
 	dir, _ := os.MkdirTemp("", "lark-msg-link-test")
 	os.Setenv("LARK_MSG_LINK_CACHE", filepath.Join(dir, "message-links.json"))
 	os.Unsetenv("LARK_CDP_PORT")
+	// Tests never reach Lark's real web gateway; addFakeGateway switches the route back on against a fake.
+	os.Setenv("LARK_MSG_LINK_NO_GATEWAY", "1")
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
