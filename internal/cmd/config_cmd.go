@@ -23,6 +23,9 @@ var settableConfigKeys = map[string]func(string) (string, error){
 	"message_links.workspace_url": func(v string) (string, error) {
 		return linkWorkspaceOrigin(strings.TrimSpace(v))
 	},
+	"hooks.bot_send": func(v string) (string, error) {
+		return strings.TrimSpace(v), nil
+	},
 	"auto_update": func(v string) (string, error) {
 		switch strings.ToLower(strings.TrimSpace(v)) {
 		case "true", "on", "yes", "1":
@@ -69,7 +72,7 @@ func getConfigValue(key string) (string, error) {
 var configCmd = &cobra.Command{
 	Use:   "config",
 	Short: "Read and write CLI settings",
-	Long:  "Read and write CLI settings stored in the config file. Supported keys: message_links.browser, message_links.workspace_url.",
+	Long:  "Read and write CLI settings stored in the config file. Supported keys: auto_update, hooks.bot_send, message_links.browser, message_links.workspace_url.",
 }
 
 var configSetCmd = &cobra.Command{
