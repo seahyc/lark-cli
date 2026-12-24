@@ -20,3 +20,9 @@ oauth:
 # custom_emojis:
 #   "7405453485858095136": "ez-pepe"
 #   "7405453485858111520": "pepe-laugh"
+
+# A command run around every message sent as the bot (optional). It reads JSON on
+# stdin: "before_send", then "after_send" with the sent message's ids. Exit status
+# 3 before a send refuses it, with stderr as the reason (see USAGE.md).
+# hooks:
+#   bot_send: ~/.local/bin/my-hook

@@ -176,6 +176,11 @@ func (c *Client) doRequestWithTenantToken(method, path string, body interface{},
 		}
 	}
 
+	sent, err := beforeSend(method, path, jsonBody)
+	if err != nil {
+		return err
+	}
+
 	url := baseURL + path
 	retryable := isWriteMethod(method)
 
@@ -224,6 +229,7 @@ func (c *Client) doRequestWithTenantToken(method, path string, body interface{},
 		break
 	}
 
+	sent(respBody)
 	return decodeResponse(status, respBody, result)
 }
 

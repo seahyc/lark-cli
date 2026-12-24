@@ -53,6 +53,7 @@ func (c *Client) DoRawRequest(method, path string, params, data map[string]inter
 
 	var reqBody io.Reader
 	var contentType string
+	sent := func([]byte) {}
 
 	if len(formFields) > 0 {
 		// Multipart form
@@ -85,6 +86,11 @@ func (c *Client) DoRawRequest(method, path string, params, data map[string]inter
 		jsonBody, err := json.Marshal(data)
 		if err != nil {
 			return nil, fmt.Errorf("failed to marshal data: %w", err)
+		}
+		if !asUser {
+			if sent, err = beforeSend(method, fullURL, jsonBody); err != nil {
+				return nil, err
+			}
 		}
 		reqBody = bytes.NewBuffer(jsonBody)
 		contentType = "application/json; charset=utf-8"
@@ -135,6 +141,7 @@ func (c *Client) DoRawRequest(method, path string, params, data map[string]inter
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
+	sent(body)
 
 	return &RawAPIResponse{
 		StatusCode:  resp.StatusCode,

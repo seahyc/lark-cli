@@ -139,6 +139,12 @@ func GetAppSecret() string {
 	return viper.GetString("app_secret")
 }
 
+// GetBotSendHook returns the command run around each message sent as the bot
+// (hooks.bot_send), "" for none. A leading "~/" is the shell's to expand.
+func GetBotSendHook() string {
+	return strings.TrimSpace(viper.GetString("hooks.bot_send"))
+}
+
 // GetTimezone returns the default timezone
 func GetTimezone() string {
 	return viper.GetString("defaults.timezone")
