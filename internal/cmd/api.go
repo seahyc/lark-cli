@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -30,6 +31,8 @@ Examples:
 
   # POST with JSON body
   lark api POST /open-apis/task/v2/tasks --data '{"summary":"Ship it"}' --as user
+  # Body from standard input (use this when it holds a private link or value)
+  lark api POST /open-apis/task/v2/tasks --data - --as user < body.json
 
   # File upload (multipart)
   lark api POST /open-apis/im/v1/files --form file=@./report.pdf --form file_type=stream
@@ -70,7 +73,11 @@ Examples:
 		// Parse --data
 		var data map[string]interface{}
 		if apiData != "" {
-			if err := json.Unmarshal([]byte(apiData), &data); err != nil {
+			raw, err := readAPIData(apiData, cmd.InOrStdin())
+			if err != nil {
+				output.Fatalf("VALIDATION_ERROR", "cannot read --data from standard input: %v", err)
+			}
+			if err := json.Unmarshal(raw, &data); err != nil {
 				output.Fatalf("VALIDATION_ERROR", "invalid --data JSON: %v", err)
 			}
 		}
@@ -153,7 +160,15 @@ func runAPIList(args []string) {
 func init() {
 	apiCmd.Flags().StringVar(&apiAs, "as", "bot", "Identity: 'bot' (default) or 'user'")
 	apiCmd.Flags().StringVar(&apiParams, "params", "", "JSON query parameters")
-	apiCmd.Flags().StringVar(&apiData, "data", "", "JSON request body")
+	apiCmd.Flags().StringVar(&apiData, "data", "", "JSON request body; \"-\" reads it from standard input, which keeps private values out of the process list")
 	apiCmd.Flags().StringSliceVar(&apiForms, "form", nil, "Multipart form field (repeatable). key=value or key=@./path for files")
 	apiCmd.Flags().StringVar(&apiOutput, "output", "", "Save response body to file (for binary downloads)")
+}
+
+// readAPIData returns the --data value, or standard input when it is "-".
+func readAPIData(value string, stdin io.Reader) ([]byte, error) {
+	if value != "-" {
+		return []byte(value), nil
+	}
+	return io.ReadAll(stdin)
 }
