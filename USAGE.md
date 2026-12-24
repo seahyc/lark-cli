@@ -44,6 +44,17 @@ Set your app secret as environment variable:
 export LARK_APP_SECRET="your_app_secret"
 ```
 
+#### Send hook (optional)
+
+`hooks.bot_send` in `config.yaml` names a command run (through `sh`) around every message sent as the bot, by any
+command (`msg send`, `dm`, `api`). It reads one JSON object on stdin:
+
+- before: `{"event": "before_send", "app_id", "receive_id_type", "receive_id", "parent_id", "msg_type", "content"}`.
+  Exit status 3 refuses the send; what the hook wrote to stderr is the reason shown.
+- after: the same with `"event": "after_send"` and the sent message's `message_id`, `root_id`, `thread_id`, `chat_id`.
+
+Any other failure, or a hook slower than 15 seconds, only prints a warning. Messages sent as the user run no hook.
+
 ### 3. Authenticate
 
 ```bash
