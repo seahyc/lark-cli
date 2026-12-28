@@ -22,6 +22,9 @@ func Serve(ctx context.Context, s *Store) error {
 			s.Listen()
 		}
 	}()
+	if s.cfg.Wakes != nil {
+		go s.PassOn(ctx)
+	}
 	for _, server := range []*http.Server{web, agent} {
 		go func() { failed <- server.ListenAndServe() }()
 	}

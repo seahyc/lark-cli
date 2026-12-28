@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -27,6 +28,7 @@ type Config struct {
 	Agent      string   `json:"agent"`       // address of the agent door
 	Keys       []Key    `json:"keys"`
 	Clients    []Client `json:"clients"`
+	Wakes      *Wakes   `json:"wakes,omitempty"` // where outcomes go, instead of GET /agent/events
 }
 
 func ReadConfig(path string) (*Config, error) {
@@ -37,6 +39,9 @@ func ReadConfig(path string) (*Config, error) {
 	var c Config
 	if err := json.Unmarshal(raw, &c); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if c.Wakes != nil && c.Wakes.TokenFile != "" && !filepath.IsAbs(c.Wakes.TokenFile) {
+		c.Wakes.TokenFile = filepath.Join(filepath.Dir(path), c.Wakes.TokenFile)
 	}
 	return &c, c.check()
 }
@@ -51,6 +56,9 @@ func (c *Config) check() error {
 	}
 	if !chatID.MatchString(c.OwnerChat) || c.SenderName == "" || c.Web == "" || c.Agent == "" {
 		return fmt.Errorf("owner_chat, sender_name, web and agent are required")
+	}
+	if c.Wakes != nil && (c.Wakes.URL == "" || c.Wakes.TokenFile == "") {
+		return fmt.Errorf("wakes needs a url and a token_file")
 	}
 	if len(c.Keys) == 0 || len(c.Clients) == 0 {
 		return fmt.Errorf("at least one passkey and one client are required")

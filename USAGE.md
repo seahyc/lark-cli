@@ -103,6 +103,11 @@ How it stays honest:
   again.
 - `GET /agent/events?wait=25` gives a machine the outcomes and the owner's feedback for its sessions;
   `POST /agent/events/<seq>/taken` confirms one. The page shows feedback as not delivered until then.
+- With `"wakes": {"url": "http://127.0.0.1:8717", "token_file": "wakes.token"}` in the configuration, outcomes are
+  posted to a Switchboard queue instead: `POST /wakes/<client prefix without its colon>`, with `id`
+  (`draft-<draft>-<number>`), `kind` (`draft.outcome`) and the fields of the event. The reader reports
+  `{"delivered": true}` as the wake's result once the session was told. A relative `token_file` is beside the
+  configuration.
 
 ### 3. Authenticate
 

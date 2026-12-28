@@ -171,6 +171,8 @@ type Event struct {
 	Merged     int    `json:"merged,omitempty"` // how many drafts went into it
 
 	Answer *Answer `json:"answer,omitempty"` // to a question
+
+	Posted time.Time `json:"posted,omitzero"` // to the queue its machine reads; see wakes.go
 }
 
 type file struct {
@@ -1070,7 +1072,7 @@ func (s *Store) Events(prefix string) ([]Event, <-chan struct{}) {
 	defer s.mu.Unlock()
 	out := []Event{}
 	for _, e := range s.data.Events {
-		if strings.HasPrefix(e.Origin, prefix) {
+		if strings.HasPrefix(e.Origin, prefix) && s.cfg.Wakes == nil {
 			out = append(out, e)
 		}
 	}
