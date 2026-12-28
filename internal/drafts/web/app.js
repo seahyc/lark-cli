@@ -24,7 +24,6 @@ let compare = false; // the earlier version is open
 let past = false; // the settled ones are listed
 const notes = new Map(); // draft id -> his comments on passages and pictures, sent together
 const picks = new Map(); // question id -> the choice he marked; 0 is his own answer
-const own = new Map(); // draft id -> the thread that may answer the replies ("" for the bot)
 let shown = "", drawn = "";
 let version = ""; // of the list on the page
 let app = ""; // only this app's messages; empty for all
@@ -383,24 +382,24 @@ function editor(d) {
 }
 
 function ownership(d) {
-  if (!own.has(d.id)) own.set(d.id, "");
+  const choose = (own) => { d.replies = own; call("/api/replies", { id: d.id, rev: d.rev, own }).catch((e) => say(e.message)); };
   if (d.threads.length === 1) {
-    const tick = make("input", { type: "checkbox", checked: own.get(d.id) !== "" });
-    tick.onchange = () => own.set(d.id, tick.checked ? d.threads[0].id : "");
+    const tick = make("input", { type: "checkbox", checked: d.replies !== "" });
+    tick.onchange = () => choose(tick.checked ? d.threads[0].id : "");
     key("R", "Let this thread answer the replies", () => tick.click());
     return make("label", { className: "own", title: `As ${d.sender}, on this topic only, without asking you each time. Otherwise ${d.sender} answers.` }, tick, "Let this thread answer the replies", cap("R"));
   }
   const pick = make("select", { id: "own" }, make("option", { value: "", textContent: d.sender }),
     ...d.threads.map((t) => make("option", { value: t.id, textContent: title(t) })));
-  pick.value = own.get(d.id);
-  pick.onchange = () => own.set(d.id, pick.value);
+  pick.value = d.replies;
+  pick.onchange = () => choose(pick.value);
   key("R", "Choose who answers the replies", () => pick.focus());
   return make("label", { className: "own" }, "Replies are answered by", pick, cap("R"));
 }
 
 async function approve(d, button) {
   await during(button, "Waiting for passkey…", async () => {
-    const asking = await call("/api/approve/begin", { id: d.id, rev: d.rev, hash: d.hash, own: own.get(d.id) || "", seen: d.said?.at(-1)?.id || "" });
+    const asking = await call("/api/approve/begin", { id: d.id, rev: d.rev, hash: d.hash, own: d.replies || "", seen: d.said?.at(-1)?.id || "" });
     const credential = await passkey(asking.options);
     button.textContent = "Sending…";
     let sent;
