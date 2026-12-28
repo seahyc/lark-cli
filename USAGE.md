@@ -103,6 +103,8 @@ How it stays honest:
   again.
 - `GET /agent/events?wait=25` gives a machine the outcomes and the owner's feedback for its sessions;
   `POST /agent/events/<seq>/taken` confirms one. The page shows feedback as not delivered until then.
+- `POST /agent/vault` takes what `agent-vault phone requests --follow` prints, one line at a time. The page lists those
+  requests as links with their state; they are decided on the vault's own page only.
 - With `"wakes": {"url": "http://127.0.0.1:8717", "token_file": "wakes.token"}` in the configuration, outcomes are
   posted to a Switchboard queue instead: `POST /wakes/<client prefix without its colon>`, with `id`
   (`draft-<draft>-<number>`), `kind` (`draft.outcome`) and the fields of the event. The reader reports

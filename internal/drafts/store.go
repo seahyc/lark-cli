@@ -176,12 +176,13 @@ type Event struct {
 }
 
 type file struct {
-	Sessions map[string]time.Time `json:"sessions,omitempty"` // hash of a page cookie to when it ends
-	Drafts   map[string]*Draft    `json:"drafts"`
-	Events   []Event              `json:"events"`
-	Seq      int64                `json:"seq"`
-	Notice   *notice              `json:"notice,omitempty"`
-	Groups   map[string]string    `json:"groups,omitempty"` // person to the private group made for them
+	Sessions map[string]time.Time      `json:"sessions,omitempty"` // hash of a page cookie to when it ends
+	Drafts   map[string]*Draft         `json:"drafts"`
+	Events   []Event                   `json:"events"`
+	Seq      int64                     `json:"seq"`
+	Notice   *notice                   `json:"notice,omitempty"`
+	Vault    map[string][]VaultRequest `json:"vault,omitempty"`  // by client prefix
+	Groups   map[string]string         `json:"groups,omitempty"` // person to the private group made for them
 }
 
 // Problem is an error whose text is meant for whoever asked.

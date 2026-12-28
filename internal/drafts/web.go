@@ -410,41 +410,42 @@ func lines(p Payload, names map[string]string) [][]Segment {
 }
 
 type view struct {
-	ID       string      `json:"id"`
-	Rev      int         `json:"rev"`
-	Hash     string      `json:"hash"`
-	To       Place       `json:"to"`
-	Reply    *Quote      `json:"reply,omitempty"`
-	Why      string      `json:"why"`
-	Lines    [][]Segment `json:"lines"`
-	Text     string      `json:"text"`
-	Images   []Image     `json:"images,omitempty"`
-	Sender   string      `json:"sender"`
-	Threads  []Origin    `json:"threads"`
-	Expires  time.Time   `json:"expires"`
-	Warnings []string    `json:"warnings,omitempty"`
-	Edited   bool        `json:"edited,omitempty"`
-	Merged   bool        `json:"merged,omitempty"`
-	Changes  bool        `json:"changes,omitempty"` // waits for the thread, not for the owner
-	Feedback []Feedback  `json:"feedback,omitempty"`
-	Before   string      `json:"before,omitempty"`
-	Changed  string      `json:"changed,omitempty"`
-	Held     bool        `json:"held,omitempty"`
-	Due      time.Time   `json:"due,omitzero"`
-	Updated  time.Time   `json:"updated"`
-	Chat     string      `json:"chat,omitempty"` // opens it in Lark
-	Decided  time.Time   `json:"decided,omitzero"`
-	State    string      `json:"state,omitempty"` // how a decided one ended
-	Note     string      `json:"note,omitempty"`
-	App      string      `json:"app"`
-	Kind     string      `json:"kind"`
-	Until    string      `json:"until,omitempty"`
-	Replies  string      `json:"replies"`         // who answers them; "" for the bot
-	Said     []Said      `json:"said,omitempty"`  // the conversation it joins
-	Newer    int         `json:"newer,omitempty"` // how many of those came after it was written
-	Stale    string      `json:"stale,omitempty"` // why it may no longer fit
-	Question *Question   `json:"question,omitempty"`
-	Answer   *Answer     `json:"answer,omitempty"`
+	ID       string        `json:"id"`
+	Rev      int           `json:"rev"`
+	Hash     string        `json:"hash"`
+	To       Place         `json:"to"`
+	Reply    *Quote        `json:"reply,omitempty"`
+	Why      string        `json:"why"`
+	Lines    [][]Segment   `json:"lines"`
+	Text     string        `json:"text"`
+	Images   []Image       `json:"images,omitempty"`
+	Sender   string        `json:"sender"`
+	Threads  []Origin      `json:"threads"`
+	Expires  time.Time     `json:"expires"`
+	Warnings []string      `json:"warnings,omitempty"`
+	Edited   bool          `json:"edited,omitempty"`
+	Merged   bool          `json:"merged,omitempty"`
+	Changes  bool          `json:"changes,omitempty"` // waits for the thread, not for the owner
+	Feedback []Feedback    `json:"feedback,omitempty"`
+	Before   string        `json:"before,omitempty"`
+	Changed  string        `json:"changed,omitempty"`
+	Held     bool          `json:"held,omitempty"`
+	Due      time.Time     `json:"due,omitzero"`
+	Updated  time.Time     `json:"updated"`
+	Chat     string        `json:"chat,omitempty"` // opens it in Lark
+	Decided  time.Time     `json:"decided,omitzero"`
+	State    string        `json:"state,omitempty"` // how a decided one ended
+	Note     string        `json:"note,omitempty"`
+	App      string        `json:"app"`
+	Kind     string        `json:"kind"`
+	Until    string        `json:"until,omitempty"`
+	Replies  string        `json:"replies"`         // who answers them; "" for the bot
+	Said     []Said        `json:"said,omitempty"`  // the conversation it joins
+	Newer    int           `json:"newer,omitempty"` // how many of those came after it was written
+	Stale    string        `json:"stale,omitempty"` // why it may no longer fit
+	Question *Question     `json:"question,omitempty"`
+	Answer   *Answer       `json:"answer,omitempty"`
+	Vault    *VaultRequest `json:"vault,omitempty"`
 }
 
 func (d *Draft) kind() string {
@@ -538,6 +539,9 @@ func (p *Page) list(item string) any {
 	for _, d := range decided[:min(len(decided), 60)] {
 		past = append(past, p.view(d, nil))
 	}
+	asked, answered := p.store.vaultViews()
+	open, past = append(open, asked...), append(past, answered...)
+	slices.SortStableFunc(past, func(a, b view) int { return b.Decided.Compare(a.Decided) })
 	out := map[string]any{"drafts": open, "decided": past, "version": now}
 	if d := p.store.Linked(item); d != nil {
 		if d.ID != item {

@@ -132,6 +132,7 @@ const fresh = (d) => d.group === "needs" && !!d.before;
 function face(d) {
   const box = make("span", { className: "face" + (d.question ? " asks" : ""), ariaHidden: "true" });
   if (d.question) { box.textContent = "?"; return box; }
+  if (d.vault) { box.append(arrow("M5 8V6a4 4 0 0 1 8 0v2M4 8h10v7H4z")); return box; }
   const letters = () => { box.textContent = [...d.to.name.replace(/^#/, "")][0] || "?"; };
   if (d.to.avatar) {
     const picture = make("img", { src: "/api/images/" + d.to.avatar, alt: "" });
@@ -195,7 +196,7 @@ function dialog(box, close) {
 
 // ---- comments on a passage or an area ----
 
-const notable = (d) => !!d && (d.group === "needs" || d.group === "changing");
+const notable = (d) => !!d && !d.vault && (d.group === "needs" || d.group === "changing");
 const of = (d) => notes.get(d.id) || [];
 const said = (d) => typed.has(d.id) || of(d).length > 0;
 const outgoing = (d) => of(d).map(({ quote, image, area, comment }) => ({ quote, image, area, comment }));
@@ -309,6 +310,7 @@ function threadLink(t) {
 
 // Who will read it. Every name is one tap away.
 function recipients(d) {
+  if (d.vault) return make("p", { textContent: `Vault request${d.why ? " by " + d.why : ""}, ${d.vault.machine}` });
   if (d.question) return make("p", {}, "Asked by ", threadLink(d.threads[0]));
   const t = d.to, where = `${d.app}, ${d.kind.toLowerCase()}`;
   if (t.new) return make("p", { textContent: `New private group. Approving creates it with ${t.people.join(", ")} and ${d.sender}.` });
@@ -475,6 +477,18 @@ function answering(d) {
   return b.node;
 }
 
+// ---- a vault request: decided on the vault's own page, only linked here ----
+
+const vaultState = { waiting: "Waits for you", approved: "Approved, not used yet", "partly approved": "Partly approved, not used yet", denied: "You denied it", expired: "Expired", claimed: "Approved and in use", replaced: "A newer request took its place", revoked: "Revoked", "policy changed": "No longer valid: the vault’s rules changed" };
+function vault(d) {
+  const v = d.vault, node = make("article", { id: "message", className: "question " + d.group }), waits = d.group === "needs";
+  node.append(make("h2", { textContent: vaultState[d.state] || d.state }));
+  const some = v.approved_operations && v.approved_operations < v.operations ? `${v.approved_operations} of ${v.operations} operations approved.` : v.operations ? `${v.operations} ${v.operations === 1 ? "operation" : "operations"}.` : "";
+  node.append(make("p", { textContent: [some, waits ? `Expires ${clock(d.expires)}.` : "", v.reason || ""].filter(Boolean).join(" ") }));
+  if (waits) node.append(make("p", { className: "soft", textContent: v.link ? "You see what it can do, and approve or deny it, on the vault’s page. This list only follows it." : "Its public address has closed. The thread that asked must send a new link." }));
+  return node;
+}
+
 // ---- the main pane: one message, in the conversation it joins ----
 
 function message(d) {
@@ -527,6 +541,7 @@ function message(d) {
 // there is feedback, the message cannot be sent, so what he typed is never lost
 // and never sends anything.
 function dock(d) {
+  if (d.vault) return d.group === "needs" && /^https:/.test(d.vault.link || "") ? make("div", { className: "dock" }, make("a", { className: "primary wide", href: d.vault.link, target: "_blank", rel: "noreferrer" }, "Open in agent-vault", cap(chord("go")))) : "";
   if (d.decided) return "";
   if (d.question && d.group === "needs") return make("div", { className: "dock" }, answering(d));
   const share = action("Share feedback", (b) => during(b, "Sharing…", () => back(d, typed.get(d.id) || "", "Feedback sent, a new version is coming.")));
@@ -610,7 +625,7 @@ function step(by) {
 }
 
 function row(d) {
-  const line = { needs: () => (fresh(d) ? "New version. " : d.stale ? "Check again. " : "") + d.why,
+  const line = d.vault ? d.group === "needs" ? d.why || "Vault access" : vaultState[d.state] || d.state : { needs: () => (fresh(d) ? "New version. " : d.stale ? "Check again. " : "") + d.why,
     changing: () => (d.feedback.at(-1)?.taken ? "Writing a new version" : "Waiting for the thread"), held: () => (d.until ? "On hold until " + d.until : "On hold"),
     sent: () => d.why, closed: () => (d.answer?.label ? "Answered: " + d.answer.label : ended[d.state] || d.state) }[d.group]();
   const due = d.group === "needs" && d.due;
@@ -668,15 +683,15 @@ function render(force) {
   }
   const at = placed === d.id && $("log")?.scrollTop, idle = [document.body, null].includes(document.activeElement) || document.activeElement.id === "box";
   if (read.of !== d.id + d.rev) read = { of: d.id + d.rev, at: Date.now() };
-  const node = d.question ? decision(d) : message(d), log = make("div", { id: "log" }, node);
+  const node = d.vault ? vault(d) : d.question ? decision(d) : message(d), log = make("div", { id: "log" }, node);
   $("main").replaceChildren(header(d), log, dock(d));
   // A long one opens where it starts, with the last thing said above it.
   const start = node.querySelector(".bubble, .edit")?.offsetTop - log.offsetTop - Math.min(150, log.clientHeight / 4);
-  log.scrollTop = at === false || at === undefined ? (d.question ? 0 : start) : at;
+  log.scrollTop = at === false || at === undefined ? (d.question || d.vault ? 0 : start) : at;
   if (placed !== d.id || idle) ready();
   placed = d.id;
   highlight(d);
-  if (!d.decided && looked !== d.id) { looked = d.id; call("/api/look", { id: d.id, rev: d.rev }).catch(() => {}); }
+  if (!d.decided && !d.vault && looked !== d.id) { looked = d.id; call("/api/look", { id: d.id, rev: d.rev }).catch(() => {}); }
 }
 
 // ---- swiping ----
@@ -785,7 +800,7 @@ function take(answer, force) {
   shown = now;
   const before = find(chosen);
   items = new Map(LISTS.map((l) => [l.key, []]));
-  for (const d of answer.drafts) { d.group = d.changes ? "changing" : d.held ? "held" : "needs"; items.get(d.group === "needs" ? "pending" : "working").push(d); }
+  for (const d of answer.drafts) { d.group = d.vault ? (d.state === "waiting" ? "needs" : "changing") : d.changes ? "changing" : d.held ? "held" : "needs"; items.get(d.group === "needs" ? "pending" : "working").push(d); }
   for (const d of answer.decided) { d.group = d.state === "sent" ? "sent" : "closed"; items.get("settled").push(d); }
   for (const k of OPEN) items.set(k, arrange(items.get(k)));
   if (app && !answer.drafts.some((d) => d.app === app)) app = "";

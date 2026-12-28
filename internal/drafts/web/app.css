@@ -135,6 +135,8 @@ kbd { font: inherit; font-size: 12px; opacity: .5; }
 .choices:disabled label { cursor: default; opacity: .65; }
 .answer { margin-bottom: 8px; padding: 4px 18px 15px; border-radius: 12px; background: var(--said); }
 .answer blockquote { margin: 0; white-space: pre-wrap; }
+.wide { width: 100%; min-height: 46px; text-decoration: none; }
+.face svg { width: 20px; height: 20px; }
 .asks.face { color: var(--wait); }
 .does .primary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .links { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px; }
