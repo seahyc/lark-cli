@@ -237,9 +237,14 @@ func (s *Store) noticeCard(n *notice, replaced bool) string {
 	return string(raw)
 }
 
+// isOwner knows the owner by the name in the settings, also where Lark adds a family name.
+func isOwner(name, owner string) bool {
+	return owner != "" && (name == owner || strings.HasPrefix(name, owner+" "))
+}
+
 // whom says who a message is for, and where they will read it.
 func (d *Draft) whom(owner string) string {
-	others := slices.DeleteFunc(slices.Clone(d.To.People), func(name string) bool { return name == owner })
+	others := slices.DeleteFunc(slices.Clone(d.To.People), func(name string) bool { return isOwner(name, owner) })
 	name := shorten(d.To.Name, 60)
 	switch {
 	case d.Payload.Outside != nil:

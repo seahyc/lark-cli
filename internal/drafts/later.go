@@ -137,7 +137,7 @@ func (s *Store) wroteFirst(d *Draft, said []Said) (bool, error) {
 		return false, nil
 	}
 	who := said[i].From
-	if who == s.cfg.OwnerName && who != "" {
+	if isOwner(who, s.cfg.OwnerName) {
 		who = "You"
 	}
 	return true, s.stop(d, fmt.Sprintf("%s wrote there first, so this does not go out at %s.", who, clock(d.SendAt, s.now())))
