@@ -82,6 +82,14 @@ func (s *Store) AgentHandler() http.Handler {
 		}
 		return s.brief(s.Record(r.PathValue("id"), q.Choice, q.Words, q.Said))
 	})
+	// What the machine's vault waits for, as `agent-vault phone requests --follow` prints it.
+	handle("POST /agent/vault", func(c Client, r *http.Request) (any, error) {
+		var page VaultPage
+		if json.NewDecoder(r.Body).Decode(&page) != nil {
+			return nil, problem(400, "The request is not valid JSON.")
+		}
+		return ok, s.Vault(c, page)
+	})
 	handle("POST /agent/images", func(c Client, r *http.Request) (any, error) {
 		raw, err := io.ReadAll(r.Body)
 		if err != nil {

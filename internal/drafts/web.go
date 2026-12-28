@@ -88,6 +88,19 @@ func (p *Page) Handler() http.Handler {
 		w.Header().Set("Content-Type", kind)
 		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(raw)) // Safari plays a video only from ranges
 	})
+	mux.HandleFunc("GET /api/images/{draft}/{message}/{key}", func(w http.ResponseWriter, r *http.Request) {
+		if !p.admit(w, r, nil) {
+			return
+		}
+		raw, kind, err := p.store.picture(r.PathValue("draft"), r.PathValue("message"), r.PathValue("key"))
+		if err != nil {
+			answer(w, nil, problem(404, "That picture could not be read from Lark."))
+			return
+		}
+		w.Header().Set("Content-Type", kind)
+		w.Header().Set("Cache-Control", "private, max-age=86400") // a key always names the same picture
+		w.Write(raw)
+	})
 	mux.HandleFunc("GET /api/drafts", func(w http.ResponseWriter, r *http.Request) {
 		if p.admit(w, r, nil) {
 			p.wait(w, r)
@@ -410,41 +423,44 @@ func lines(p Payload, names map[string]string) [][]Segment {
 }
 
 type view struct {
-	ID       string      `json:"id"`
-	Rev      int         `json:"rev"`
-	Hash     string      `json:"hash"`
-	To       Place       `json:"to"`
-	Reply    *Quote      `json:"reply,omitempty"`
-	Why      string      `json:"why"`
-	Lines    [][]Segment `json:"lines"`
-	Text     string      `json:"text"`
-	Images   []Image     `json:"images,omitempty"`
-	Sender   string      `json:"sender"`
-	Threads  []Origin    `json:"threads"`
-	Expires  time.Time   `json:"expires"`
-	Warnings []string    `json:"warnings,omitempty"`
-	Edited   bool        `json:"edited,omitempty"`
-	Merged   bool        `json:"merged,omitempty"`
-	Changes  bool        `json:"changes,omitempty"` // waits for the thread, not for the owner
-	Feedback []Feedback  `json:"feedback,omitempty"`
-	Before   string      `json:"before,omitempty"`
-	Changed  string      `json:"changed,omitempty"`
-	Held     bool        `json:"held,omitempty"`
-	Due      time.Time   `json:"due,omitzero"`
-	Updated  time.Time   `json:"updated"`
-	Chat     string      `json:"chat,omitempty"` // opens it in Lark
-	Decided  time.Time   `json:"decided,omitzero"`
-	State    string      `json:"state,omitempty"` // how a decided one ended
-	Note     string      `json:"note,omitempty"`
-	App      string      `json:"app"`
-	Kind     string      `json:"kind"`
-	Until    string      `json:"until,omitempty"`
-	Replies  string      `json:"replies"`         // who answers them; "" for the bot
-	Said     []Said      `json:"said,omitempty"`  // the conversation it joins
-	Newer    int         `json:"newer,omitempty"` // how many of those came after it was written
-	Stale    string      `json:"stale,omitempty"` // why it may no longer fit
-	Question *Question   `json:"question,omitempty"`
-	Answer   *Answer     `json:"answer,omitempty"`
+	ID       string        `json:"id"`
+	Rev      int           `json:"rev"`
+	Hash     string        `json:"hash"`
+	To       Place         `json:"to"`
+	Reply    *Quote        `json:"reply,omitempty"`
+	Why      string        `json:"why"`
+	Lines    [][]Segment   `json:"lines"`
+	Text     string        `json:"text"`
+	Images   []Image       `json:"images,omitempty"`
+	Sender   string        `json:"sender"`
+	Threads  []Origin      `json:"threads"`
+	Expires  time.Time     `json:"expires"`
+	Warnings []string      `json:"warnings,omitempty"`
+	Edited   bool          `json:"edited,omitempty"`
+	Merged   bool          `json:"merged,omitempty"`
+	Changes  bool          `json:"changes,omitempty"` // waits for the thread, not for the owner
+	Feedback []Feedback    `json:"feedback,omitempty"`
+	Before   string        `json:"before,omitempty"`
+	Changed  string        `json:"changed,omitempty"`
+	Held     bool          `json:"held,omitempty"`
+	Due      time.Time     `json:"due,omitzero"`
+	Updated  time.Time     `json:"updated"`
+	Chat     string        `json:"chat,omitempty"` // opens it in Lark
+	Decided  time.Time     `json:"decided,omitzero"`
+	State    string        `json:"state,omitempty"` // how a decided one ended
+	Note     string        `json:"note,omitempty"`
+	App      string        `json:"app"`
+	Kind     string        `json:"kind"`
+	Until    string        `json:"until,omitempty"`
+	Replies  string        `json:"replies"`          // who answers them; "" for the bot
+	Said     []Said        `json:"said,omitempty"`   // the conversation it joins
+	Unread   bool          `json:"unread,omitempty"` // Lark could not be asked just now
+	Parent   string        `json:"parent,omitempty"` // the message it answers
+	Newer    int           `json:"newer,omitempty"`  // how many of those came after it was written
+	Stale    string        `json:"stale,omitempty"`  // why it may no longer fit
+	Question *Question     `json:"question,omitempty"`
+	Answer   *Answer       `json:"answer,omitempty"`
+	Vault    *VaultRequest `json:"vault,omitempty"`
 }
 
 func (d *Draft) kind() string {
@@ -485,7 +501,7 @@ func (p *Page) wait(w http.ResponseWriter, r *http.Request) {
 // stamp names the state the page shows. Another process starts another row.
 func (p *Page) stamp() string { return fmt.Sprintf("%s-%d", p.boot, p.store.version) }
 
-func (p *Page) view(d *Draft, said []Said) view {
+func (p *Page) view(d *Draft, around *talk) view {
 	v := view{ID: d.ID, Rev: d.Rev, Hash: d.Payload.Hash(), To: d.To, Reply: d.Reply, Why: d.Why,
 		Lines: lines(d.Payload, d.Names), Text: d.Readable(), Images: d.Images, Sender: p.cfg.SenderName, Threads: d.Origins,
 		Expires: d.Expires, Warnings: d.Warnings, Edited: d.Edited, Merged: len(d.Sources) > 0,
@@ -495,8 +511,11 @@ func (p *Page) view(d *Draft, said []Said) view {
 		v.App, v.Kind, v.Question, v.Answer = "Decisions", "", d.Question, d.Answer
 	}
 	if d.pending() && d.Question == nil {
-		v.Said = said
-		after := d.since(said)
+		if around != nil {
+			v.Said, v.Unread = around.said, around.failed
+		}
+		v.Parent = d.Payload.ParentID
+		after := d.since(v.Said)
 		v.Newer = len(after)
 		switch old := p.store.now().Sub(d.Updated); {
 		case len(after) > 0 && d.close():
@@ -526,9 +545,9 @@ func (p *Page) list(item string) any {
 	open, past := []view{}, []view{}
 	p.store.mu.Lock()
 	now := p.stamp()
-	talks := map[string][]Said{}
+	talks := map[string]*talk{}
 	for id, t := range p.store.talks {
-		talks[id] = t.said
+		talks[id] = t
 	}
 	p.store.mu.Unlock()
 	waiting, decided := p.store.Lists()
@@ -538,6 +557,9 @@ func (p *Page) list(item string) any {
 	for _, d := range decided[:min(len(decided), 60)] {
 		past = append(past, p.view(d, nil))
 	}
+	asked, answered := p.store.vaultViews()
+	open, past = append(open, asked...), append(past, answered...)
+	slices.SortStableFunc(past, func(a, b view) int { return b.Decided.Compare(a.Decided) })
 	out := map[string]any{"drafts": open, "decided": past, "version": now}
 	if d := p.store.Linked(item); d != nil {
 		if d.ID != item {

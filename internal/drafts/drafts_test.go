@@ -72,6 +72,9 @@ func (*fakeLark) Quote(id string) (string, string, string, error) {
 }
 
 func (f *fakeLark) Talk(chat, parent string) ([]Said, error) { return f.talk, f.deaf }
+func (f *fakeLark) Picture(message, key string) ([]byte, error) {
+	return []byte("\x89PNG\r\n\x1a\n"), nil
+}
 
 func (*fakeLark) Person(id string) (string, error) {
 	if id == "ou_bo" {
@@ -1109,7 +1112,7 @@ func TestAnApprovalWaitsForWhatWasSaidSince(t *testing.T) {
 	w := newWorld(t)
 	d := w.add("Thursday")
 	w.signIn()
-	w.lark.talk = []Said{{"om_1", "Ann Lee", "when?", d.Updated.Add(-time.Minute)}, {"om_2", "Ann Lee", "never mind", d.Updated.Add(time.Minute)}}
+	w.lark.talk = []Said{{ID: "om_1", From: "Ann Lee", Text: "when?", At: d.Updated.Add(-time.Minute), Pictures: []string{"img_1"}}, {ID: "om_2", From: "Ann Lee", Text: "never mind", At: d.Updated.Add(time.Minute)}}
 	if code, _ := w.approve(d, ""); code != 409 || len(w.lark.sent) != 0 {
 		t.Fatal("approved without seeing the newer message", code)
 	}
@@ -1124,6 +1127,11 @@ func TestAnApprovalWaitsForWhatWasSaidSince(t *testing.T) {
 	}
 	if list("") != 200 || got.Drafts[0].Newer != 1 || got.Drafts[0].Stale == "" || got.Drafts[0].Said[1].Text != "never mind" {
 		t.Fatalf("%+v", got)
+	}
+	for path, want := range map[string]int{"om_1/img_1": 200, "om_1/img_2": 404, "om_2/img_1": 404, "om_9/img_1": 404} {
+		if code := w.do(w.page, httptest.NewRequest("GET", origin+"/api/images/"+d.ID+"/"+path, nil), nil); code != want {
+			t.Error("a picture from the conversation", path, code)
+		}
 	}
 	// A page that has everything hears about the next change at once.
 	heard := make(chan bool)

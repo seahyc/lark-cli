@@ -171,15 +171,18 @@ type Event struct {
 	Merged     int    `json:"merged,omitempty"` // how many drafts went into it
 
 	Answer *Answer `json:"answer,omitempty"` // to a question
+
+	Posted time.Time `json:"posted,omitzero"` // to the queue its machine reads; see wakes.go
 }
 
 type file struct {
-	Sessions map[string]time.Time `json:"sessions,omitempty"` // hash of a page cookie to when it ends
-	Drafts   map[string]*Draft    `json:"drafts"`
-	Events   []Event              `json:"events"`
-	Seq      int64                `json:"seq"`
-	Notice   *notice              `json:"notice,omitempty"`
-	Groups   map[string]string    `json:"groups,omitempty"` // person to the private group made for them
+	Sessions map[string]time.Time      `json:"sessions,omitempty"` // hash of a page cookie to when it ends
+	Drafts   map[string]*Draft         `json:"drafts"`
+	Events   []Event                   `json:"events"`
+	Seq      int64                     `json:"seq"`
+	Notice   *notice                   `json:"notice,omitempty"`
+	Vault    map[string][]VaultRequest `json:"vault,omitempty"`  // by client prefix
+	Groups   map[string]string         `json:"groups,omitempty"` // person to the private group made for them
 }
 
 // Problem is an error whose text is meant for whoever asked.
@@ -216,6 +219,7 @@ type Messenger interface {
 	// Talk is the end of the conversation a message would join, oldest first: the
 	// thread of parentID, or the chat when that is empty.
 	Talk(chatID, parentID string) ([]Said, error)
+	Picture(messageID, key string) ([]byte, error)
 	// Person is a colleague's full name.
 	Person(openID string) (string, error)
 	// Groups finds the bot's chats with exactly this name.
@@ -1070,7 +1074,7 @@ func (s *Store) Events(prefix string) ([]Event, <-chan struct{}) {
 	defer s.mu.Unlock()
 	out := []Event{}
 	for _, e := range s.data.Events {
-		if strings.HasPrefix(e.Origin, prefix) {
+		if strings.HasPrefix(e.Origin, prefix) && s.cfg.Wakes == nil {
 			out = append(out, e)
 		}
 	}
