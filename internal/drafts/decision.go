@@ -32,6 +32,9 @@ type Question struct {
 	Choices   []Choice `json:"choices"`
 	Recommend int      `json:"recommend"` // counted from 1
 	Because   string   `json:"because"`
+	// About names what the answer is for, as the tool that acts on it knows it:
+	// that tool acts on no other question's answer. The owner sees it.
+	About string `json:"about,omitempty"`
 }
 
 type Choice struct {
@@ -89,6 +92,10 @@ func (q *Question) check(title string) error {
 		if utf8.RuneCountInString(q.Choices[i].Detail) > maxWhy || secret.MatchString(q.Choices[i].Detail) {
 			return problem(400, "Explain choice %d in at most %d characters, without secrets.", i+1, maxWhy)
 		}
+	}
+	q.About = strings.Join(strings.Fields(q.About), " ")
+	if utf8.RuneCountInString(q.About) > maxTitle || secret.MatchString(q.About) {
+		return problem(400, "Name what the answer is for in at most %d characters, without secrets.", maxTitle)
 	}
 	var missing []string
 	for _, p := range parts {

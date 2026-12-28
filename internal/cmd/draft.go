@@ -682,7 +682,7 @@ func (l larkMessenger) Change(messageID, content string) error {
 	return resp.Err()
 }
 
-var draftTitle, draftContext, draftRisks, draftEffects, draftTradeOffs, draftBecause, draftReplaces, draftQuote, draftMessageID, draftThread string
+var draftTitle, draftContext, draftRisks, draftEffects, draftTradeOffs, draftBecause, draftReplaces, draftQuote, draftMessageID, draftThread, draftAbout string
 var draftChoices []string
 var draftRecommend, draftChoice int
 
@@ -703,7 +703,7 @@ decision needs one: an answer here never opens the vault.`,
 	Args: cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		q := drafts.Question{Context: unescapeString(draftContext), Risks: unescapeString(draftRisks), Effects: unescapeString(draftEffects),
-			TradeOffs: unescapeString(draftTradeOffs), Recommend: draftRecommend, Because: unescapeString(draftBecause)}
+			TradeOffs: unescapeString(draftTradeOffs), Recommend: draftRecommend, Because: unescapeString(draftBecause), About: draftAbout}
 		for _, c := range draftChoices {
 			label, detail, _ := strings.Cut(c, ":")
 			q.Choices = append(q.Choices, drafts.Choice{Label: label, Detail: detail})
@@ -774,6 +774,7 @@ func init() {
 	draftAskCmd.Flags().StringVar(&draftBy, "by", "", "When it must be decided, as 16:00 or 2026-01-31 16:00. Only for a real deadline")
 	draftAskCmd.Flags().StringVar(&draftReplaces, "replaces", "", "Id of the question this is a new version of")
 	draftAskCmd.Flags().StringVar(&draftChanged, "changed", "", "With --replaces: one line on what is new")
+	draftAskCmd.Flags().StringVar(&draftAbout, "about", "", "What the answer is for, for a tool that acts on it, such as conv:om_…; the owner sees it, and `lark draft show` returns it with the answer")
 	draftAskCmd.MarkFlagRequired("choice")
 	draftAskCmd.MarkFlagRequired("recommend")
 	draftAnswerCmd.Flags().IntVar(&draftChoice, "choice", 0, "Number of the choice his words pick; leave it out when his words are another answer")

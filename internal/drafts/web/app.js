@@ -431,7 +431,7 @@ function decision(d) {
   if (fresh(d)) node.append(make("p", { className: "wait", textContent: `New version. ${d.changed || ""}` }), d.feedback?.length ? make("p", { className: "soft", textContent: `You had asked: “${d.feedback.at(-1).text}”` }) : "");
   if (d.group === "needs" && d.due) node.append(make("p", { className: "wait", textContent: `Needs an answer by ${clock(d.due)}.` }));
   if (d.answer) node.append(verdict(d.answer));
-  node.append(...rich(q.context), part("Risks, and how they are handled", q.risks), part("What else it changes", q.effects), part("Trade-offs", q.trade_offs), part(`Recommended: ${q.choices[q.recommend - 1].label}`, q.because));
+  node.append(...rich(q.context), part("Risks, and how they are handled", q.risks), part("What else it changes", q.effects), part("Trade-offs", q.trade_offs), part(`Recommended: ${q.choices[q.recommend - 1].label}`, q.because), q.about ? make("p", { className: "soft", textContent: `The answer applies to ${q.about}.` }) : "");
 
   if (d.answer) return node;
   const box = make("fieldset", { className: "choices", disabled: d.group !== "needs" }, make("legend", { textContent: "Your choices" }));

@@ -254,3 +254,21 @@ func TestCommentsReachTheThreadWithWhatTheyAreAbout(t *testing.T) {
 		t.Fatalf("%q", a.Words)
 	}
 }
+
+func TestTheRecordSaysWhatItIsFor(t *testing.T) {
+	w := newWorld(t)
+	d := w.question()
+	q := *d.Question
+	q.About = " conv:om_1 "
+	if _, err := w.store.Question(QuestionRequest{Origin: w.session, Title: "May this session answer Ann?", Question: q, Replaces: d.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.store.Record(d.ID, 1, "yes, this session", said(w)); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := w.store.brief(w.store.Mine("t3:")[0], nil)
+	got := b.(*Brief)
+	if got.Origin != w.session.ID || got.Question.About != "conv:om_1" || got.Answer == nil || got.Answer.Choice != 1 || got.Answer.Said.MessageID != "m1" {
+		t.Fatalf("the record is %+v", got)
+	}
+}
