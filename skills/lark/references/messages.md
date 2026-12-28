@@ -40,6 +40,7 @@ lark draft add --to oc_12345 --parent-id om_abcdef --why "..." --text - < reply.
 lark draft add --to ou_abc --image a.png --image b.png --why "..." --text "...{{image}}..."   # private group with one person
 lark draft show d-abc                                         # state, feedback, message id
 lark draft replace d-abc --changed "Shorter" --text "..."     # new version, with one line on what is new
+lark draft hold d-abc --until "the fix is live"                # must not go out before that
 lark draft withdraw d-abc                                     # no longer needed
 ```
 The owner reads it on a page, then approves, edits, rejects or leaves feedback. The service sends exactly what was
@@ -49,8 +50,9 @@ Lark gave no clear answer: check the chat before writing it again. `--text` work
 supported. Pictures go at each `{{image}}`, or at the end; `replace` keeps them unless given new ones. `--to` with a
 person's open id is the private group of the owner, them and the bot; if there is none, approving makes it. `--to me` is
 the owner's own chat with the bot. `--by 16:00` (or `--by "2026-01-31 16:00"`) marks a real deadline and lists it
-first. `--why` is the line the owner sees in the list: start with what the message does. `on hold` means the owner put it
-aside: leave it. Give the owner the draft's `page` link instead of pasting the text.
+first. `--why` is the line the owner sees in the list: start with what the message does. `on hold` means it
+must wait: leave it; only the owner takes it off hold. The page shows the conversation around the draft and stops an
+approval when someone wrote there since, so write a new version if a reply changes what the message should say. Give the owner the draft's `page` link instead of pasting the text.
 
 **Read / search / forward:**
 ```bash

@@ -79,6 +79,13 @@ func (s *Store) AgentHandler() http.Handler {
 		}
 		return s.brief(s.Withdraw(r.PathValue("id"), q.Origin.ID))
 	})
+	handle("POST /agent/drafts/{id}/hold", func(c Client, r *http.Request) (any, error) {
+		q, err := read(c, r)
+		if err != nil {
+			return nil, err
+		}
+		return s.brief(s.SetAside(r.PathValue("id"), q.Origin.ID, q.Until))
+	})
 	handle("GET /agent/drafts", func(c Client, r *http.Request) (any, error) {
 		out := []Brief{}
 		for _, d := range s.Mine(c.Prefix) {
@@ -127,6 +134,7 @@ type Brief struct {
 	Images    []Image   `json:"images,omitempty"`
 	Warnings  []string  `json:"warnings,omitempty"`
 	Note      string    `json:"note,omitempty"`
+	Until     string    `json:"until,omitempty"`
 	Feedback  []string  `json:"feedback,omitempty"`
 	MessageID string    `json:"message_id,omitempty"`
 	Expires   time.Time `json:"expires"`
@@ -142,7 +150,7 @@ func (s *Store) brief(d *Draft, err error) (any, error) {
 		feedback = append(feedback, f.Text)
 	}
 	return &Brief{Feedback: feedback, ID: d.ID, State: d.State, Origin: d.Origins[0].ID, Title: d.Origins[0].Title, To: d.To, Reply: d.Reply, Why: d.Why,
-		Text: d.Readable(), Images: d.Images, Warnings: d.Warnings, Note: d.Note, MessageID: d.MessageID, Expires: d.Expires,
+		Text: d.Readable(), Images: d.Images, Warnings: d.Warnings, Note: d.Note, Until: d.Until, MessageID: d.MessageID, Expires: d.Expires,
 		Page: s.cfg.Origin + "/#" + d.ID}, nil
 }
 

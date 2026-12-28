@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -39,15 +40,17 @@ type Page struct {
 	store     *Store
 	cfg       *Config
 	host      string
+	boot      string
 	version   string // of the page's files; a tab that has older ones may show a message incompletely
 	mu        sync.Mutex
+	closing   <-chan struct{}
 	logins    map[string]approvalTicket // anyone may ask to sign in, so these are apart
 	approvals map[string]approvalTicket
 }
 
 func NewPage(s *Store) *Page {
 	u, _ := url.Parse(s.cfg.Origin)
-	return &Page{store: s, cfg: s.cfg, host: u.Host,
+	return &Page{store: s, cfg: s.cfg, host: u.Host, boot: rand.Text()[:8],
 		logins: map[string]approvalTicket{}, approvals: map[string]approvalTicket{}}
 }
 
@@ -84,7 +87,17 @@ func (p *Page) Handler() http.Handler {
 		w.Header().Set("Content-Type", kind)
 		w.Write(raw)
 	})
-	handle(p, mux, "GET /api/drafts", func(struct{}) (any, error) { return p.list(), nil })
+	mux.HandleFunc("GET /api/drafts", func(w http.ResponseWriter, r *http.Request) {
+		if p.admit(w, r, nil) {
+			p.wait(w, r)
+			answer(w, p.list(), nil)
+		}
+	})
+	// The page asks this for the message it shows; what is new arrives with the list.
+	handle(p, mux, "POST /api/look", func(q Pick) (any, error) {
+		p.store.listen(q.ID, talkFresh)
+		return ok, nil
+	})
 	handle(p, mux, "POST /api/edit", func(q struct {
 		Pick
 		Text string `json:"text"`
@@ -264,6 +277,7 @@ type approval struct {
 	Pick
 	Hash string `json:"hash"`
 	Own  string `json:"own"`
+	Seen string `json:"seen"` // the last message of the conversation on the page
 }
 
 func (p *Page) beginApproval(w http.ResponseWriter, r *http.Request) {
@@ -272,6 +286,10 @@ func (p *Page) beginApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := p.store.Check(q.ID, q.Rev, q.Hash, q.Own); err != nil {
+		answer(w, nil, err)
+		return
+	}
+	if err := p.store.Overtaken(q.ID, q.Seen); err != nil {
 		answer(w, nil, err)
 		return
 	}
@@ -390,14 +408,72 @@ type view struct {
 	Decided  time.Time   `json:"decided,omitzero"`
 	State    string      `json:"state,omitempty"` // how a decided one ended
 	Note     string      `json:"note,omitempty"`
+	App      string      `json:"app"`
+	Kind     string      `json:"kind"`
+	Until    string      `json:"until,omitempty"`
+	Said     []Said      `json:"said,omitempty"`  // the conversation it joins
+	Newer    int         `json:"newer,omitempty"` // how many of those came after it was written
+	Stale    string      `json:"stale,omitempty"` // why it may no longer fit
 }
 
-func (p *Page) view(d *Draft) view {
+func (d *Draft) kind() string {
+	switch {
+	case d.To.Direct:
+		return "Your chat"
+	case d.Payload.ParentID != "":
+		return "Thread reply"
+	case d.To.Members <= 2: // the bot is not counted
+		return "Private group"
+	}
+	return "Group"
+}
+
+// wait holds a request until the page's version is not the newest any more.
+func (p *Page) wait(w http.ResponseWriter, r *http.Request) {
+	http.NewResponseController(w).SetReadDeadline(time.Time{}) // else the wait looks like a slow request
+	stop := time.After(25 * time.Second)
+	for {
+		p.store.mu.Lock()
+		now, moved := p.stamp(), p.store.moved
+		p.store.mu.Unlock()
+		if r.URL.Query().Get("after") != now {
+			return
+		}
+		select {
+		case <-moved:
+		case <-stop:
+			return
+		case <-p.closing:
+			return
+		case <-r.Context().Done():
+			return
+		}
+	}
+}
+
+// stamp names the state the page shows. Another process starts another row.
+func (p *Page) stamp() string { return fmt.Sprintf("%s-%d", p.boot, p.store.version) }
+
+func (p *Page) view(d *Draft, said []Said) view {
 	v := view{ID: d.ID, Rev: d.Rev, Hash: d.Payload.Hash(), To: d.To, Reply: d.Reply, Why: d.Why,
 		Lines: lines(d.Payload, d.Names), Text: d.Readable(), Images: d.Images, Sender: p.cfg.SenderName, Threads: d.Origins,
 		Expires: d.Expires, Warnings: d.Warnings, Edited: d.Edited, Merged: len(d.Sources) > 0,
 		Changes: d.State == Changes, Held: d.State == Held, Feedback: d.Feedback, Before: d.Before, Changed: d.Changed,
-		Due: d.Due, Updated: d.Updated, Decided: d.Decided, Note: d.Note}
+		Due: d.Due, Updated: d.Updated, Decided: d.Decided, Note: d.Note, App: "Lark", Kind: d.kind(), Until: d.Until}
+	if d.pending() {
+		v.Said = said
+		after := d.since(said)
+		v.Newer = len(after)
+		switch old := p.store.now().Sub(d.Updated); {
+		case len(after) > 0 && d.close():
+			v.Stale = after[len(after)-1].From + " wrote there after this was written"
+		case old > oldAfter:
+			v.Stale = fmt.Sprintf("Written %d days ago", max(1, int(old.Hours()/24)))
+			if old < 2*oldAfter {
+				v.Stale = "Written more than a day ago"
+			}
+		}
+	}
 	if !d.To.New {
 		v.Chat = "https://applink.larksuite.com/client/chat/open?openChatId=" + url.QueryEscape(d.To.ID)
 	}
@@ -409,15 +485,22 @@ func (p *Page) view(d *Draft) view {
 
 // list is everything the page shows: what is not decided, and what was in the last days.
 func (p *Page) list() any {
-	waiting, decided := p.store.Lists()
 	open, past := []view{}, []view{}
+	p.store.mu.Lock()
+	now := p.stamp()
+	talks := map[string][]Said{}
+	for id, t := range p.store.talks {
+		talks[id] = t.said
+	}
+	p.store.mu.Unlock()
+	waiting, decided := p.store.Lists()
 	for _, d := range waiting {
-		open = append(open, p.view(d))
+		open = append(open, p.view(d, talks[d.ID]))
 	}
 	for _, d := range decided[:min(len(decided), 60)] {
-		past = append(past, p.view(d))
+		past = append(past, p.view(d, nil))
 	}
-	return map[string]any{"drafts": open, "decided": past}
+	return map[string]any{"drafts": open, "decided": past, "version": now}
 }
 
 func sessionKey(token string) string {

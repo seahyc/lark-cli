@@ -13,7 +13,10 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -43,7 +46,7 @@ drafts.origin_command, a command that prints this session as JSON
 var draftTo, draftParent, draftText, draftWhy string
 var draftCard bool
 var draftImages []string
-var draftBy, draftChanged string
+var draftBy, draftChanged, draftUntil string
 var draftAll bool
 
 // draftOrigin asks the configured command which session this is.
@@ -221,6 +224,18 @@ var draftWithdrawCmd = &cobra.Command{
 	},
 }
 
+var draftHoldCmd = &cobra.Command{
+	Use:     "hold <draft id>",
+	Short:   "Put a draft on hold until something has happened; only the owner can take it back",
+	Example: `  lark draft hold d-xxx --until "the leavers are out and the fix is live"`,
+	Args:    cobra.ExactArgs(1),
+	Run: func(cmd *cobra.Command, args []string) {
+		draftFor(func(o drafts.Origin) (string, string, any) {
+			return "POST", "/agent/drafts/" + args[0] + "/hold", drafts.Request{Origin: o, Until: draftUntil}
+		})
+	},
+}
+
 func draftList() (list struct {
 	Drafts []drafts.Brief `json:"drafts"`
 	Page   string         `json:"page"`
@@ -344,6 +359,65 @@ func (l larkMessenger) Quote(messageID string) (string, string, string, error) {
 		sender = m.Sender.ID
 	}
 	return m.ChatID, sender, extractMessageText(m), nil
+}
+
+// Talk is what stands where the message would go: its thread, or the end of the chat.
+func (l larkMessenger) Talk(chatID, parentID string) ([]drafts.Said, error) {
+	kind, id := "chat", chatID
+	var found []api.Message
+	if parentID != "" {
+		var resp struct {
+			api.BaseResponse
+			Data struct{ Items []api.Message }
+		}
+		if err := l.client.GetWithTenantToken("/im/v1/messages/"+parentID, &resp); err != nil {
+			return nil, err
+		}
+		if err := resp.Err(); err != nil || len(resp.Data.Items) == 0 {
+			return nil, errors.Join(err, errors.New("the message is not there"))
+		}
+		found = resp.Data.Items[:1]
+		kind, id = "thread", found[0].ThreadID
+	}
+	if id != "" {
+		var err error
+		if found, _, _, err = l.client.ListMessages(kind, id, &api.ListMessagesOptions{SortType: "ByCreateTimeDesc", PageSize: 10}); err != nil {
+			return nil, err
+		}
+	}
+	said := []drafts.Said{}
+	for _, m := range slices.Backward(found) {
+		if m.Deleted || m.MsgType == "system" || m.Sender == nil {
+			continue
+		}
+		ms, _ := strconv.ParseInt(m.CreateTime, 10, 64)
+		text := []rune(strings.TrimSpace(extractMessageText(m)))
+		if len(text) > 600 {
+			text = append(text[:600], '…')
+		}
+		said = append(said, drafts.Said{ID: m.MessageID, From: l.sender(m.Sender), Text: string(text), At: time.UnixMilli(ms)})
+	}
+	return said, nil
+}
+
+var senderNames sync.Map // open_id to name
+
+func (l larkMessenger) sender(s *api.MessageSender) string {
+	if s.ID == config.GetAppID() {
+		return "" // the page knows what the bot is called
+	}
+	if s.SenderType == "app" {
+		return "A bot"
+	}
+	if name, ok := senderNames.Load(s.ID); ok {
+		return name.(string)
+	}
+	name, err := l.Person(s.ID)
+	if err != nil {
+		return "Someone"
+	}
+	senderNames.Store(s.ID, name)
+	return name
 }
 
 func (l larkMessenger) Person(openID string) (string, error) {
@@ -504,10 +578,12 @@ func init() {
 	draftAddCmd.Flags().BoolVar(&draftCard, "card", false, "Send it as a card, which the bot can change for two weeks (a plain message: less than a day). A replacement stays a card")
 	draftAddCmd.MarkFlagRequired("to")
 	draftAddCmd.MarkFlagRequired("why")
+	draftHoldCmd.Flags().StringVar(&draftUntil, "until", "", "What must happen before it can go out, shown to the owner (required)")
+	draftHoldCmd.MarkFlagRequired("until")
 	draftListCmd.Flags().BoolVar(&draftAll, "all", false, "Every session on this machine")
 	draftServeCmd.Flags().StringVar(&draftServeConfig, "config", "", "Service configuration, JSON (required)")
 	draftServeCmd.Flags().StringVar(&draftServeState, "state", "", "File that keeps the drafts (required)")
 	draftServeCmd.MarkFlagRequired("config")
 	draftServeCmd.MarkFlagRequired("state")
-	draftCmd.AddCommand(draftAddCmd, draftReplaceCmd, draftWithdrawCmd, draftListCmd, draftShowCmd, draftServeCmd)
+	draftCmd.AddCommand(draftAddCmd, draftReplaceCmd, draftWithdrawCmd, draftHoldCmd, draftListCmd, draftShowCmd, draftServeCmd)
 }

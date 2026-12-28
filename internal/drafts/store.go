@@ -136,6 +136,7 @@ type Draft struct {
 	Before   string            `json:"before,omitempty"`  // the text the last feedback was about
 	Changed  string            `json:"changed,omitempty"` // what its session says is new since then
 	Due      time.Time         `json:"due,omitzero"`      // when it stops being useful, as its session says
+	Until    string            `json:"until,omitempty"`   // what must happen before it goes out; why it is or was on hold
 	Created  time.Time         `json:"created"`
 	Updated  time.Time         `json:"updated"` // when its session last wrote it
 	Expires  time.Time         `json:"expires"`
@@ -209,6 +210,9 @@ type Messenger interface {
 	Place(chatID string) (place Place, names map[string]string, err error)
 	// Quote reads a message; senderID may be an app's.
 	Quote(messageID string) (chatID, senderID, text string, err error)
+	// Talk is the end of the conversation a message would join, oldest first: the
+	// thread of parentID, or the chat when that is empty.
+	Talk(chatID, parentID string) ([]Said, error)
 	// Person is a colleague's full name.
 	Person(openID string) (string, error)
 	// Groups finds the bot's chats with exactly this name.
@@ -235,10 +239,14 @@ type Store struct {
 	mu    sync.Mutex
 	data  file
 	fresh chan struct{} // closed and replaced when an event arrives
+
+	version int64         // of what the page shows, since the start
+	moved   chan struct{} // closed and replaced when version changes
+	talks   map[string]*talk
 }
 
 func Open(path string, cfg *Config, lark Messenger) (*Store, error) {
-	s := &Store{path: path, cfg: cfg, lark: lark, now: time.Now, fresh: make(chan struct{})}
+	s := &Store{path: path, cfg: cfg, lark: lark, now: time.Now, fresh: make(chan struct{}), moved: make(chan struct{}), talks: map[string]*talk{}}
 	raw, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -282,7 +290,18 @@ func (s *Store) save() error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), s.path)
+	if err := os.Rename(f.Name(), s.path); err != nil {
+		return err
+	}
+	s.touch()
+	return nil
+}
+
+// touch tells open pages that there is something new.
+func (s *Store) touch() {
+	s.version++
+	close(s.moved)
+	s.moved = make(chan struct{})
 }
 
 func newID() string {
@@ -303,6 +322,7 @@ type Request struct {
 	Images   []Image   `json:"images,omitempty"`
 	Changed  string    `json:"changed,omitempty"`
 	Due      time.Time `json:"due,omitzero"`
+	Until    string    `json:"until,omitempty"` // only to put it on hold
 }
 
 // What looks like a credential is refused: a draft is stored and shown.
@@ -570,7 +590,10 @@ func (s *Store) Replace(id string, r Request) (*Draft, error) {
 		if d.State == Waiting {
 			d.Before = "" // nothing was asked about the text this replaces
 		}
-		if d.State != Held { // what the owner put aside stays there
+		switch { // what is on hold stays there, also after feedback, until the owner takes it back
+		case d.Until != "":
+			d.State, d.Expires = Held, s.now().Add(holdFor)
+		case d.State != Held:
 			d.State, d.Expires = Waiting, s.now().Add(Lifetime)
 		}
 		if !r.Due.IsZero() {
@@ -744,11 +767,30 @@ func (s *Store) Hold(id string, rev int, hold bool) error {
 		return errChanged
 	}
 	d.State, d.Expires = to, s.now().Add(life)
+	if d.Until != "" && !hold {
+		d.Warnings, d.Until = append(d.Warnings, "You took this off hold. It was waiting until: "+d.Until), ""
+	}
 	d.Rev++
 	if len(d.Sources) == 0 {
 		s.tell(d, Event{State: to, To: d.To, Text: d.Readable()})
 	}
 	return s.save()
+}
+
+// SetAside is a session holding its own draft until something has happened. Only
+// the owner can take it back, and a new version stays on hold.
+func (s *Store) SetAside(id, origin, until string) (*Draft, error) {
+	until = shorten(until, 300)
+	if until == "" {
+		return nil, problem(400, "Say what must happen before it can go out.")
+	}
+	if secret.MatchString(until) {
+		return nil, problem(400, "The condition seems to contain a password, key or token.")
+	}
+	return s.change(id, 0, by(origin), func(d *Draft) error {
+		d.State, d.Until, d.Expires = Held, until, s.now().Add(holdFor)
+		return nil
+	})
 }
 
 func (s *Store) Reject(id string, rev int, note string) error {

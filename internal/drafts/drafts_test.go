@@ -38,6 +38,8 @@ type fakeLark struct {
 	upload   error
 	groups   map[string][]string // chat id to its people, all named "Bo Tan & Owner"
 	made     []Group
+	talk     []Said
+	deaf     error
 }
 
 func (*fakeLark) AppID() string { return "cli_bot" }
@@ -65,6 +67,8 @@ func (*fakeLark) Quote(id string) (string, string, string, error) {
 	}
 	return other, "cli_bot", "elsewhere", nil
 }
+
+func (f *fakeLark) Talk(chat, parent string) ([]Said, error) { return f.talk, f.deaf }
 
 func (*fakeLark) Person(id string) (string, error) {
 	if id == "ou_bo" {
@@ -161,6 +165,7 @@ func (k softKey) sign(challenge, rpID, origin, kind string, flags byte) Assertio
 }
 
 type world struct {
+	seen    string
 	t       *testing.T
 	store   *Store
 	lark    *fakeLark
@@ -252,7 +257,7 @@ func (w *world) approve(d *Draft, own string) (int, map[string]string) {
 	w.t.Helper()
 	var q question
 	out := map[string]string{}
-	if code := w.post("/api/approve/begin", approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), own}, &q); code != 200 {
+	if code := w.post("/api/approve/begin", approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), own, w.seen}, &q); code != 200 {
 		return code, out
 	}
 	return w.post("/api/approve/finish", signed{q.Ticket, w.key.sign(q.Options.Challenge, rpID, origin, "webauthn.get", 5)}, &out), out
@@ -309,7 +314,7 @@ func TestApprovalNeedsTheOwnersPasskey(t *testing.T) {
 		"an empty signature": func(string) Assertion { return Assertion{ID: w.key.id} },
 	} {
 		var q question
-		w.post("/api/approve/begin", approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), ""}, &q)
+		w.post("/api/approve/begin", approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), "", ""}, &q)
 		if code := w.post("/api/approve/finish", signed{q.Ticket, sign(q.Options.Challenge)}, nil); code != 403 {
 			t.Errorf("%s: %d", name, code)
 		}
@@ -323,7 +328,7 @@ func TestApprovalNeedsTheOwnersPasskey(t *testing.T) {
 	if code := w.post("/api/approve/finish", signed{q.Ticket, w.key.sign(q.Options.Challenge, rpID, origin, "webauthn.get", 5)}, nil); code != 400 {
 		t.Errorf("a sign-in ticket approved: %d", code)
 	}
-	w.post("/api/approve/begin", approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), ""}, &q)
+	w.post("/api/approve/begin", approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), "", ""}, &q)
 	w.now = w.now.Add(ticketLife)
 	if code := w.post("/api/approve/finish", signed{q.Ticket, w.key.sign(q.Options.Challenge, rpID, origin, "webauthn.get", 5)}, nil); code != 400 {
 		t.Errorf("an old ticket worked: %d", code)
@@ -338,7 +343,7 @@ func TestAChangeAfterThePageLoadedNeedsANewApproval(t *testing.T) {
 	d := w.add("one")
 	w.signIn()
 	var q question
-	w.post("/api/approve/begin", approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), ""}, &q)
+	w.post("/api/approve/begin", approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), "", ""}, &q)
 	if _, err := w.store.Replace(d.ID, Request{Origin: Origin{ID: "t3:one"}, Text: "two"}); err != nil {
 		t.Fatal(err)
 	}
@@ -919,7 +924,7 @@ func TestAnOldPageGetsNothing(t *testing.T) {
 		if code := w.do(w.page, r, nil); code != 412 {
 			t.Fatal(code)
 		}
-		raw, _ := json.Marshal(approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), ""})
+		raw, _ := json.Marshal(approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), "", ""})
 		r = httptest.NewRequest("POST", origin+"/api/approve/begin", bytes.NewReader(raw))
 		r.Header.Set("Origin", origin)
 		r.Header.Set("Content-Type", "application/json")
@@ -933,5 +938,87 @@ func TestAnOldPageGetsNothing(t *testing.T) {
 	w.page.ServeHTTP(rec, r)
 	if !strings.Contains(rec.Body.String(), `VERSION = "`+pageVersion()+`"`) {
 		t.Fatal("the page does not know its version")
+	}
+}
+
+func TestAHoldWithAConditionSurvivesFeedbackAndNewVersions(t *testing.T) {
+	w := newWorld(t)
+	d := w.add("the incident")
+	w.signIn()
+	blocked := func(when string) *Draft {
+		t.Helper()
+		open, _ := w.store.Lists()
+		if code, _ := w.approve(open[0], ""); code != 404 || open[0].State == Waiting {
+			t.Fatal("could be sent", when, open[0].State)
+		}
+		return open[0]
+	}
+	if _, err := w.store.SetAside(d.ID, "t3:other", "it is fixed"); err == nil {
+		t.Fatal("another session put it on hold")
+	}
+	if _, err := w.store.SetAside(d.ID, w.session.ID, " "); err == nil {
+		t.Fatal("no condition")
+	}
+	if held, err := w.store.SetAside(d.ID, w.session.ID, "it is fixed"); err != nil || held.State != Held {
+		t.Fatal(err)
+	}
+	d = blocked("on hold")
+	if err := w.store.Ask(d.ID, d.Rev, "add the number"); err != nil {
+		t.Fatal(err)
+	}
+	blocked("after feedback")
+	if _, err := w.store.Replace(d.ID, Request{Origin: w.session, Text: "the incident, 4 files"}); err != nil {
+		t.Fatal(err)
+	}
+	d = blocked("after a new version")
+	if d.State != Held || d.Until != "it is fixed" {
+		t.Fatalf("%+v", d)
+	}
+	if err := w.store.Hold(d.ID, d.Rev, false); err != nil {
+		t.Fatal(err)
+	}
+	open, _ := w.store.Lists()
+	if open[0].State != Waiting || !strings.Contains(strings.Join(open[0].Warnings, ""), "it is fixed") {
+		t.Fatalf("%+v", open[0])
+	}
+}
+
+func TestAnApprovalWaitsForWhatWasSaidSince(t *testing.T) {
+	w := newWorld(t)
+	d := w.add("Thursday")
+	w.signIn()
+	w.lark.talk = []Said{{"om_1", "Ann Lee", "when?", d.Updated.Add(-time.Minute)}, {"om_2", "Ann Lee", "never mind", d.Updated.Add(time.Minute)}}
+	if code, _ := w.approve(d, ""); code != 409 || len(w.lark.sent) != 0 {
+		t.Fatal("approved without seeing the newer message", code)
+	}
+	var got struct {
+		Version string
+		Drafts  []view
+	}
+	list := func(after string) int {
+		r := httptest.NewRequest("GET", origin+"/api/drafts?after="+after, nil)
+		r.Header.Set("X-Page", pageVersion())
+		return w.do(w.page, r, &got)
+	}
+	if list("") != 200 || got.Drafts[0].Newer != 1 || got.Drafts[0].Stale == "" || got.Drafts[0].Said[1].Text != "never mind" {
+		t.Fatalf("%+v", got)
+	}
+	// A page that has everything hears about the next change at once.
+	heard := make(chan bool)
+	go func() { list(got.Version); heard <- true }()
+	select {
+	case <-heard:
+		t.Fatal("answered though nothing changed")
+	case <-time.After(50 * time.Millisecond):
+	}
+	w.add("another")
+	<-heard
+	if len(got.Drafts) != 2 {
+		t.Fatal(len(got.Drafts))
+	}
+	w.seen = "om_2"
+	w.lark.deaf = errors.New("slow")
+	if code, out := w.approve(d, ""); code != 200 || out["state"] != Sent {
+		t.Fatal(code, out)
 	}
 }
