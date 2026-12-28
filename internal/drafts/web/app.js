@@ -12,6 +12,7 @@ let drafts = [];
 let open = null; // {id, mode: "edit" | "feedback" | "reject", text}: the card being worked on keeps what was typed
 const own = new Map(); // draft id -> the thread that may handle the replies ("" for Chris)
 let shown = "";
+let wanted = location.hash.slice(1); // the draft this address is for
 
 async function call(path, body) {
   const response = await fetch(path, body === undefined ? {} : {
@@ -69,6 +70,10 @@ function gate() {
 const when = (iso) => new Date(iso).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
 
 function segment(s) {
+  if (s.image) {
+    const picture = make("img", { src: "/api/images/" + s.image, alt: s.name, loading: "lazy" });
+    return make("a", { className: "picture", href: picture.src, target: "_blank", rel: "noreferrer" }, picture);
+  }
   if (s.at) return make("span", { className: "at", textContent: "@" + s.at });
   if (s.href) {
     const safe = /^https?:\/\//i.test(s.href);
@@ -91,6 +96,7 @@ function threadLink(t) {
 function recipients(d) {
   const t = d.to;
   if (t.direct) return make("p", { className: "facts", textContent: "Your own chat with " + d.sender });
+  if (t.new) return make("p", { className: "facts", textContent: `There is no private group with them yet. Approving creates this one and sends the message there. In it: ${t.people.join(", ")} and ${d.sender}.` });
   const people = t.people.slice(0, 8), rest = t.people.slice(8);
   const box = make("div", { className: "facts" }, `${t.members} ${t.members === 1 ? "person" : "people"} will see it: ${people.join(", ")}`);
   if (rest.length) box.append(make("details", {}, make("summary", { textContent: `Show the other ${t.members - people.length}` }), rest.join(", ")));
@@ -142,7 +148,7 @@ function ownership(d) {
 
 const modes = {
   edit: { path: "/api/edit", field: "text", label: "Message", go: "Save and preview", busy: "Saving…",
-    hint: "You can use **bold**, [text](link) and @{Full Name}. Nothing is sent until you approve." },
+    hint: "You can use **bold**, [text](link) and @{Full Name}. Each {{image}} is a picture. Nothing is sent until you approve." },
   feedback: { path: "/api/feedback", field: "text", label: "Feedback for the thread", go: "Send feedback", busy: "Sending…",
     hint: "The thread gets your words and writes a new version. This one can’t be sent." },
   reject: { path: "/api/reject", field: "note", label: "Why not? (optional)", go: "Reject", busy: "Rejecting…",
@@ -180,7 +186,7 @@ function card(d) {
   node.append(...history(d));
   node.append(d.reply ? make("p", { className: "reply" }, make("strong", { textContent: `Reply in the thread under ${d.reply.from}’s message: ` }), d.reply.text)
     : make("p", { className: "reply", textContent: "New message in the chat, not a reply" }));
-  node.append(make("div", { className: "bubble" }, ...d.lines.map((line) => make("p", {}, ...line.map(segment)))));
+  node.append(make("div", { className: "bubble" }, ...d.lines.map((line) => make("p", {}, ...line.map((s) => segment(s.image ? { ...s, name: d.images.find((i) => i.sha256 === s.image)?.name || "Picture" } : s))))));
   const by = make("p", { className: "meta" }, `Goes out as ${d.sender}, your bot. Written by `);
   d.threads.forEach((t, i) => by.append(i ? ", " : "", threadLink(t)));
   by.append(` on ${d.threads[0].machine}. Expires ${when(d.expires)}.`, d.edited ? " You edited this." : "");
@@ -233,6 +239,11 @@ function render() {
   $("list").replaceChildren(...nodes);
   const count = drafts.length - back.length;
   $("count").textContent = count ? `${count} waiting for you` : "Nothing is waiting for you.";
+  if (!wanted) return;
+  const target = document.getElementById(wanted);
+  if (!/^d-/.test(wanted) || !target) say("The message you opened is not waiting any more.");
+  else { target.classList.add("wanted"); if (nodes[0] !== target) target.scrollIntoView({ block: "start" }); }
+  wanted = "";
 }
 
 async function refresh(force) {
@@ -253,6 +264,7 @@ $("sign-in").onclick = () => during($("sign-in"), "Waiting for passkey…", asyn
   await call("/api/login/finish", { ticket: asked.ticket, credential: await passkey(asked.options) });
   await refresh(true);
 });
+addEventListener("hashchange", () => { wanted = location.hash.slice(1); if ($("gate").hidden) refresh(true).catch(() => {}); });
 const look = () => { if (!document.hidden && $("gate").hidden && !document.querySelector("button:disabled")) refresh(false).catch(() => {}); };
 setInterval(look, 10000);
 document.addEventListener("visibilitychange", look);

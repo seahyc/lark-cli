@@ -68,6 +68,18 @@ func (p *Page) Handler() http.Handler {
 		p.ask(w, p.logins, approvalTicket{challenge: challenge})
 	})
 	mux.HandleFunc("POST /api/login/finish", p.signIn)
+	mux.HandleFunc("GET /api/images/{sha}", func(w http.ResponseWriter, r *http.Request) {
+		if !p.admit(w, r, nil) {
+			return
+		}
+		raw, kind, err := p.store.image(r.PathValue("sha"))
+		if err != nil {
+			answer(w, nil, problem(404, "That picture is not here any more."))
+			return
+		}
+		w.Header().Set("Content-Type", kind)
+		w.Write(raw)
+	})
 	handle(p, mux, "GET /api/drafts", func(struct{}) (any, error) { return p.list(), nil })
 	handle(p, mux, "POST /api/edit", func(q struct {
 		Pick
@@ -281,6 +293,7 @@ type Segment struct {
 	At     string `json:"at,omitempty"`
 	Bold   bool   `json:"bold,omitempty"`
 	Italic bool   `json:"italic,omitempty"`
+	Image  string `json:"image,omitempty"` // SHA-256
 }
 
 // lines reads back Lark content, so the page shows what goes out and not what
@@ -299,6 +312,7 @@ func lines(p Payload, names map[string]string) [][]Segment {
 		Content [][]struct {
 			Tag, Text, Href string
 			UserID          string `json:"user_id"`
+			ImageKey        string `json:"image_key"`
 			Style           []string
 		}
 	}
@@ -313,6 +327,8 @@ func lines(p Payload, names map[string]string) [][]Segment {
 					name = e.UserID
 				}
 				segments = append(segments, Segment{At: name})
+			case "img":
+				segments = append(segments, Segment{Image: strings.TrimPrefix(e.ImageKey, imageRef)})
 			case "a":
 				s.Href = e.Href
 				segments = append(segments, s)
@@ -337,6 +353,7 @@ type view struct {
 	Why      string      `json:"why"`
 	Lines    [][]Segment `json:"lines"`
 	Text     string      `json:"text"`
+	Images   []Image     `json:"images,omitempty"`
 	Sender   string      `json:"sender"`
 	Threads  []Origin    `json:"threads"`
 	Expires  time.Time   `json:"expires"`
@@ -360,7 +377,7 @@ func (p *Page) list() any {
 	drafts, past := []view{}, []decidedView{}
 	for _, d := range waiting {
 		drafts = append(drafts, view{ID: d.ID, Rev: d.Rev, Hash: d.Payload.Hash(), To: d.To, Reply: d.Reply, Why: d.Why,
-			Lines: lines(d.Payload, d.Names), Text: d.Readable(), Sender: p.cfg.SenderName, Threads: d.Origins, Expires: d.Expires,
+			Lines: lines(d.Payload, d.Names), Text: d.Readable(), Images: d.Images, Sender: p.cfg.SenderName, Threads: d.Origins, Expires: d.Expires,
 			Warnings: d.Warnings, Edited: d.Edited, Merged: len(d.Sources) > 0,
 			Changes: d.State == Changes, Feedback: d.Feedback, Before: d.Before})
 	}

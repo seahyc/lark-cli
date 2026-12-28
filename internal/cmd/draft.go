@@ -40,6 +40,7 @@ drafts.origin_command, a command that prints this session as JSON
 }
 
 var draftTo, draftParent, draftText, draftWhy string
+var draftImages []string
 var draftAll bool
 
 // draftOrigin asks the configured command which session this is.
@@ -76,9 +77,11 @@ func draftCall(method, path string, body, result any) error {
 	if err != nil {
 		return err
 	}
-	raw, err := json.Marshal(body)
-	if err != nil {
-		return err
+	raw, isRaw := body.([]byte)
+	if !isRaw {
+		if raw, err = json.Marshal(body); err != nil {
+			return err
+		}
 	}
 	req, err := http.NewRequest(method, base+path, bytes.NewReader(raw))
 	if err != nil {
@@ -124,6 +127,24 @@ func draftMessage() string {
 	return text
 }
 
+// uploadDraftImages gives the service the pictures and names them in order.
+func uploadDraftImages() []drafts.Image {
+	var out []drafts.Image
+	for _, path := range draftImages {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			output.Fatal("FILE_ERROR", err)
+		}
+		var kept drafts.Image
+		if err := draftCall("POST", "/agent/images", raw, &kept); err != nil {
+			output.Fatal("DRAFT_ERROR", fmt.Errorf("%s: %w", path, err))
+		}
+		kept.Name = filepath.Base(path)
+		out = append(out, kept)
+	}
+	return out
+}
+
 func draftFor(change func(o drafts.Origin) (method, path string, body any)) {
 	o, err := draftOrigin()
 	if err != nil {
@@ -142,15 +163,16 @@ var draftAddCmd = &cobra.Command{
 	Short: "Leave a message for approval",
 	Example: `  lark draft add --to oc_xxx --why "They asked when the job moves." --text "It moves on **Thursday**."
   lark draft add --to oc_xxx --parent-id om_xxx --why "Answers their question." --text - < reply.md
+  lark draft add --to ou_xxx --image page.png --why "Shows the error." --text "This is what they see:\n{{image}}\nOK to fix?"
   lark draft add --to me --why "A test." --text "Hello"`,
 	Args: cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		if err := api.CheckBotReply(draftTo, draftParent); err != nil {
 			output.Fatal("DRAFT_ERROR", err)
 		}
-		text := draftMessage()
+		text, images := draftMessage(), uploadDraftImages()
 		draftFor(func(o drafts.Origin) (string, string, any) {
-			return "POST", "/agent/drafts", drafts.Request{Origin: o, To: draftTo, ParentID: draftParent, Text: text, Why: draftWhy}
+			return "POST", "/agent/drafts", drafts.Request{Origin: o, To: draftTo, ParentID: draftParent, Text: text, Why: draftWhy, Images: images}
 		})
 	},
 }
@@ -160,9 +182,9 @@ var draftReplaceCmd = &cobra.Command{
 	Short: "Write a new version of a draft, for example after feedback",
 	Args:  cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
-		text := draftMessage()
+		text, images := draftMessage(), uploadDraftImages()
 		draftFor(func(o drafts.Origin) (string, string, any) {
-			return "POST", "/agent/drafts/" + args[0] + "/replace", drafts.Request{Origin: o, Text: text, Why: draftWhy}
+			return "POST", "/agent/drafts/" + args[0] + "/replace", drafts.Request{Origin: o, Text: text, Why: draftWhy, Images: images}
 		})
 	},
 }
@@ -303,18 +325,78 @@ func (l larkMessenger) Quote(messageID string) (string, string, string, error) {
 	return m.ChatID, sender, extractMessageText(m), nil
 }
 
-func (larkMessenger) Build(text string) (string, string, error) {
+func (l larkMessenger) Person(openID string) (string, error) {
+	var resp struct {
+		api.BaseResponse
+		Data struct{ User struct{ Name string } }
+	}
+	if err := l.client.GetWithTenantToken("/contact/v3/users/"+openID+"?user_id_type=open_id", &resp); err != nil {
+		return "", err
+	}
+	if err := resp.Err(); err != nil {
+		return "", err
+	}
+	if resp.Data.User.Name == "" {
+		return "", errors.New("Lark gives no name for them")
+	}
+	return resp.Data.User.Name, nil
+}
+
+func (l larkMessenger) Groups(name string) ([]string, error) {
+	var ids []string
+	for page := ""; ; {
+		chats, more, next, err := l.client.SearchChats(&api.SearchChatsOptions{Query: name, PageSize: 100, PageToken: page})
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range chats {
+			if c.Name == name {
+				ids = append(ids, c.ChatID)
+			}
+		}
+		if page = next; !more || next == "" {
+			return ids, nil
+		}
+	}
+}
+
+func (l larkMessenger) CreateGroup(g drafts.Group, key string) (string, error) {
+	var resp api.CreateChatResponse
+	body := api.CreateChatRequest{Name: g.Name, UserIDList: g.People, ChatMode: "group", ChatType: "private"}
+	if err := l.client.PostWithTenantToken("/im/v1/chats?user_id_type=open_id&set_bot_manager=false&uuid="+key, body, &resp); err != nil {
+		return "", err
+	}
+	if err := resp.Err(); err != nil {
+		return "", err
+	}
+	if resp.Data == nil || resp.Data.ChatID == "" {
+		return "", errors.New("Lark did not name the new group")
+	}
+	return resp.Data.ChatID, nil
+}
+
+func (l larkMessenger) Upload(path string) (key string, err error) {
+	for try := range 3 {
+		time.Sleep(time.Duration(try) * 2 * time.Second)
+		if key, err = l.client.UploadMessageImage(path); err == nil {
+			break
+		}
+	}
+	return key, err
+}
+
+func (larkMessenger) Build(text string, images []string) (string, string, error) {
 	// The builders undo shell escapes; this text has none left, so a typed \n stays one.
 	kept := strings.ReplaceAll(text, `\`, `\\`)
 	msgType := effectiveTextMsgType("text", text, 0)
-	if strings.Contains(text, "](") {
+	if strings.Contains(text, "](") || len(images) > 0 {
 		msgType = "post" // plain text messages would show the link's markup
 	}
 	if msgType == "text" {
 		content, err := buildTextContent(kept)
 		return msgType, content, err
 	}
-	content, err := buildMarkdownPostContent(kept)
+	content, err := buildMarkdownPostContentWithImages(kept, images)
 	return msgType, content, err
 }
 
@@ -348,11 +430,12 @@ func (l larkMessenger) Send(p drafts.Payload, key string) (drafts.SentMessage, e
 func (l larkMessenger) Recall(messageID string) error { return l.client.RecallMessage(messageID) }
 
 func init() {
-	draftAddCmd.Flags().StringVar(&draftTo, "to", "", "Chat id (oc_…) of a group the bot is in, or 'me' for the owner's own chat with the bot (required)")
+	draftAddCmd.Flags().StringVar(&draftTo, "to", "", "Chat id (oc_…) of a group the bot is in; a person's open id (ou_…) for the private group of the owner, them and the bot, made on approval if there is none; or 'me' for the owner's own chat with the bot (required)")
 	draftAddCmd.Flags().StringVar(&draftParent, "parent-id", "", "Message to reply to, in its thread")
 	for _, c := range []*cobra.Command{draftAddCmd, draftReplaceCmd} {
 		c.Flags().StringVar(&draftText, "text", "", "Message, as in `lark msg send`; - reads standard input (required)")
 		c.MarkFlagRequired("text")
+		c.Flags().StringArrayVar(&draftImages, "image", nil, "Picture to include (repeatable): at each {{image}} in the text, or at the end. A replacement without it keeps the pictures")
 	}
 	draftAddCmd.Flags().StringVar(&draftWhy, "why", "", "Why it is sent, for the owner: one or two sentences (required)")
 	draftReplaceCmd.Flags().StringVar(&draftWhy, "why", "", "A new reason, if it changed")

@@ -64,6 +64,13 @@ type Place struct {
 	People   []string `json:"people"`
 	External bool     `json:"external,omitempty"`
 	Direct   bool     `json:"direct,omitempty"`
+	New      bool     `json:"new,omitempty"` // made when the draft is approved; ID is the person's until then
+}
+
+// Group is a private group of the owner, one person and the bot.
+type Group struct {
+	Name   string   `json:"name"`
+	People []string `json:"people"` // open_ids
 }
 
 // Quote is the message a draft replies to.
@@ -78,7 +85,8 @@ type Payload struct {
 	ChatID   string `json:"chat_id"`
 	ParentID string `json:"parent_id"`
 	MsgType  string `json:"msg_type"`
-	Content  string `json:"content"`
+	Content  string `json:"content"`             // pictures by the SHA-256 of their bytes
+	Group    *Group `json:"new_group,omitempty"` // to make first, when ChatID is empty
 }
 
 func (p Payload) Hash() string {
@@ -112,7 +120,9 @@ type Draft struct {
 	Why      string            `json:"why"`
 	Text     string            `json:"text"` // mentions as @{ou_…}
 	Payload  Payload           `json:"payload"`
-	Names    map[string]string `json:"names,omitempty"` // open_id to name, for the mentions
+	Names    map[string]string `json:"names,omitempty"`  // open_id to name, for the mentions
+	Person   string            `json:"person,omitempty"` // open_id, when it goes to the private group with them
+	Images   []Image           `json:"images,omitempty"` // in the order of the {{image}} marks in Text
 	To       Place             `json:"to"`
 	Reply    *Quote            `json:"reply,omitempty"`
 	Warnings []string          `json:"warnings,omitempty"`
@@ -159,6 +169,7 @@ type file struct {
 	Events []Event           `json:"events"`
 	Seq    int64             `json:"seq"`
 	Notice *notice           `json:"notice,omitempty"`
+	Groups map[string]string `json:"groups,omitempty"` // person to the private group made for them
 }
 
 // Problem is an error whose text is meant for whoever asked.
@@ -191,8 +202,17 @@ type Messenger interface {
 	Place(chatID string) (place Place, names map[string]string, err error)
 	// Quote reads a message; senderID may be an app's.
 	Quote(messageID string) (chatID, senderID, text string, err error)
-	// Build turns text with @{ou_…} mentions into Lark content.
-	Build(text string) (msgType, content string, err error)
+	// Person is a colleague's full name.
+	Person(openID string) (string, error)
+	// Groups finds the bot's chats with exactly this name.
+	Groups(name string) ([]string, error)
+	// CreateGroup makes a private group. The key makes a repeat harmless.
+	CreateGroup(g Group, key string) (chatID string, err error)
+	// Upload hands Lark a picture. Nobody sees it until a message shows it.
+	Upload(path string) (imageKey string, err error)
+	// Build turns text with @{ou_…} mentions into Lark content. Each {{image}}
+	// becomes the next of images.
+	Build(text string, images []string) (msgType, content string, err error)
 	// Send posts the payload. The key makes a repeat within the hour harmless.
 	Send(p Payload, key string) (SentMessage, error)
 	Recall(messageID string) error
@@ -265,11 +285,12 @@ func newID() string {
 // ---- writing a draft ----
 
 type Request struct {
-	Origin   Origin `json:"origin"`
-	To       string `json:"to"`
-	ParentID string `json:"parent_id,omitempty"`
-	Text     string `json:"text"`
-	Why      string `json:"why"`
+	Origin   Origin  `json:"origin"`
+	To       string  `json:"to"`
+	ParentID string  `json:"parent_id,omitempty"`
+	Text     string  `json:"text"`
+	Why      string  `json:"why"`
+	Images   []Image `json:"images,omitempty"`
 }
 
 // What looks like a credential is refused: a draft is stored and shown.
@@ -288,6 +309,7 @@ func checkText(text string) error {
 }
 
 var (
+	personID  = regexp.MustCompile(`^ou_[0-9a-zA-Z]{2,64}$`)
 	chatID    = regexp.MustCompile(`^oc_[0-9a-zA-Z]{16,64}$`)
 	messageID = regexp.MustCompile(`^om_[0-9A-Za-z_-]{8,80}$`)
 	mention   = regexp.MustCompile(`@\{([^}]*)\}`)
@@ -305,12 +327,19 @@ func (s *Store) Add(r Request) (*Draft, error) {
 	if r.To == "me" {
 		r.To = s.cfg.OwnerChat
 	}
-	if !chatID.MatchString(r.To) {
-		return nil, problem(400, "Give a chat id (oc_…). For one person, use the private group of three with them.")
+	person := ""
+	if personID.MatchString(r.To) {
+		person, r.To = r.To, ""
+	} else if !chatID.MatchString(r.To) {
+		return nil, problem(400, "Give a chat id (oc_…), or a person's open id (ou_…) for the private group with them.")
 	}
-	d := &Draft{ID: newID(), Rev: 1, State: Waiting, Origins: []Origin{r.Origin}, Why: r.Why, Created: s.now(), Updated: s.now(), Expires: s.now().Add(Lifetime)}
+	images, err := s.checkImages(r.Images)
+	if err != nil {
+		return nil, err
+	}
+	d := &Draft{ID: newID(), Rev: 1, State: Waiting, Origins: []Origin{r.Origin}, Why: r.Why, Person: person, Images: images, Created: s.now(), Updated: s.now(), Expires: s.now().Add(Lifetime)}
 	d.Payload = Payload{AppID: s.lark.AppID(), ChatID: r.To, ParentID: r.ParentID}
-	if err := s.compose(d, r.Text); err != nil {
+	if err := s.compose(d, withMarks(r.Text, len(images))); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
@@ -328,9 +357,12 @@ func (s *Store) compose(d *Draft, text string) error {
 	if err := checkText(text); err != nil {
 		return err
 	}
-	place, names, err := s.lark.Place(d.Payload.ChatID)
+	if n := strings.Count(text, imageMark); n != len(d.Images) {
+		return problem(400, "The message has %d pictures and %d %s marks. Keep one mark for each picture.", len(d.Images), n, imageMark)
+	}
+	place, names, err := s.destination(d)
 	if err != nil {
-		return problem(400, "Chris cannot open that chat: %v", err)
+		return err
 	}
 	if place.Direct {
 		if place.ID != s.cfg.OwnerChat {
@@ -395,7 +427,7 @@ func (s *Store) compose(d *Draft, text string) error {
 		return bad
 	}
 	d.Text = text
-	if d.Payload.MsgType, d.Payload.Content, err = s.lark.Build(text); err != nil {
+	if d.Payload.MsgType, d.Payload.Content, err = s.lark.Build(text, imageRefs(d.Images)); err != nil {
 		return problem(400, "%v", err)
 	}
 	return nil
@@ -487,7 +519,12 @@ func by(origin string) func(*Draft) error {
 }
 
 // Replace is the asking session's own correction.
-func (s *Store) Replace(id, origin, text, why string) (*Draft, error) {
+// Without new images it keeps the ones it has.
+func (s *Store) Replace(id, origin, text, why string, images []Image) (*Draft, error) {
+	images, err := s.checkImages(images)
+	if err != nil {
+		return nil, err
+	}
 	if why != "" && (utf8.RuneCountInString(why) > maxWhy || secret.MatchString(why)) {
 		return nil, problem(400, "Say why it is sent in at most %d characters, without secrets.", maxWhy)
 	}
@@ -496,6 +533,9 @@ func (s *Store) Replace(id, origin, text, why string) (*Draft, error) {
 	}
 	return s.change(id, 0, by(origin), func(d *Draft) error {
 		edited := d.Edited
+		if len(images) > 0 {
+			d.Images = images
+		}
 		if why != "" {
 			d.Why = why
 		}
@@ -503,7 +543,7 @@ func (s *Store) Replace(id, origin, text, why string) (*Draft, error) {
 			d.Before = "" // nothing was asked about the text this replaces
 		}
 		d.State, d.Edited, d.Updated, d.Expires = Waiting, false, s.now(), s.now().Add(Lifetime)
-		if err := s.compose(d, text); err != nil {
+		if err := s.compose(d, withMarks(text, len(d.Images))); err != nil {
 			return err
 		}
 		if edited {
@@ -567,7 +607,7 @@ func (s *Store) Merge(picks []Pick) (*Draft, error) {
 		s.mu.Unlock()
 		return nil, err
 	}
-	m := &Draft{ID: newID(), Rev: 1, State: Waiting, Payload: from[0].Payload, Created: s.now(), Updated: s.now(), Expires: from[0].Expires}
+	m := &Draft{ID: newID(), Rev: 1, State: Waiting, Payload: from[0].Payload, Person: from[0].Person, Created: s.now(), Updated: s.now(), Expires: from[0].Expires}
 	var texts, whys []string
 	for _, d := range from {
 		if d.Payload.ParentID != m.Payload.ParentID {
@@ -577,6 +617,7 @@ func (s *Store) Merge(picks []Pick) (*Draft, error) {
 			m.Expires = d.Expires
 		}
 		texts, whys = append(texts, d.Text), append(whys, d.Why)
+		m.Images = append(m.Images, d.Images...)
 		m.Sources = append(m.Sources, d.ID)
 		for _, o := range d.Origins {
 			if !slices.ContainsFunc(m.Origins, func(have Origin) bool { return have.ID == o.ID }) {
@@ -614,7 +655,7 @@ func (s *Store) picked(picks []Pick) ([]*Draft, error) {
 		if len(d.Sources) > 0 {
 			return nil, problem(400, "One of these is already a merged message. Undo that merge first.")
 		}
-		if d.Payload.ChatID != s.data.Drafts[picks[0].ID].Payload.ChatID {
+		if d.To.ID != s.data.Drafts[picks[0].ID].To.ID {
 			return nil, problem(400, "Only messages for the same chat can be merged.")
 		}
 		from = append(from, d)
@@ -750,13 +791,20 @@ func (s *Store) Send(id string, rev int, hash, own string, proof Proof) (*Draft,
 		s.mu.Unlock()
 		return nil, err
 	}
-	payload := d.Payload
+	approved := clone(d)
 	s.mu.Unlock()
 
-	sent, err := s.lark.Send(payload, id)
+	chat, sent, err := s.deliver(approved)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if d.To.New && chat != "" {
+		d.To.ID, d.To.New = chat, false
+		if s.data.Groups == nil {
+			s.data.Groups = map[string]string{}
+		}
+		s.data.Groups[d.Person] = chat
+	}
 	switch {
 	case err == nil:
 		d.MessageID, d.RootID = sent.MessageID, sent.RootID
@@ -888,6 +936,7 @@ func (s *Store) Sweep() error {
 			changed = true
 		}
 	}
+	s.sweepImages()
 	if !changed {
 		return nil
 	}
