@@ -41,6 +41,7 @@ drafts.origin_command, a command that prints this session as JSON
 }
 
 var draftTo, draftParent, draftText, draftWhy string
+var draftCard bool
 var draftImages []string
 var draftBy, draftChanged string
 var draftAll bool
@@ -192,7 +193,7 @@ var draftAddCmd = &cobra.Command{
 		}
 		text, images := draftMessage(), uploadDraftImages()
 		draftFor(func(o drafts.Origin) (string, string, any) {
-			return "POST", "/agent/drafts", drafts.Request{Origin: o, To: draftTo, ParentID: draftParent, Text: text, Why: draftWhy, Images: images, Due: draftDue()}
+			return "POST", "/agent/drafts", drafts.Request{Origin: o, To: draftTo, ParentID: draftParent, Text: text, Card: draftCard, Why: draftWhy, Images: images, Due: draftDue()}
 		})
 	},
 }
@@ -500,6 +501,7 @@ func init() {
 	draftAddCmd.Flags().StringVar(&draftWhy, "why", "", "Why it is sent, for the owner: one or two sentences (required)")
 	draftReplaceCmd.Flags().StringVar(&draftWhy, "why", "", "A new reason, if it changed")
 	draftReplaceCmd.Flags().StringVar(&draftChanged, "changed", "", "One line on what is new, for the owner")
+	draftAddCmd.Flags().BoolVar(&draftCard, "card", false, "Send it as a card, which the bot can change for two weeks (a plain message: less than a day). A replacement stays a card")
 	draftAddCmd.MarkFlagRequired("to")
 	draftAddCmd.MarkFlagRequired("why")
 	draftListCmd.Flags().BoolVar(&draftAll, "all", false, "Every session on this machine")

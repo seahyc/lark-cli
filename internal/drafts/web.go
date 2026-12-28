@@ -324,6 +324,9 @@ func lines(p Payload, names map[string]string) [][]Segment {
 		}
 		return out
 	}
+	if p.MsgType == "interactive" {
+		return cardLines(p.Content, names)
+	}
 	var post map[string]struct {
 		Content [][]struct {
 			Tag, Text, Href string
