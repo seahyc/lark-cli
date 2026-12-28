@@ -102,6 +102,8 @@ kbd { font: inherit; font-size: 12px; opacity: .5; }
 #message { width: 100%; max-width: 784px; margin: 0 auto; padding: 14px 32px 18px; }
 .said { display: grid; gap: 15px; margin-bottom: 20px; }
 .said > div p, .bubble { overflow-wrap: anywhere; white-space: pre-wrap; }
+.linked { margin: 18px 0 0; padding-left: 12px; border-left: 2px solid var(--line); gap: 10px; }
+.linked h2 { margin: 0; color: var(--soft); font-size: 13px; font-weight: 570; }
 .by { color: var(--soft); font-size: 13px; white-space: normal; }
 .by strong { font-weight: 570; }
 .said .text, .links .text { justify-self: start; }

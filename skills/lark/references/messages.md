@@ -67,6 +67,7 @@ courier (`lark config get drafts.courier_command`). The page shows the account a
 `--app gmail` or `--app glints-mail` drafts an email from the owner: `--to`, `--cc` and `--bcc` (commas between people), `--subject`,
 `--attach` for files, plain text only. `--parent-id <message id>` answers in that thread; its people are not added for you, so
 name every recipient. `replace` may change any of these (`--cc none` clears it).
+A Lark message link in the text or in `--why` also shows the owner the message it points to (up to three).
 Feedback may hold comments on passages: each is `On “passage”:` or `On picture 1, name (the area …):`, then the comment.
 Answer all of them in the new version.
 
