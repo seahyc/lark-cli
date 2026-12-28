@@ -88,6 +88,19 @@ func (p *Page) Handler() http.Handler {
 		w.Header().Set("Content-Type", kind)
 		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(raw)) // Safari plays a video only from ranges
 	})
+	mux.HandleFunc("GET /api/images/{draft}/{message}/{key}", func(w http.ResponseWriter, r *http.Request) {
+		if !p.admit(w, r, nil) {
+			return
+		}
+		raw, kind, err := p.store.picture(r.PathValue("draft"), r.PathValue("message"), r.PathValue("key"))
+		if err != nil {
+			answer(w, nil, problem(404, "That picture could not be read from Lark."))
+			return
+		}
+		w.Header().Set("Content-Type", kind)
+		w.Header().Set("Cache-Control", "private, max-age=86400") // a key always names the same picture
+		w.Write(raw)
+	})
 	mux.HandleFunc("GET /api/drafts", func(w http.ResponseWriter, r *http.Request) {
 		if p.admit(w, r, nil) {
 			p.wait(w, r)
@@ -439,10 +452,12 @@ type view struct {
 	App      string        `json:"app"`
 	Kind     string        `json:"kind"`
 	Until    string        `json:"until,omitempty"`
-	Replies  string        `json:"replies"`         // who answers them; "" for the bot
-	Said     []Said        `json:"said,omitempty"`  // the conversation it joins
-	Newer    int           `json:"newer,omitempty"` // how many of those came after it was written
-	Stale    string        `json:"stale,omitempty"` // why it may no longer fit
+	Replies  string        `json:"replies"`          // who answers them; "" for the bot
+	Said     []Said        `json:"said,omitempty"`   // the conversation it joins
+	Unread   bool          `json:"unread,omitempty"` // Lark could not be asked just now
+	Parent   string        `json:"parent,omitempty"` // the message it answers
+	Newer    int           `json:"newer,omitempty"`  // how many of those came after it was written
+	Stale    string        `json:"stale,omitempty"`  // why it may no longer fit
 	Question *Question     `json:"question,omitempty"`
 	Answer   *Answer       `json:"answer,omitempty"`
 	Vault    *VaultRequest `json:"vault,omitempty"`
@@ -486,7 +501,7 @@ func (p *Page) wait(w http.ResponseWriter, r *http.Request) {
 // stamp names the state the page shows. Another process starts another row.
 func (p *Page) stamp() string { return fmt.Sprintf("%s-%d", p.boot, p.store.version) }
 
-func (p *Page) view(d *Draft, said []Said) view {
+func (p *Page) view(d *Draft, around *talk) view {
 	v := view{ID: d.ID, Rev: d.Rev, Hash: d.Payload.Hash(), To: d.To, Reply: d.Reply, Why: d.Why,
 		Lines: lines(d.Payload, d.Names), Text: d.Readable(), Images: d.Images, Sender: p.cfg.SenderName, Threads: d.Origins,
 		Expires: d.Expires, Warnings: d.Warnings, Edited: d.Edited, Merged: len(d.Sources) > 0,
@@ -496,8 +511,11 @@ func (p *Page) view(d *Draft, said []Said) view {
 		v.App, v.Kind, v.Question, v.Answer = "Decisions", "", d.Question, d.Answer
 	}
 	if d.pending() && d.Question == nil {
-		v.Said = said
-		after := d.since(said)
+		if around != nil {
+			v.Said, v.Unread = around.said, around.failed
+		}
+		v.Parent = d.Payload.ParentID
+		after := d.since(v.Said)
 		v.Newer = len(after)
 		switch old := p.store.now().Sub(d.Updated); {
 		case len(after) > 0 && d.close():
@@ -527,9 +545,9 @@ func (p *Page) list(item string) any {
 	open, past := []view{}, []view{}
 	p.store.mu.Lock()
 	now := p.stamp()
-	talks := map[string][]Said{}
+	talks := map[string]*talk{}
 	for id, t := range p.store.talks {
-		talks[id] = t.said
+		talks[id] = t
 	}
 	p.store.mu.Unlock()
 	waiting, decided := p.store.Lists()

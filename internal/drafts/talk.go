@@ -2,6 +2,10 @@ package drafts
 
 import (
 	"log"
+	"net/http"
+	"reflect"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -11,12 +15,24 @@ type Said struct {
 	From string    `json:"from"`
 	Text string    `json:"text"`
 	At   time.Time `json:"at"`
+
+	Link      string     `json:"link,omitempty"`     // opens it in Lark
+	Pictures  []string   `json:"pictures,omitempty"` // Lark's keys
+	Reactions []Reaction `json:"reactions,omitempty"`
+	Left      int        `json:"left,omitempty"` // messages between the one before and this that are not here
+}
+
+// Reaction is an emoji under a message, by Lark's name for it, and how many gave it.
+type Reaction struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
 }
 
 // talk is what was said around one draft when it was last looked at.
 type talk struct {
-	said []Said
-	at   time.Time
+	said   []Said
+	at     time.Time
+	failed bool // the last look did not work
 }
 
 const (
@@ -67,15 +83,18 @@ func (s *Store) listen(id string, maxAge time.Duration) []Said {
 			if old == nil {
 				old = &talk{}
 			}
-			s.talks[id] = &talk{old.said, s.now()}
+			s.talks[id] = &talk{old.said, s.now(), true}
+			if !old.failed {
+				s.touch()
+			}
 		} else {
 			for i := range said {
 				if said[i].From == "" {
 					said[i].From = s.cfg.SenderName
 				}
 			}
-			s.talks[id] = &talk{said, s.now()}
-			if old == nil || last(old.said) != last(said) {
+			s.talks[id] = &talk{said: said, at: s.now()}
+			if old == nil || old.failed || !reflect.DeepEqual(old.said, said) {
 				s.touch()
 			}
 		}
@@ -132,4 +151,23 @@ func (s *Store) Overtaken(id, seen string) error {
 		return nil
 	}
 	return problem(409, "%s wrote there just now. Read it, then approve if the message still fits.", after[len(after)-1].From)
+}
+
+// picture is one that a message in the conversation around a draft shows. It
+// stays at Lark: the page gets it when it draws it.
+func (s *Store) picture(id, message, key string) (raw []byte, kind string, err error) {
+	s.mu.Lock()
+	t := s.talks[id]
+	known := t != nil && slices.ContainsFunc(t.said, func(m Said) bool { return m.ID == message && slices.Contains(m.Pictures, key) })
+	s.mu.Unlock()
+	if !known {
+		return nil, "", problem(404, "That picture is not here.")
+	}
+	if raw, err = s.lark.Picture(message, key); err != nil {
+		return nil, "", err
+	}
+	if kind = http.DetectContentType(raw); !strings.HasPrefix(kind, "image/") {
+		return nil, "", problem(404, "That is not a picture.")
+	}
+	return raw, kind, nil
 }

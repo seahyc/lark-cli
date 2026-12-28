@@ -491,13 +491,15 @@ function vault(d) {
 
 // ---- the main pane: one message, in the conversation it joins ----
 
+// In the order he reads: why now, what was said, what goes out. Then the dock.
 function message(d) {
   const node = make("article", { id: "message", className: d.group });
   const change = fresh(d) ? changes(d) : null;
   if (d.said?.length) node.append(conversation(d));
   else if (d.reply) node.append(make("section", { className: "said" }, make("div", {}, make("p", { className: "by" }, make("strong", { textContent: d.reply.from })), make("p", { textContent: d.reply.text }))));
+  if (d.unread) node.append(make("p", { className: "unread", textContent: "Lark can’t be read just now, so newer messages may be missing here." }));
 
-  const state = { needs: () => (change ? "new version, not sent yet" : "not sent yet"), changing: () => "being rewritten, not sent", held: () => "on hold, not sent",
+  const state = { needs: () => (d.parent || d.reply ? "not sent yet" : "new message, not a reply"), changing: () => "being rewritten, not sent", held: () => "on hold, not sent",
     sent: () => `sent ${clock(d.decided)}`, closed: () => (d.state === "unsure" ? "unclear if sent" : (ended[d.state] || d.state).toLowerCase() + ", not sent") }[d.group]();
   node.append(make("p", { className: "by" }, make("strong", { textContent: d.sender }), `, ${state}`));
   node.append(make("div", { className: "bubble" }, ...d.lines.map((line) => make("p", {}, ...line.map((s) => segment(s.image ? { ...s, name: d.images?.find((i) => i.sha256 === s.image)?.name || "Picture" } : s))))));
@@ -505,21 +507,12 @@ function message(d) {
   const about = make("div", { className: "about" }), note = (text, className = "") => about.append(make("p", { className }, ...[text].flat()));
   if (d.stale) note(d.stale + ". Check that the message still fits.", "wait");
   for (const w of d.warnings || []) note(w, "bad");
-  if (d.group === "needs" && d.due) note(`Should be out by ${clock(d.due)}.`, "wait");
-  if (change) {
-    note([make("strong", { textContent: "What changed: " }), d.changed ? `${d.changed} (${change.line.toLowerCase()})` : change.line], "why");
-    if (d.feedback?.length) note(`You had asked: “${d.feedback.at(-1).text}”`);
-  } else note(d.why, "why");
   if (d.group === "changing") {
     const last = d.feedback.at(-1);
     note([make("strong", { textContent: last?.taken ? "The thread is writing a new version. " : "Your feedback has not reached the thread yet. " }), `You wrote: “${last?.text || ""}”`], "why");
     note(last?.taken ? `Delivered ${clock(last.taken)}. The new version comes back to Pending by itself.` : `${d.threads[0].machine} may be asleep or offline. It goes out when it is back.`);
   } else if (d.group === "closed" && d.note) note((d.state === "rejected" ? "Your reason: " : "") + d.note, "why");
-  const from = make("p", {}, "From ");
-  d.threads.forEach((t, i) => from.append(i ? ", " : "", threadLink(t)));
-  from.append(d.threads[0].machine ? ` on ${d.threads[0].machine}, ` : ", ", `${age(d.updated) === "now" ? "just now" : age(d.updated) + " ago"}.`, d.edited ? " You edited this." : "", d.group === "needs" ? ` Expires ${clock(d.expires)}.` : "");
-  about.append(from);
-  node.append(about);
+  if (about.childNodes.length) node.append(about);
   if (change && compare) node.append(change.sides());
 
   const links = make("div", { className: "links" });
@@ -533,7 +526,19 @@ function message(d) {
     }), "text"));
     if (d.merged) links.append(action("Separate them again", (b) => during(b, "Separating…", async () => { await call("/api/split", { id: d.id, rev: d.rev }); await refresh(true); }), "text"));
   }
-  if (links.childNodes.length) node.append(links);
+  links.append(make("small", { textContent: [`Written ${age(d.updated) === "now" ? "just now" : age(d.updated) + " ago"}`, d.threads[0].machine && `on ${d.threads[0].machine}`, d.edited && "edited by you", d.group === "needs" && `expires ${clock(d.expires)}`].filter(Boolean).join(", ") }));
+  node.append(links);
+  return node;
+}
+
+// Why this, why now: the one line between where it goes and what was said there.
+function reason(d) {
+  if (d.question || d.vault) return "";
+  const change = fresh(d) ? changes(d) : null, node = make("p", { className: "reason" });
+  if (d.group === "needs" && d.due) node.append(make("strong", { className: "wait", textContent: `Needed by ${clock(d.due)}. ` }));
+  if (change) node.append(make("strong", { textContent: "New version: " }), d.changed || change.line, d.feedback?.length ? `. You asked: “${d.feedback.at(-1).text}”` : "");
+  else node.append(d.why);
+  node.append(" ", make("span", { className: "from" }, "From ", ...d.threads.flatMap((t, i) => [i ? ", " : "", threadLink(t)])));
   return node;
 }
 
@@ -552,8 +557,9 @@ function dock(d) {
     if (go) { go.disabled = has; go.title = has ? "Share or clear your feedback first" : ""; }
     return has || !go ? share : go;
   } });
+  if (d.group === "needs") b.node.querySelector(".does").prepend(ownership(d));
   const why = d.group === "held" && make("p", { className: "until" }, d.until ? make("strong", { textContent: d.question ? "On hold until " : "Can’t be sent until " }) : "", d.until ? d.until + ". New versions stay on hold too." : "You put this aside.");
-  return make("div", { className: "dock" }, why || "", d.group === "needs" ? ownership(d) : "", b.node);
+  return make("div", { className: "dock" }, why || "", b.node);
 }
 // Feedback with its comments. What he wrote is kept until it has arrived.
 async function back(d, text, done) {
@@ -573,20 +579,46 @@ async function decide(d, path, more, done) {
   say(done, true);
 }
 
-// What stands above the message in the chat, so the reader sees what it answers.
+// What stands above the message in the chat, so the reader sees what it answers:
+// how the thread began, and the last few. In a chat, only the last few, dimmed.
 let whole = "";
+const EMOJI = { THUMBSUP: "👍", ThumbsDown: "👎", OK: "👌", DONE: "✅", CheckMark: "✅", CrossMark: "❌", HEART: "❤️", LOVE: "😍", SMILE: "🙂", LAUGH: "😆", LOL: "😂", JOYFUL: "😂", CLAP: "👏", APPLAUSE: "👏", PRAISE: "👏", THANKS: "🙏", PRAY: "🙏", FISTBUMP: "🤜", MUSCLE: "💪", PARTY: "🎉", Fire: "🔥", EYES: "👀", GLANCE: "👀", WOW: "😮", SOB: "😭", CRY: "😢", FACEPALM: "🤦", THINKING: "🤔", SALUTE: "🫡", "+1": "👍", JIAYI: "➕", OnIt: "🏃", Get: "✔️", LGTM: "✅", Yes: "✅", No: "❌", ROSE: "🌹", FINGERHEART: "🫰", WAVE: "👋", BLUSH: "😊", WINK: "😉", SMART: "🧠" };
+const emoji = (name) => EMOJI[name] || EMOJI[Object.keys(EMOJI).find((k) => k.toLowerCase() === name.toLowerCase())] || name.toLowerCase().replace(/_/g, " ");
+const opened = new Set(); // long messages he opened
+function once(d, m, first) {
+  const long = m.text.length > (first ? 160 : 320) || m.text.split("\n").length > (first ? 2 : 6), open = opened.has(m.id), answers = m.id === d.parent;
+  const time = m.link ? make("a", { href: m.link, target: "_blank", rel: "noreferrer", title: "Open this message in Lark", textContent: clock(m.at) }) : clock(m.at);
+  const text = m.pictures?.length ? m.text.replace(/\s*\[image\]\s*/g, "\n").trim() : m.text || "(no text)";
+  const node = make("div", { className: [answers && "answered", first && "began"].filter(Boolean).join(" ") }, make("p", { className: "by" }, make("strong", { textContent: m.from }), ", ", time, answers ? make("em", { textContent: "Answering this" }) : ""),
+    text ? make("p", { className: long && !open ? (first ? "short first" : "short") : "", textContent: text }) : "");
+  if (long) node.append(action(open ? "Show less" : "Show all", () => { if (open) opened.delete(m.id); else opened.add(m.id); render(true); }, "text"));
+  if (m.pictures?.length) node.append(make("div", { className: "thumbs" }, ...m.pictures.map((key) => {
+    const picture = make("img", { src: `/api/images/${d.id}/${m.id}/${key}`, alt: "Picture in this message", loading: "lazy" });
+    const b = make("button", { type: "button", title: "Enlarge" }, picture);
+    b.onclick = () => enlarge(picture, { name: "Picture", image: "" });
+    picture.onerror = () => b.replaceWith(make("small", { textContent: "A picture that can’t be shown here" }));
+    return b;
+  })));
+  if (m.reactions?.length) node.append(make("p", { className: "reactions" }, ...m.reactions.map((r) => make("span", { textContent: `${emoji(r.name)} ${r.count}`, title: r.name }))));
+  return node;
+}
 function conversation(d) {
-  const all = d.said, few = whole === d.id ? all : all.slice(-Math.max(3, d.newer || 0));
-  const list = make("section", { className: "said" });
-  if (few.length < all.length) {
-    const more = make("button", { type: "button", className: "text", textContent: `Show ${all.length - few.length} earlier` });
-    more.onclick = () => { whole = d.id; render(true); };
-    list.append(more);
-  }
-  const from = all.length - (d.newer || 0);
-  few.forEach((m) => {
-    if (d.newer && m === all[from]) list.append(make("p", { className: "since", textContent: "Written after this draft" }));
-    list.append(make("div", {}, make("p", { className: "by" }, make("strong", { textContent: m.from }), ", " + clock(m.at)), make("p", { textContent: m.text || "(no text)" })));
+  const all = d.said, from = all.length - (d.newer || 0), open = whole === d.id;
+  const last = all.length - Math.max(3, (d.newer || 0) + 1);
+  const list = make("section", { className: d.parent ? "said" : "said dim" });
+  let hidden = 0, older = 0; // here but folded, and only in Lark
+  const gap = () => {
+    if (hidden + older) list.append(make("p", { className: "gap" }, `${hidden + older} left out`,
+      hidden ? action(older ? `Show ${hidden}` : "Show", () => { whole = d.id; render(true); }, "text") : "",
+      older && all[0].link ? make("a", { href: all[0].link, target: "_blank", rel: "noreferrer", textContent: "Open in Lark" }) : ""));
+    hidden = older = 0;
+  };
+  all.forEach((m, i) => {
+    older += m.left || 0;
+    if (!open && i < last && !(d.parent && (i === 0 || m.id === d.parent))) { hidden++; return; }
+    gap();
+    if (d.newer && i === from) list.append(make("p", { className: "since", textContent: "New since this was written" }));
+    list.append(once(d, m, d.parent && i === 0));
   });
   return list;
 }
@@ -684,9 +716,10 @@ function render(force) {
   const at = placed === d.id && $("log")?.scrollTop, idle = [document.body, null].includes(document.activeElement) || document.activeElement.id === "box";
   if (read.of !== d.id + d.rev) read = { of: d.id + d.rev, at: Date.now() };
   const node = d.vault ? vault(d) : d.question ? decision(d) : message(d), log = make("div", { id: "log" }, node);
-  $("main").replaceChildren(header(d), log, dock(d));
-  // A long one opens where it starts, with the last thing said above it.
-  const start = node.querySelector(".bubble, .edit")?.offsetTop - log.offsetTop - Math.min(150, log.clientHeight / 4);
+  $("main").replaceChildren(...[header(d), reason(d), log, dock(d)].filter(Boolean));
+  // A long one opens with all of our message in view, or its start, and what it answers above it.
+  const ours = node.querySelector(".bubble"), top = ours && ours.offsetTop - log.offsetTop;
+  const start = ours ? Math.min(top - 60, top + ours.offsetHeight + 70 - log.clientHeight) : 0;
   log.scrollTop = at === false || at === undefined ? (d.question || d.vault ? 0 : start) : at;
   if (placed !== d.id || idle) ready();
   placed = d.id;
@@ -739,6 +772,7 @@ const arrow = (path) => {
   svg.append(line);
   return svg;
 };
+const outside = () => { const svg = arrow("M7 4.5H4.5v9h9V11M10 4.5h3.5V8M13 5 8.5 9.5"); svg.setAttribute("class", "outside"); return svg; };
 // On a phone the list is a page of its own.
 function everything() {
   const node = make("button", { type: "button", className: "quiet all" }, arrow("M11 4 6 9l5 5"), "Everything");
@@ -753,8 +787,8 @@ function header(d) {
     b.onclick = () => step(by);
     return b;
   };
-  const chat = d.chat && make("a", { className: "quiet open-chat", href: d.chat, target: "_blank", rel: "noreferrer", textContent: `Open in ${d.app}` });
-  return make("header", { className: "top" }, everything(), face(d), make("div", { className: "name" }, make("h1", { textContent: d.to.name }), recipients(d)), chat || "",
+  const where = (d.parent && d.said?.[0]?.link) || d.chat, name = make("h1", {}, where ? make("a", { href: where, target: "_blank", rel: "noreferrer", title: `Open in ${d.app}` }, d.to.name, outside()) : d.to.name);
+  return make("header", { className: "top" }, everything(), face(d), make("div", { className: "name" }, name, recipients(d)),
     make("div", { className: "pager" }, make("span", { className: "place", textContent: `${among.indexOf(d) + 1} of ${among.length} ${own.name.toLowerCase()}` }), go(`Previous message (${chord("previous")})`, "M11 4 6 9l5 5", -1), go(`Next message (${chord("next")})`, "m7 4 5 5-5 5", 1)));
 }
 

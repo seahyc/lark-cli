@@ -219,6 +219,7 @@ type Messenger interface {
 	// Talk is the end of the conversation a message would join, oldest first: the
 	// thread of parentID, or the chat when that is empty.
 	Talk(chatID, parentID string) ([]Said, error)
+	Picture(messageID, key string) ([]byte, error)
 	// Person is a colleague's full name.
 	Person(openID string) (string, error)
 	// Groups finds the bot's chats with exactly this name.

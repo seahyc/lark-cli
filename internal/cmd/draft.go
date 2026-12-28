@@ -352,20 +352,13 @@ func (l larkMessenger) Place(chatID string) (drafts.Place, map[string]string, er
 }
 
 func (l larkMessenger) Quote(messageID string) (string, string, string, error) {
-	var resp struct {
-		api.BaseResponse
-		Data struct{ Items []api.Message }
-	}
-	if err := l.client.GetWithTenantToken("/im/v1/messages/"+messageID, &resp); err != nil {
+	m, err := l.message(messageID)
+	if err != nil {
 		return "", "", "", err
 	}
-	if err := resp.Err(); err != nil {
-		return "", "", "", err
-	}
-	if len(resp.Data.Items) == 0 || resp.Data.Items[0].Deleted {
+	if m.Deleted {
 		return "", "", "", errors.New("it is not there any more")
 	}
-	m := resp.Data.Items[0]
 	sender := ""
 	if m.Sender != nil {
 		sender = m.Sender.ID
@@ -373,44 +366,128 @@ func (l larkMessenger) Quote(messageID string) (string, string, string, error) {
 	return m.ChatID, sender, extractMessageText(m), nil
 }
 
-// Talk is what stands where the message would go: its thread, or the end of the chat.
+// Talk is what stands where the message would go: the last of the chat, or of its
+// thread and the message that began it. Oldest first.
 func (l larkMessenger) Talk(chatID, parentID string) ([]drafts.Said, error) {
-	kind, id := "chat", chatID
+	kind, id, size := "chat", chatID, 10
 	var found []api.Message
+	var root api.Message
 	if parentID != "" {
-		var resp struct {
-			api.BaseResponse
-			Data struct{ Items []api.Message }
-		}
-		if err := l.client.GetWithTenantToken("/im/v1/messages/"+parentID, &resp); err != nil {
+		parent, err := l.message(parentID)
+		if err != nil {
 			return nil, err
 		}
-		if err := resp.Err(); err != nil || len(resp.Data.Items) == 0 {
-			return nil, errors.Join(err, errors.New("the message is not there"))
+		found, root = []api.Message{parent}, parent
+		if parent.RootID != "" {
+			if root, err = l.message(parent.RootID); err != nil {
+				return nil, err
+			}
 		}
-		found = resp.Data.Items[:1]
-		kind, id = "thread", found[0].ThreadID
+		kind, id, size = "thread", parent.ThreadID, 50
 	}
 	if id != "" {
 		var err error
-		if found, _, _, err = l.client.ListMessages(kind, id, &api.ListMessagesOptions{SortType: "ByCreateTimeDesc", PageSize: 10}); err != nil {
+		if found, _, _, err = l.client.ListMessages(kind, id, &api.ListMessagesOptions{SortType: "ByCreateTimeDesc", PageSize: size}); err != nil {
 			return nil, err
 		}
 	}
+	slices.Reverse(found)
+	left := 0
+	if root.MessageID != "" && len(found) > 0 && found[0].MessageID != root.MessageID {
+		if at, err := strconv.Atoi(found[0].ThreadMessagePosition); err == nil {
+			left = at // the first reply is 0
+		}
+		found = append([]api.Message{root}, found...)
+	}
 	said := []drafts.Said{}
-	for _, m := range slices.Backward(found) {
+	for i, m := range found {
 		if m.Deleted || m.MsgType == "system" || m.Sender == nil {
 			continue
 		}
 		ms, _ := strconv.ParseInt(m.CreateTime, 10, 64)
 		text := []rune(strings.TrimSpace(mediaKey.ReplaceAllString(extractMessageText(m), "[$1]")))
-		if len(text) > 600 {
-			text = append(text[:600], '…')
+		if len(text) > 4000 {
+			text = append(text[:4000], '…')
 		}
-		said = append(said, drafts.Said{ID: m.MessageID, From: l.sender(m.Sender), Text: string(text), At: time.UnixMilli(ms)})
+		one := drafts.Said{ID: m.MessageID, From: l.sender(m.Sender), Text: string(text), At: time.UnixMilli(ms)}
+		// Lark opens a chat at a message. A reply in a thread is reached at the thread.
+		at := m.MessagePosition
+		if root.MessageID != "" {
+			at = root.MessagePosition
+		}
+		if position, err := strconv.ParseInt(at, 10, 64); err == nil {
+			one.Link, _ = positionMessageLink(m.ChatID, position)
+		}
+		if m.Body != nil && (m.MsgType == "image" || m.MsgType == "post") {
+			for _, key := range imageKey.FindAllString(m.Body.Content, -1) {
+				if !slices.Contains(one.Pictures, key) && len(one.Pictures) < 6 {
+					one.Pictures = append(one.Pictures, key)
+				}
+			}
+		}
+		if i > 0 {
+			one.Left, left = left, 0
+		}
+		said = append(said, one)
 	}
+	var wait sync.WaitGroup
+	for i := range said {
+		if i > 0 && i < len(said)-5 {
+			continue // the page shows these only on request
+		}
+		wait.Add(1)
+		go func() { defer wait.Done(); said[i].Reactions = l.reactions(said[i].ID) }()
+	}
+	wait.Wait()
 	return said, nil
 }
+
+func (l larkMessenger) message(id string) (api.Message, error) {
+	var resp struct {
+		api.BaseResponse
+		Data struct{ Items []api.Message }
+	}
+	if err := l.client.GetWithTenantToken("/im/v1/messages/"+id, &resp); err != nil {
+		return api.Message{}, err
+	}
+	if err := resp.Err(); err != nil {
+		return api.Message{}, err
+	}
+	if len(resp.Data.Items) == 0 {
+		return api.Message{}, errors.New("the message is not there")
+	}
+	return resp.Data.Items[0], nil
+}
+
+// reactions counts the emoji under a message. Without them the page is still right.
+func (l larkMessenger) reactions(id string) (out []drafts.Reaction) {
+	list, _, _, err := l.client.ListMessageReactions(id, nil)
+	if err != nil {
+		return nil
+	}
+	for _, r := range list {
+		if r.ReactionType == nil {
+			continue
+		}
+		i := slices.IndexFunc(out, func(o drafts.Reaction) bool { return o.Name == r.ReactionType.EmojiType })
+		if i < 0 {
+			i, out = len(out), append(out, drafts.Reaction{Name: r.ReactionType.EmojiType})
+		}
+		out[i].Count++
+	}
+	return out
+}
+
+func (l larkMessenger) Picture(messageID, key string) ([]byte, error) {
+	body, _, err := l.client.GetMessageResource(messageID, key, "image", false)
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	return io.ReadAll(io.LimitReader(body, 20<<20))
+}
+
+var imageKey = regexp.MustCompile(`img_[\w-]+`)
 
 // mediaKey finds the key in a mark such as [image img_v3_…]: nobody reads it.
 var mediaKey = regexp.MustCompile(`\[(\w+) (?:img|file)_[\w-]+\]`)
