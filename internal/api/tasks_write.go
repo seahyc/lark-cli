@@ -179,8 +179,8 @@ func (c *Client) CreateTasklist(name string) (*Tasklist, error) {
 
 // AddTaskToTasklist adds a task to a tasklist
 func (c *Client) AddTaskToTasklist(tasklistGUID, taskGUID string) error {
-	path := fmt.Sprintf("/task/v2/tasklists/%s/tasks", tasklistGUID)
-	req := map[string]string{"task_guid": taskGUID}
+	path := fmt.Sprintf("/task/v2/tasks/%s/add_tasklist", taskGUID)
+	req := map[string]string{"tasklist_guid": tasklistGUID}
 	var resp BaseResponse
 	if err := c.Post(path, req, &resp); err != nil {
 		return err
