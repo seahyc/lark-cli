@@ -43,7 +43,8 @@ lark draft replace d-abc --changed "Shorter" --text "..."     # new version, wit
 lark draft hold d-abc --until "the fix is live"                # must not go out before that
 lark draft withdraw d-abc                                     # no longer needed
 ```
-The owner reads it on a page, then approves, edits, rejects or leaves feedback. The service sends exactly what was
+The owner reads it on a page and does one of two things: sends it, or shares feedback. Feedback can also mean “drop it”
+(then `lark draft withdraw`) or “wait until …” (then `lark draft hold`). The service sends exactly what was
 approved, so never send it yourself as well. The outcome comes to the session that wrote it: end the turn, don't poll.
 `changes wanted` means feedback: write a new version with `replace`; feedback is not an approval. `unsure` means
 Lark gave no clear answer: check the chat before writing it again. `--text` works as in `msg send`; files are not
