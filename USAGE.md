@@ -734,6 +734,8 @@ Output:
 ./lark draft withdraw d-xxx
 ```
 
+The owner can also select a passage, or mark an area of a picture, and comment on it; all comments arrive in one message.
+
 A question for the owner goes on the same page. He picks a choice, writes his own answer, or asks for more:
 
 ```bash

@@ -5,6 +5,7 @@ const make = (tag, props = {}, ...children) => {
   node.append(...children.filter((c) => c !== null && c !== undefined && c !== ""));
   return node;
 };
+const cap = (k) => make("kbd", { textContent: k, ariaHidden: "true" });
 const bytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 const text64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
@@ -21,6 +22,7 @@ let draft = null; // {id, mode: "edit" | "reject", text}: the message is not red
 const typed = new Map(); // draft id -> feedback he began to write; it waits for him while he looks at another one
 let compare = false; // the earlier version is open
 let past = false; // the settled ones are listed
+const notes = new Map(); // draft id -> his comments on passages and pictures, sent together
 const picks = new Map(); // question id -> the choice he marked; 0 is his own answer
 const own = new Map(); // draft id -> the thread that may answer the replies ("" for the bot)
 let shown = "", drawn = "";
@@ -148,7 +150,7 @@ function segment(s) {
   if (s.image) {
     const picture = make("img", { src: "/api/images/" + s.image, alt: s.name });
     const node = make("button", { type: "button", className: "picture" }, picture, make("small", { textContent: `${s.name} · Enlarge` }));
-    node.onclick = () => enlarge(picture);
+    node.onclick = () => enlarge(picture, s);
     picture.onerror = () => node.replaceWith(make("span", { className: "warn", textContent: `${s.name} could not be shown.${find(chosen)?.decided ? "" : " Reload the page before you approve this."}` }));
     return node;
   }
@@ -166,11 +168,20 @@ function segment(s) {
 }
 
 // A picture over the whole screen: high enough to read, moved by scrolling. A tap on it shows all of it.
-function enlarge(picture) {
+function enlarge(picture, s) {
   const big = make("img", { src: picture.src, alt: picture.alt });
   const close = make("button", { type: "button", className: "primary", textContent: "Close" });
-  const box = make("dialog", { className: "viewer" }, make("div", { className: "scroll" }, big), close);
-  big.onclick = () => box.classList.toggle("whole");
+  const sheet = make("div", { className: "sheet" }, big), d = find(chosen);
+  const box = make("dialog", { className: "viewer" }, make("div", { className: "scroll" }, sheet), close);
+  big.onclick = () => { if (!box.classList.contains("mark")) box.classList.toggle("whole"); };
+  if (notable(d)) {
+    const mark = make("button", { type: "button", className: "primary area", textContent: "Comment on an area" });
+    mark.onclick = () => { box.classList.toggle("mark"); mark.textContent = box.classList.contains("mark") ? "Drag over the area" : "Comment on an area"; };
+    box.append(mark);
+    const drawn = () => { sheet.querySelectorAll("i").forEach((i) => i.remove()); for (const n of of(d)) if (n.image === s.image) sheet.append(frame(n.area, big)); };
+    big.decode().then(drawn, () => {});
+    areas(sheet, big, (area) => comment(d, { image: s.image, name: s.name, area }, () => { mark.click(); drawn(); }));
+  }
   dialog(box, close);
 }
 
@@ -179,6 +190,115 @@ function dialog(box, close) {
   box.onclose = () => box.remove();
   document.body.append(box);
   box.showModal();
+}
+
+// ---- comments on a passage or an area ----
+
+const notable = (d) => !!d && (d.group === "needs" || d.group === "changing") && draft?.id !== d.id;
+const of = (d) => notes.get(d.id) || [];
+const said = (d) => typed.has(d.id) || of(d).length > 0;
+const outgoing = (d) => of(d).map(({ quote, image, area, comment }) => ({ quote, image, area, comment }));
+
+// Asks for the comment. `at` is an existing one to change.
+function comment(d, about, done, at) {
+  const area = make("textarea", { rows: 3, value: about.comment || "", placeholder: "Your comment", ariaLabel: "Your comment" });
+  const add = make("button", { type: "button", className: "primary" }, at === undefined ? "Add comment" : "Save", cap("⌘↵")), close = make("button", { type: "button", className: "quiet", textContent: "Cancel" });
+  const box = make("dialog", { className: "note" }, make("blockquote", { textContent: about.quote || `${about.name}, the area you marked` }), area, make("div", { className: "does" }, close, add));
+  add.onclick = () => {
+    if (!area.value.trim()) return area.focus();
+    const list = [...of(d)], note = { ...about, comment: area.value.trim() };
+    if (at === undefined) list.push(note); else list[at] = note;
+    notes.set(d.id, list);
+    box.close();
+    render(true);
+    done?.();
+  };
+  area.onkeydown = (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add.click(); } };
+  dialog(box, close);
+  area.focus();
+}
+
+// The comments so far, above the box they are sent with.
+function pinned(d) {
+  if (!of(d).length) return "";
+  return make("ul", { className: "pins" }, ...of(d).map((n, i) => {
+    const open = make("button", { type: "button", title: "Change this comment" }, make("em", { textContent: n.quote ? `“${n.quote}”` : n.name }), make("span", { textContent: n.comment }));
+    const drop = make("button", { type: "button", className: "drop", textContent: "×", ariaLabel: "Remove this comment" });
+    open.onclick = () => comment(d, n, null, i);
+    drop.onclick = () => { const rest = of(d).filter((o) => o !== n); if (rest.length) notes.set(d.id, rest); else notes.delete(d.id); render(true); };
+    return make("li", {}, open, drop);
+  }));
+}
+
+// A button follows the selection, as in T3 Code.
+const cite = make("button", { type: "button", id: "cite", className: "primary", hidden: true }, "Comment", cap("N"));
+document.body.append(cite);
+function selected() {
+  const s = getSelection(), d = find(chosen);
+  if (!s.rangeCount || s.isCollapsed || !notable(d) || document.querySelector("dialog[open]")) return null;
+  const range = s.getRangeAt(0), inside = $("message");
+  const quote = s.toString().trim();
+  return quote && inside?.contains(range.commonAncestorContainer) ? { d, quote, range } : null;
+}
+function follows() {
+  const now = selected();
+  cite.hidden = !now;
+  if (!now) return;
+  const r = now.range.getBoundingClientRect(), high = cite.offsetHeight;
+  cite.style.left = Math.min(innerWidth - cite.offsetWidth - 8, Math.max(8, r.left + r.width / 2 - cite.offsetWidth / 2)) + "px";
+  cite.style.top = Math.max(8, Math.min(innerHeight - high - 8, r.bottom + 10)) + "px";
+}
+document.addEventListener("selectionchange", follows);
+document.addEventListener("scroll", follows, true);
+cite.onpointerdown = (e) => e.preventDefault(); // the selection stays
+cite.onclick = () => { const now = selected(); if (now) { cite.hidden = true; getSelection().removeAllRanges(); comment(now.d, { quote: now.quote }); } };
+
+// What has a comment stays marked in the text.
+function highlight(d) {
+  if (!globalThis.Highlight) return;
+  CSS.highlights.delete("noted");
+  const quotes = of(d).filter((n) => n.quote).map((n) => n.quote.replace(/\s+/g, ""));
+  if (!quotes.length) return;
+  const at = [], walk = document.createTreeWalker($("message"), NodeFilter.SHOW_TEXT);
+  let all = "";
+  while (walk.nextNode()) [...walk.currentNode.data].reduce((i, c) => { if (c.trim()) { for (let k = 0; k < c.length; k++) at.push([walk.currentNode, i + k]); all += c; } return i + c.length; }, 0);
+  const marks = quotes.map((q) => [all.indexOf(q), q.length]).filter(([i]) => i >= 0).map(([i, n]) => {
+    const r = document.createRange();
+    r.setStart(...at[i]);
+    r.setEnd(at[i + n - 1][0], at[i + n - 1][1] + 1);
+    return r;
+  });
+  CSS.highlights.set("noted", new Highlight(...marks));
+}
+
+function frame(a, picture) {
+  const node = make("i"), w = picture.naturalWidth || 1, h = picture.naturalHeight || 1;
+  Object.assign(node.style, { left: a.X / w * 100 + "%", top: a.Y / h * 100 + "%", width: a.W / w * 100 + "%", height: a.H / h * 100 + "%" });
+  return node;
+}
+// Dragging over the picture gives the area in the picture's own pixels.
+function areas(sheet, picture, done) {
+  let from = null, node = null;
+  const point = (e) => {
+    const r = picture.getBoundingClientRect(), part = (v, size) => Math.min(1, Math.max(0, v / size));
+    return [Math.round(part(e.clientX - r.left, r.width) * picture.naturalWidth), Math.round(part(e.clientY - r.top, r.height) * picture.naturalHeight)];
+  };
+  const span = (e) => { const [x, y] = point(e); return { X: Math.min(x, from[0]), Y: Math.min(y, from[1]), W: Math.abs(x - from[0]), H: Math.abs(y - from[1]) }; };
+  sheet.onpointerdown = (e) => {
+    if (!sheet.closest(".mark") || !e.isPrimary) return;
+    e.preventDefault();
+    sheet.setPointerCapture(e.pointerId);
+    from = point(e);
+  };
+  sheet.onpointermove = (e) => { if (!from) return; node?.remove(); node = frame(span(e), picture); sheet.append(node); };
+  sheet.onpointercancel = () => { from = null; node?.remove(); };
+  sheet.onpointerup = (e) => {
+    if (!from) return;
+    const area = span(e);
+    from = null;
+    node?.remove();
+    if (area.W > picture.naturalWidth / 100 && area.H > picture.naturalHeight / 100) done(area);
+  };
 }
 
 function threadLink(t) {
@@ -220,7 +340,6 @@ function changes(d) {
 
 let keys = new Map(); // key -> {label, run}
 function key(k, label, run) { keys.set(k, { label, run }); }
-const cap = (k) => make("kbd", { textContent: k, ariaHidden: "true" });
 function action(k, label, run, className = "quiet") {
   const button = make("button", { type: "button", className }, label, cap(k));
   button.setAttribute("aria-keyshortcuts", k);
@@ -249,7 +368,7 @@ function box(d, { value, label, go, busyWith, optional, run, set, extra = [] }) 
   area.onblur = () => setTimeout(() => { if (!typing() && !busy) render(false); }, 1000); // what came in meanwhile
   return { area, send, node: make("div", { className: "box" }, area, make("div", { className: "does" }, ...extra, send)) };
 }
-const typing = () => !!draft || document.activeElement?.id === "box";
+const typing = () => !!draft || document.activeElement?.id === "box" || !!document.querySelector("dialog[open]") || !!selected();
 const begin = (d, mode) => () => { draft = { id: d.id, mode, text: mode === "edit" ? d.text : typed.get(d.id) || "" }; render(true); $("box").focus(); };
 const cancel = () => action("Esc", "Cancel", () => { draft = null; render(true); });
 
@@ -344,23 +463,24 @@ function decision(d) {
 let swap = () => {};
 function answering(d) {
   const reply = async (choice, words) => {
-    await call("/api/answer", { id: d.id, rev: d.rev, choice, words });
+    await call("/api/answer", { id: d.id, rev: d.rev, choice, words, notes: outgoing(d) });
     typed.delete(d.id);
+    notes.delete(d.id);
     $("box")?.blur();
     next(d);
     await refresh(true);
     say("Answered. The thread is told.", true);
   };
-  const back = action("C", "Ask the thread", (b) => { if (typed.has(d.id)) during(b, "Asking…", async () => { const text = typed.get(d.id); typed.delete(d.id); await decide(d, "/api/feedback", { text }, "Sent to the thread. The question comes back here.").catch((e) => { typed.set(d.id, text); throw e; }); }); else $("box").focus(); });
-  back.classList.add("back");
+  const more = action("C", "Ask the thread", (b) => { if (said(d)) during(b, "Asking…", () => back(d, typed.get(d.id) || "", "Sent to the thread. The question comes back here.")); else $("box").focus(); });
   const b = box(d, { value: typed.get(d.id) || "", label: "Add a note, or ask the thread something", go: "Answer", busyWith: "Answering…", optional: true,
-    extra: [action("H", "Hold", (h) => hold(d, h, true)), action("X", "Drop it", begin(d, "reject")), back],
-    set: (v) => { if (v.trim()) typed.set(d.id, v); else typed.delete(d.id); swap(d); }, run: (text) => { if (picked(d) || text.trim()) return reply(picked(d), text); $("box").focus(); } });
+    extra: [action("H", "Hold", (h) => hold(d, h, true)), action("X", "Drop it", begin(d, "reject")), more],
+    set: (v) => { if (v.trim()) typed.set(d.id, v); else typed.delete(d.id); swap(d); }, run: (text) => { if (picked(d) || text.trim() || of(d).length) return reply(picked(d), text); $("box").focus(); } });
   const yes = make("span");
   b.send.replaceChildren(yes, cap("A"));
   key("A", "Give the marked answer", () => b.send.click());
   swap = (now) => { const n = picked(now); yes.textContent = n ? `Answer “${now.question.choices[n - 1].label}”` : "Send my answer"; b.area.placeholder = n ? "Add a note, or ask the thread something" : "Write your answer"; };
   swap(d);
+  b.node.prepend(pinned(d));
   b.node.classList.add("answers");
   return b.node;
 }
@@ -429,13 +549,25 @@ function dock(d) {
   }
   const needs = d.group === "needs", yes = needs && action("A", "Approve and send", (b) => approve(d, b), "primary");
   const extra = needs ? [action("E", "Edit", begin(d, "edit"), "quiet"), action("H", "Hold", (b) => hold(d, b, true), "quiet"), reject()] : [reject()];
-  const b = box(d, { value: typed.get(d.id) || "", label: needs ? "Tell the thread what to change" : "Add to your feedback", go: "Send feedback", busyWith: "Sending…", extra,
-    set: (v) => { if (v.trim()) typed.set(d.id, v); else typed.delete(d.id); swap(); }, run: (text) => { typed.delete(d.id); return decide(d, "/api/feedback", { text }, "Sent to the thread. The new version comes back here.").catch((e) => { typed.set(d.id, text); throw e; }); } });
+  const b = box(d, { value: typed.get(d.id) || "", label: needs ? "Tell the thread what to change" : "Add to your feedback", go: "Send feedback", busyWith: "Sending…", optional: of(d).length > 0, extra,
+    set: (v) => { if (v.trim()) typed.set(d.id, v); else typed.delete(d.id); swap(); }, run: (text) => back(d, text, "Sent to the thread. The new version comes back here.") });
   if (yes) b.send.after(yes);
-  const swap = () => { const has = typed.has(d.id); b.send.hidden = !has; if (yes) yes.hidden = has; };
+  const swap = () => { const has = said(d); b.send.hidden = !has; if (yes) yes.hidden = has; };
   swap();
   key("C", needs ? "Ask for changes" : "Add to your feedback", () => b.area.focus());
+  b.node.prepend(pinned(d));
   return make("div", { className: "dock" }, needs ? ownership(d) : "", b.node);
+}
+// Feedback with its comments. What he wrote is kept until it has arrived.
+async function back(d, text, done) {
+  const pins = notes.get(d.id);
+  typed.delete(d.id);
+  notes.delete(d.id);
+  try { await decide(d, "/api/feedback", { text, notes: (pins || []).map(({ quote, image, area, comment }) => ({ quote, image, area, comment })) }, done); } catch (e) {
+    if (text) typed.set(d.id, text);
+    if (pins) notes.set(d.id, pins);
+    throw e;
+  }
 }
 async function decide(d, path, more, done) {
   await call(path, { id: d.id, rev: d.rev, ...more });
@@ -562,6 +694,8 @@ function render(force) {
   const start = node.querySelector(".bubble, .edit")?.offsetTop - log.offsetTop - Math.min(150, log.clientHeight / 4);
   log.scrollTop = at === false || at === undefined ? (d.question ? 0 : start) : at;
   placed = d.id;
+  highlight(d);
+  if (notable(d)) key("N", "Comment on the selected text", () => cite.click());
   if (!d.decided && looked !== d.id) { looked = d.id; call("/api/look", { id: d.id, rev: d.rev }).catch(() => {}); }
 }
 
@@ -574,7 +708,7 @@ function arrive(by) {
 let touch = null; // {x, y, by, card, dx}
 $("main").addEventListener("touchstart", (e) => {
   touch = null;
-  if (e.touches.length > 1 || draft || busy || visualViewport?.scale > 1.05 || e.target.closest("select, textarea, video")) return;
+  if (e.touches.length > 1 || draft || busy || visualViewport?.scale > 1.05 || !getSelection().isCollapsed || e.target.closest("select, textarea, video")) return;
   const { clientX: x, clientY: y } = e.touches[0];
   if (x < 24 || x > innerWidth - 24) return; // the browser's own back and forward
   touch = { x, y, card: $("message"), dx: 0 };
