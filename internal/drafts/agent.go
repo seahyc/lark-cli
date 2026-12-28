@@ -269,7 +269,7 @@ func (s *Store) brief(d *Draft, err error) (any, error) {
 	if d.open() {
 		for _, l := range s.loose(d) {
 			if l.ID != "" {
-				unsettled = append(unsettled, l.Name+" is tagged but is not in this chat")
+				unsettled = append(unsettled, l.ID+" is tagged, but Lark does not say who that is")
 			} else {
 				unsettled = append(unsettled, "@"+l.Name+" is plain text; to tag somebody write @{their full name} or @{ou_…}")
 			}

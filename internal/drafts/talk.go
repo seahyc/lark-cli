@@ -19,8 +19,8 @@ type Said struct {
 	Link      string     `json:"link,omitempty"`     // opens it in Lark
 	Pictures  []string   `json:"pictures,omitempty"` // Lark's keys
 	Reactions []Reaction `json:"reactions,omitempty"`
-	Left      int        `json:"left,omitempty"`  // messages between the one before and this that are not here
 	Began     bool       `json:"began,omitempty"` // the thread hangs under this one
+	Left      int        `json:"left,omitempty"`  // messages between the one before and this that are not here
 }
 
 // Reaction is an emoji under a message, by Lark's name for it, and how many gave it.
@@ -34,9 +34,6 @@ type talk struct {
 	said   []Said
 	at     time.Time
 	failed bool // the last look did not work
-
-	where *around // the chat; nil when it was never read
-	lost  bool    // the last look at the chat did not work
 }
 
 const (
@@ -75,30 +72,6 @@ func (s *Store) talkOf(d *Draft) ([]Said, error) {
 	return said, err
 }
 
-// locate is the chat of a draft, as Lark has it now; nil when Lark does not say.
-func (s *Store) locate(d *Draft) *around {
-	if d.Payload.Outside != nil {
-		return nil
-	}
-	place, names, err := s.lark.Place(d.Payload.ChatID)
-	if err != nil {
-		return nil
-	}
-	if place.Direct {
-		place.Name, names = "You", map[string]string{s.cfg.OwnerID: s.cfg.OwnerName}
-	}
-	where, count := &around{place: place, names: names, detail: map[string]string{}}, map[string]int{}
-	for _, name := range names {
-		count[strings.ToLower(name)]++
-	}
-	for id, name := range names {
-		if count[strings.ToLower(name)] > 1 {
-			where.detail[id] = s.lark.Detail(id)
-		}
-	}
-	return where
-}
-
 // listen reads the conversation around a draft again if that was not done within
 // maxAge. When Lark does not answer in time, what was known stands.
 func (s *Store) listen(id string, maxAge time.Duration) []Said {
@@ -117,29 +90,24 @@ func (s *Store) listen(id string, maxAge time.Duration) []Said {
 
 	done := make(chan []Said, 1)
 	go func() {
-		place := make(chan *around, 1)
-		go func() { place <- s.locate(about) }()
 		said, err := s.talkOf(about)
-		where := <-place
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		old := s.talks[id]
-		if old == nil {
-			old = &talk{failed: true} // never looked at: the page must hear of it
-		}
-		now := &talk{said: said, at: s.now(), where: where}
 		if err != nil {
 			log.Printf("%s: its conversation could not be read", id)
-			now.said, now.failed = old.said, true
-		}
-		if where == nil && about.Payload.Outside == nil {
-			log.Printf("%s: its chat could not be read", id)
-			now.where, now.lost = old.where, true
-		}
-		same := old.at.IsZero() == now.at.IsZero() && old.failed == now.failed && old.lost == now.lost
-		s.talks[id] = now
-		if !same || !reflect.DeepEqual(old.said, now.said) || !reflect.DeepEqual(old.where, now.where) {
-			s.touch()
+			if old == nil {
+				old = &talk{}
+			}
+			s.talks[id] = &talk{old.said, s.now(), true}
+			if !old.failed {
+				s.touch()
+			}
+		} else {
+			s.talks[id] = &talk{said: said, at: s.now()}
+			if old == nil || old.failed || !reflect.DeepEqual(old.said, said) {
+				s.touch()
+			}
 		}
 		done <- s.talks[id].said
 	}()
@@ -173,6 +141,11 @@ func (s *Store) Listen() {
 			delete(s.talks, id)
 		}
 	}
+	for id := range s.wheres {
+		if d := s.data.Drafts[id]; d == nil || !d.open() {
+			delete(s.wheres, id)
+		}
+	}
 	s.mu.Unlock()
 	for _, id := range ids {
 		s.mu.Lock()
@@ -181,6 +154,7 @@ func (s *Store) Listen() {
 			most = 0 // already read, by its machine
 		}
 		s.mu.Unlock()
+		await(s.locate(id, talkEvery))
 		said := s.listen(id, most)
 		s.mu.Lock()
 		if d := s.data.Drafts[id]; d != nil && d.State == Scheduled && !d.atOnce() {

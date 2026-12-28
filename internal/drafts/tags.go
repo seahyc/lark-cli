@@ -1,9 +1,14 @@
 package drafts
 
 import (
+	"log"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Tags are the people a Lark message mentions. The owner sees each of them, and
@@ -16,6 +21,9 @@ type around struct {
 	place  Place
 	names  map[string]string // open_id to name
 	detail map[string]string // tells people with the same name apart
+	at     time.Time         // when Lark said so
+	asked  time.Time         // when Lark was last asked
+	lost   bool              // the last time it did not say
 }
 
 // Tag is one person a message mentions, or everyone.
@@ -24,7 +32,7 @@ type Tag struct {
 	Name string `json:"name"`
 	You  bool   `json:"you,omitempty"`
 	More string `json:"more,omitempty"` // set when somebody else in the chat has this name
-	Away bool   `json:"away,omitempty"` // not in the chat, so Lark tells them nothing
+	Away bool   `json:"away,omitempty"` // not in the chat, as far as Lark says: it leaves bots out
 }
 
 // Loose is a name in a message that notifies nobody as it stands.
@@ -34,45 +42,92 @@ type Loose struct {
 	Fits []Tag  `json:"fits,omitempty"` // who in the chat it may mean
 }
 
-// An @ that begins a word, and up to four words of a name after it. An address
-// (a@b.c), a path (@types/node) and code are not names.
 var (
-	plainTag = regexp.MustCompile(`(^|[^A-Za-z0-9_@./{-])@(\p{L}[\p{L}\p{M}\p{N}_-]*)`)
-	notText  = regexp.MustCompile("(?s)```.*?```|`[^`\n]*`|https?://\\S+|\\]\\([^)\\s]*\\)")
-	nextWord = regexp.MustCompile(`^ (\p{L}[\p{L}\p{M}\p{N}_-]*)`)
+	notText = regexp.MustCompile("(?s)```.*?```|`[^`\n]*`|https?://[^\\s,，]+|\\]\\([^)\\s]*\\)")
+	oneWord = regexp.MustCompile(`^\p{L}[\p{L}\p{M}\p{N}_-]*`)
+	another = regexp.MustCompile(`^ (\p{L}[\p{L}\p{M}\p{N}_-]*)`)
+	spaced  = regexp.MustCompile(`^[\p{Latin}\p{Cyrillic}\p{Greek}\p{M}\p{N}_-]+$`) // a script with spaces between words
 )
 
 type written struct {
-	from, to int // the whole @Name in the text
+	from, to int // what a tag takes the place of
 	name     string
 	fits     []string // open_ids
 }
 
-// plainTags finds what is written as @Name but is not a tag.
+// plainTags finds what is written as @Name but is not a tag. An address (a@b.c),
+// a package (@types/node), links and code are not names.
 func plainTags(text string, names map[string]string) (out []written) {
 	masked := notText.ReplaceAllStringFunc(text, func(s string) string { return strings.Repeat("`", len(s)) })
-	for _, m := range plainTag.FindAllStringSubmatchIndex(masked, -1) {
-		from, to := m[4]-1, m[5]
-		if strings.HasPrefix(masked[to:], "/") {
+	for from, r := range masked {
+		if r != '@' && r != '＠' {
 			continue
 		}
-		w := written{from, to, text[from+1 : to], called(names, text[from+1:to])}
-		// "@Mei Lin Tan" is longer than its first word, as far as somebody's name goes on.
-		for end := to; ; {
-			more := nextWord.FindStringIndex(masked[end:])
-			if more == nil {
+		start := from + utf8.RuneLen(r)
+		rest := masked[start:]
+		word := oneWord.FindString(rest)
+		if before := masked[:from]; word == "" || before != "" && strings.ContainsRune("abcdefghijklmnopqrstuvwxyz0123456789_", unicode.ToLower(rune(before[len(before)-1]))) {
+			continue
+		}
+		w := written{from, start + len(word), word, nil}
+		if full := longest(names, rest); full != "" { // also one without spaces around it, as in Chinese
+			w.to, w.name = start+len(full), text[start:start+len(full)]
+			w.fits = called(names, full)
+			out = append(out, w)
+			continue
+		}
+		w.fits = called(names, word)
+		// "@Mei Lin, …" goes on as far as somebody's name does.
+		for end := w.to; len(w.fits) > 0; {
+			more := another.FindString(masked[end:])
+			if end += len(more); more == "" {
 				break
 			}
-			end += more[1]
-			fits := called(names, text[from+1:end])
+			fits := called(names, text[start:end])
 			if len(fits) == 0 {
 				break
 			}
-			w.to, w.name, w.fits = end, text[from+1:end], fits
+			w.to, w.name, w.fits = end, text[start:end], fits
+		}
+		if len(w.fits) == 0 {
+			after, slash := strings.CutPrefix(masked[w.to:], "/")
+			if slash && oneWord.MatchString(after) || from > 0 && strings.ContainsRune("/.-", rune(masked[from-1])) {
+				continue
+			}
+			if !spaced.MatchString(word) { // where the name ends is anybody's guess, so nothing is taken out
+				w.to = start
+			}
 		}
 		out = append(out, w)
 	}
 	return out
+}
+
+// longest is the longest full name of a member that text begins with.
+func longest(names map[string]string, text string) (found string) {
+	for _, name := range names {
+		if len(name) <= len(found) || len(name) > len(text) || !strings.EqualFold(text[:len(name)], name) {
+			continue
+		}
+		if spaced.MatchString(strings.ReplaceAll(name, " ", "")) && wordStart.MatchString(text[len(name):]) {
+			continue // "@Anna" is not Ann
+		}
+		found = text[:len(name)]
+	}
+	return found
+}
+
+// kept says whether the owner wants this name as text. Before the chat has been read
+// only the first word of a name is known, so one that begins with the other is the same.
+func (d *Draft) kept(name string) bool {
+	return slices.ContainsFunc(d.Plain, func(p string) bool {
+		short, long := p, name
+		if len(short) > len(long) {
+			short, long = long, short
+		}
+		rest, same := strings.CutPrefix(long, short)
+		return same && (rest == "" || rest[0] == ' ' || !spaced.MatchString(long))
+	})
 }
 
 // called are the people whose name is this, or else those whose name has these
@@ -95,6 +150,80 @@ func called(names map[string]string, who string) (exact []string) {
 	return exact
 }
 
+// locate asks Lark about the chat of a draft again if that was not done within
+// maxAge. The channel closes once it is known, or known to be unknown.
+func (s *Store) locate(id string, maxAge time.Duration) <-chan struct{} {
+	done := make(chan struct{})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, have := s.data.Drafts[id], s.wheres[id]
+	if d == nil || !d.open() || d.Payload.ChatID == "" || d.Payload.Outside != nil || have != nil && s.now().Sub(have.asked) < maxAge {
+		close(done)
+		return done
+	}
+	chat := d.Payload.ChatID
+	go func() {
+		defer close(done)
+		now := &around{detail: map[string]string{}}
+		var err error
+		now.place, now.names, err = s.place(chat)
+		count := map[string]int{}
+		for _, name := range now.names {
+			count[strings.ToLower(name)]++
+		}
+		for id, name := range now.names {
+			if count[strings.ToLower(name)] > 1 {
+				now.detail[id] = s.lark.Detail(id)
+			}
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		old := s.wheres[id]
+		if now.at = s.now(); err != nil {
+			log.Printf("%s: its chat could not be read", id)
+			now = &around{lost: true}
+			if old != nil {
+				*now = *old
+				now.lost = true
+			}
+		}
+		now.asked = s.now()
+		s.wheres[id] = now
+		if old == nil || old.lost != now.lost || !reflect.DeepEqual(old.place, now.place) || !reflect.DeepEqual(old.names, now.names) {
+			s.touch()
+		}
+	}()
+	return done
+}
+
+// await waits for locate, but not long.
+func await(done <-chan struct{}) {
+	select {
+	case <-done:
+	case <-time.After(talkWait):
+	}
+}
+
+// place is a chat and its people, by open_id. In the owner's own chat that is the owner.
+func (s *Store) place(chat string) (Place, map[string]string, error) {
+	place, names, err := s.lark.Place(chat)
+	if err == nil && place.Direct && chat == s.cfg.OwnerChat {
+		place.Name, names = "You", map[string]string{s.cfg.OwnerID: s.cfg.OwnerName}
+	}
+	return place, names, err
+}
+
+// left is somebody a draft tags who was in the chat when it was approved and is not any more.
+func (s *Store) left(d *Draft) string {
+	names := s.people(d)
+	for _, t := range s.tags(d) {
+		if names != nil && t.Away && !slices.Contains(d.Away, t.ID) {
+			return t.Name
+		}
+	}
+	return ""
+}
+
 // people is who is in the chat of a draft, by open_id; nil when that is not known.
 func (s *Store) people(d *Draft) map[string]string {
 	if to := d.recipients(); d.To.New && len(d.To.People) == len(to)+1 {
@@ -104,8 +233,8 @@ func (s *Store) people(d *Draft) map[string]string {
 		}
 		return names
 	}
-	if t := s.talks[d.ID]; t != nil && t.where != nil {
-		return t.where.names
+	if w := s.wheres[d.ID]; w != nil {
+		return w.names
 	}
 	return nil
 }
@@ -122,8 +251,8 @@ func (s *Store) tag(id string, d *Draft, names map[string]string) Tag {
 	if t.Name == "" {
 		t.Name = id
 	}
-	if around := s.talks[d.ID]; around != nil && around.where != nil {
-		t.More = around.where.detail[id]
+	if w := s.wheres[d.ID]; w != nil {
+		t.More = w.detail[id]
 	}
 	t.Away = names != nil && names[id] == "" || names == nil && slices.Contains(d.Away, id)
 	return t
@@ -149,13 +278,13 @@ func (s *Store) loose(d *Draft) (out []Loose) {
 		return nil
 	}
 	for _, t := range s.tags(d) {
-		if t.Away {
+		if t.Away && t.Name == t.ID && !slices.Contains(d.Plain, t.ID) { // Lark names nobody for it; a bot looks the same
 			out = append(out, Loose{Name: t.Name, ID: t.ID})
 		}
 	}
 	names := s.people(d)
 	for _, w := range plainTags(d.Text, names) {
-		if slices.Contains(d.Plain, w.name) || slices.ContainsFunc(out, func(l Loose) bool { return l.ID == "" && l.Name == w.name }) {
+		if d.kept(w.name) || slices.ContainsFunc(out, func(l Loose) bool { return l.ID == "" && l.Name == w.name }) {
 			continue
 		}
 		l := Loose{Name: w.name}
@@ -171,9 +300,12 @@ func (s *Store) loose(d *Draft) (out []Loose) {
 func (s *Store) settled(d *Draft) error {
 	for _, l := range s.loose(d) {
 		if l.ID != "" {
-			return problem(409, "%s is tagged but is not in this chat, so Lark would not tell them. Settle that first.", l.Name)
+			return problem(409, "Lark does not say who the tagged %s is. Settle that first.", l.ID)
 		}
 		return problem(409, "“@%s” is plain text and tags nobody. Settle that first.", l.Name)
+	}
+	if names := s.people(d); len(d.Payload.Members) > 0 && names != nil && !onlyThese(names, d.Payload.Members) {
+		return problem(409, "The people in this group have changed since this was written. Nothing was sent. The thread must write it again.")
 	}
 	return nil
 }
@@ -189,6 +321,8 @@ var (
 	wordEnd   = regexp.MustCompile(`[\p{L}\p{N}_@{]$`)
 	wordStart = regexp.MustCompile(`^[\p{L}\p{N}_}]`)
 )
+
+var listed = regexp.MustCompile("^\\s*([-*+>#]|\\d+[.)]|```)")
 
 var openers = regexp.MustCompile(`^(?:\s*@\{[^}]*\}[ ,:]*)+`)
 
@@ -225,7 +359,11 @@ func (s *Store) Tag(id string, rev int, t Tagging) (*Draft, error) {
 				if err := member(who); err != nil {
 					return err
 				}
-				text = text[:all[i].from] + "@{" + who + "}" + text[all[i].to:]
+				after := text[all[i].to:]
+				if oneWord.MatchString(after) {
+					after = " " + after
+				}
+				text = text[:all[i].from] + "@{" + who + "}" + after
 			}
 			d.Plain = slices.Clone(d.Plain)
 			for name, who := range t.Name {
@@ -270,6 +408,9 @@ func addTag(text, id, name string) string {
 	}
 	at := mention.FindStringIndex(first)
 	if at == nil || len([]rune(first[:at[0]])) > 20 {
+		if listed.MatchString(text) {
+			return tag + "\n" + text
+		}
 		return tag + " " + text
 	}
 	end := at[1]
@@ -283,8 +424,8 @@ func addTag(text, id, name string) string {
 	return text[:end] + " " + tag + text[end:]
 }
 
-// untag takes the tag of one person out. Among the tags a message opens with it
-// goes away; inside a sentence the name stays, as plain words, so it still reads well.
+// untag takes the tag of one person out. Where it stands among other tags, or on its own
+// before a comma, it goes away; elsewhere the name stays as words, so the sentence still reads.
 func untag(text, id, name string) string {
 	tag := "@{" + id + "}"
 	if opening := openers.FindString(text); strings.Contains(opening, tag) {
@@ -296,11 +437,11 @@ func untag(text, id, name string) string {
 		}
 		rest, ends := text[len(opening):], opening[strings.LastIndex(opening, "}")+1:]
 		if len(kept) > 0 {
-			rest = ends + rest
+			text = strings.Join(kept, " ") + ends + rest
+		} else if strings.ContainsAny(ends, ",:") || rest == "" || rest[0] == '\n' {
+			text = strings.TrimLeft(rest, "\n")
 		}
-		text = strings.Join(kept, " ") + rest
 	}
-	// "Hi @Ann @Bo, …": one of several in a row goes away as well.
 	text = regexp.MustCompile(`(@\{[^}]*\}),? `+regexp.QuoteMeta(tag)).ReplaceAllString(text, "$1")
 	text = regexp.MustCompile(regexp.QuoteMeta(tag)+`,? (@\{[^}]*\})`).ReplaceAllString(text, "$1")
 	return strings.ReplaceAll(text, tag, name)

@@ -91,6 +91,7 @@ type Payload struct {
 	MsgType  string   `json:"msg_type"`
 	Content  string   `json:"content"`             // pictures by the SHA-256 of their bytes
 	Group    *Group   `json:"new_group,omitempty"` // to make first, when ChatID is empty
+	Members  []string `json:"members,omitempty"`   // open_ids of everybody in the private group, when it exists already
 	Outside  *Outside `json:"outside,omitempty"`   // another app; then MsgType is text
 }
 
@@ -265,12 +266,13 @@ type Store struct {
 	version  int64         // of what the page shows, since the start
 	moved    chan struct{} // closed and replaced when version changes
 	talks    map[string]*talk
+	wheres   map[string]*around   // the chat of each draft
 	heard    map[string]*talk     // what couriers read, by draft
 	couriers map[string]time.Time // when each machine's was last there, by client prefix
 }
 
 func Open(path string, cfg *Config, lark Messenger) (*Store, error) {
-	s := &Store{path: path, cfg: cfg, lark: lark, now: time.Now, fresh: make(chan struct{}), moved: make(chan struct{}), talks: map[string]*talk{}, heard: map[string]*talk{}, couriers: map[string]time.Time{}}
+	s := &Store{path: path, cfg: cfg, lark: lark, now: time.Now, fresh: make(chan struct{}), moved: make(chan struct{}), talks: map[string]*talk{}, wheres: map[string]*around{}, heard: map[string]*talk{}, couriers: map[string]time.Time{}}
 	raw, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -459,7 +461,6 @@ func (s *Store) compose(d *Draft, text string) error {
 		if place.ID != s.cfg.OwnerChat {
 			return problem(400, "Chris does not write to people one to one. Use the private group of three with them.")
 		}
-		place.Name, names = "You", map[string]string{s.cfg.OwnerID: s.cfg.OwnerName}
 	}
 	place.Avatar = s.avatar(d, place, names)
 	d.To, d.Warnings, d.Names, d.Away, d.Reply = place, nil, map[string]string{}, nil, nil
@@ -713,7 +714,7 @@ func (s *Store) Replace(id string, r Request) (*Draft, error) {
 		if !r.SendAt.IsZero() {
 			d.SendAt = r.SendAt
 		}
-		d.Stopped = ""
+		d.Stopped, d.Plain = "", nil // both were about the text before
 		d.Changed, d.Edited, d.Updated = changed, false, s.now()
 		if (d.Payload.Outside == nil) != (r.Outside == nil) {
 			return problem(400, "A new version goes to the same app.")
@@ -808,7 +809,6 @@ func (s *Store) Merge(picks []Pick) (*Draft, error) {
 		}
 		texts, whys = append(texts, d.Text), append(whys, d.Why)
 		m.Images = append(m.Images, d.Images...)
-		m.Plain = append(m.Plain, d.Plain...)
 		m.Sources = append(m.Sources, d.ID)
 		for _, o := range d.Origins {
 			if !slices.ContainsFunc(m.Origins, func(have Origin) bool { return have.ID == o.ID }) {

@@ -97,8 +97,10 @@ How it stays honest:
   the content that will be sent.
 - The page names the group or thread, its people and who started the thread. When Lark can't confirm that, the page
   says so. The owner can tag people in the chat, or take tags out: that is a new version, approved again.
-- A name that tags nobody (`@Ann` as plain text, or a person who is not in the chat) stops the approval until the owner
-  says who is meant or keeps it as text. `unsettled` in the draft lists these names for its session.
+- A name that tags nobody (`@Ann` as plain text) stops the approval until the owner says who is meant or keeps it as
+  text. `unsettled` in the draft lists these names for its session. Somebody tagged who is not in the chat is only
+  pointed out.
+- For a private group that exists already, the hash covers its members too. If anybody joined or left, nothing is sent.
 - Each approval is a passkey signature over a digest of the content's hash, the draft's revision and who may answer the
   replies. The signature is kept with the draft.
 - Pictures stand in that content by the SHA-256 of their bytes, so the hash covers them. They go to Lark only after the

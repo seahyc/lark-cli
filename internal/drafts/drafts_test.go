@@ -47,11 +47,15 @@ type fakeLark struct {
 	talk       []Said
 	deaf       error
 	blind      bool
+	slow       chan struct{} // describing a chat waits for it
 }
 
 func (*fakeLark) AppID() string { return "cli_bot" }
 
 func (f *fakeLark) Place(id string) (Place, map[string]string, error) {
+	if f.slow != nil {
+		<-f.slow
+	}
 	if f.blind {
 		return Place{}, nil, errors.New("Lark is slow")
 	}
@@ -1205,6 +1209,7 @@ func TestAnApprovalWaitsForWhatWasSaidSince(t *testing.T) {
 	w := newWorld(t)
 	d := w.add("Thursday")
 	w.signIn()
+	<-w.store.locate(d.ID, 0) // else the page hears of the chat later
 	w.lark.talk = []Said{{ID: "om_1", From: "Ann Lee", Text: "when?", At: d.Updated.Add(-time.Minute), Pictures: []string{"img_1"}}, {ID: "om_2", From: "Ann Lee", Text: "never mind", At: d.Updated.Add(time.Minute)}}
 	if code, _ := w.approve(d, ""); code != 409 || len(w.lark.sent) != 0 {
 		t.Fatal("approved without seeing the newer message", code)

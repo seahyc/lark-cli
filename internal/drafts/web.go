@@ -116,6 +116,7 @@ func (p *Page) Handler() http.Handler {
 	})
 	// The page asks this for the message it shows; what is new arrives with the list.
 	handle(p, mux, "POST /api/look", func(q Pick) (any, error) {
+		p.store.locate(q.ID, talkFresh)
 		p.store.listen(q.ID, talkFresh)
 		return ok, nil
 	})
@@ -343,6 +344,7 @@ func (p *Page) beginApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var newest time.Time
+	where := p.store.locate(q.ID, 0)
 	outside := p.store.outside(q.ID)
 	err, when := p.store.checkAt(q.At), "now"
 	switch {
@@ -353,10 +355,10 @@ func (p *Page) beginApproval(w http.ResponseWriter, r *http.Request) {
 		newest, err = p.store.Baseline(q.ID, q.Seen)
 	default:
 		when = q.At.UTC().Format(time.RFC3339Nano)
-		p.store.listen(q.ID, talkFresh)
 		newest, err = p.store.Baseline(q.ID, q.Seen)
 	}
-	if err == nil { // the chat was just read again: somebody tagged may have left it
+	if err == nil { // the chat was read again as well: its people may have changed
+		await(where)
 		err = p.store.Check(q.ID, q.Rev, q.Hash, q.Own)
 	}
 	if err != nil {
@@ -519,7 +521,8 @@ type view struct {
 	Loose    []Loose       `json:"loose,omitempty"`     // names to settle before it can go out
 	People   []Tag         `json:"people,omitempty"`    // who can be tagged
 	Lost     bool          `json:"lost,omitempty"`      // Lark did not say just now what chat this is
-	Looked   bool          `json:"looked,omitempty"`    // Lark was asked about the chat and the thread
+	Known    time.Time     `json:"known,omitzero"`      // when Lark last said what chat this is and who is in it
+	Looked   bool          `json:"looked,omitempty"`    // Lark was asked about the thread
 	Newer    int           `json:"newer,omitempty"`     // how many of those came after it was written
 	Stale    string        `json:"stale,omitempty"`     // why it may no longer fit
 	Question *Question     `json:"question,omitempty"`
@@ -639,12 +642,11 @@ func (p *Page) address(v *view, d *Draft, around *talk) {
 	if !d.open() {
 		return
 	}
-	v.Loose, v.Looked = p.store.loose(d), around != nil || d.To.New
-	if around != nil {
-		v.Lost = around.lost
-		if around.where != nil {
+	v.Loose, v.Looked, v.Known = p.store.loose(d), around != nil || d.To.New, d.Updated
+	if w := p.store.wheres[d.ID]; w != nil {
+		if v.Lost = w.lost; !w.at.IsZero() {
 			avatar := v.To.Avatar
-			v.To = around.where.place
+			v.To, v.Known = w.place, w.at
 			v.To.Avatar = avatar
 		}
 	}

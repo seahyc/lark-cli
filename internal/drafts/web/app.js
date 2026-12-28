@@ -169,7 +169,7 @@ function segment(s) {
   }
   if (s.at) {
     const t = find(chosen)?.tags?.find((t) => t.id === s.who);
-    return make("span", { className: "at" + (t?.away ? " away" : t?.you ? " you" : ""), textContent: "@" + s.at, title: t?.away ? "Not in this chat, so Lark tells them nothing" : "" });
+    return make("span", { className: "at" + (t?.away ? " away" : t?.you ? " you" : ""), textContent: "@" + s.at, title: t?.away ? "Not in this chat" : "" });
   }
   if (s.href) {
     const safe = /^https?:\/\//i.test(s.href);
@@ -327,10 +327,10 @@ function recipients(d) {
   if (d.vault) return make("p", { textContent: `Vault request${d.why ? " by " + d.why : ""}, ${d.vault.machine}` });
   if (d.question) return make("p", {}, "Asked by ", threadLink(d.threads[0]));
   if (d.outside) return elsewhere(d);
-  const t = d.to, where = `${d.app} ${t.members <= 2 ? "private group" : "group"}`;
-  if (t.new) return make("p", { textContent: `New private group. Approving creates it with ${t.people.join(", ")} and ${d.sender}.` });
+  const t = d.to, where = `${d.app} ${t.members <= 2 ? "private group" : "group"}`; // of a small one, everybody is named
+  if (t.new) return make("p", { textContent: `New private group of ${t.people.length}, made when you approve: ${t.people.join(", ")}. ${d.sender} is in it too.` });
   if (t.direct) return make("p", { textContent: `Your own chat with ${d.sender}` });
-  if (t.members <= 3) return make("p", { textContent: `${where} with ${t.people.join(", ")}` });
+  if (t.members <= 8) return make("p", { textContent: `${where} with ${t.people.join(", ")}` });
   return make("details", {}, make("summary", { textContent: `${where}, ${t.members} people` }), t.people.join(", "));
 }
 
@@ -341,7 +341,7 @@ function landing(d) {
   const line = (...parts) => make("p", { className: "lands" }, ...parts), out = [];
   const words = (m) => { const all = [...(m.text || "a picture").replace(/\s+/g, " ").trim()]; return `“${all.slice(0, 52).join("")}${all.length > 52 ? "…" : ""}”`; };
   const opens = (m) => (m.link ? make("a", { href: m.link, target: "_blank", rel: "noreferrer", title: `Open it in ${d.app}` }, words(m), outside()) : words(m));
-  if (d.lost) out.push(make("p", { className: "lands wait", textContent: `Lark can’t confirm this chat just now. Its name and people are from ${clock(d.updated)}.` }));
+  if (d.lost) out.push(make("p", { className: "lands wait", textContent: `Lark can’t confirm this chat just now. Its name and people are from ${clock(d.known)}.` }));
   if (!d.parent && !d.reply) return [...out, line(make("strong", { textContent: "New post" }), d.to.direct || d.to.new ? "" : ", not in a thread")];
   const root = d.said?.find((m) => m.began), answered = d.said?.find((m) => m.id === d.parent) || d.reply;
   const answers = answered ? ["answers ", make("strong", { textContent: answered.from }), ": ", opens(answered)] : ["Lark doesn’t show the message it answers"];
@@ -371,6 +371,8 @@ function tagged(d) {
   });
   const more = mine && make("button", { type: "button", className: "text", textContent: all.length ? "Change" : "Tag people" });
   if (more) { more.onclick = () => choosePeople(d, more); more.disabled = !d.people?.length; more.title = more.disabled ? "Lark can’t say just now who is in this chat" : ""; }
+  const away = all.filter((t) => t.away && t.name !== t.id).map((t) => t.name);
+  if (away.length) chips.push(make("p", { className: "wait", textContent: `${away.join(", ")} ${away.length > 1 ? "aren’t" : "isn’t"} in this chat, so Lark may not tell them.` }));
   return make("div", { className: "tags" }, make("span", { className: "soft", textContent: all.length ? "Tags" : "Tags nobody" }), ...chips, more || "");
 }
 
@@ -408,7 +410,7 @@ function settle(d) {
   const more = d.loose.length > 1 ? make("p", { className: "left", textContent: `1 of ${d.loose.length} names to settle` }) : "";
   return make("div", { className: "settle", role: "group", ariaLabel: "Names to settle before sending" }, more, ...d.loose.slice(0, 1).map((l) => {
     const go = (label, change, more) => { const b = make("button", { type: "button" }, label, more ? make("small", { textContent: more }) : ""); b.onclick = () => retag(d, b, change); return b; };
-    if (l.id) return make("section", {}, make("p", {}, make("strong", { textContent: `${l.name} is not in this chat` }), ", so Lark would not tell them."), make("div", {}, go("Remove this tag", { remove: [l.id] })));
+    if (l.id) return make("section", {}, make("p", {}, make("strong", { textContent: "Lark can’t say who one of the tags is." }), " It may be a bot. The message shows it as its id."), make("div", {}, go("Remove this tag", { remove: [l.id] }), go("Keep this tag", { name: { [l.id]: "" } })));
     const fits = l.fits || [], other = make("button", { type: "button" }, fits.length ? "Somebody else" : "Choose who it is");
     other.onclick = () => choosePeople(d, other, l.name);
     const why = fits.length > 1 ? ` could be ${fits.length} people here.` : fits.length ? " is only text, so it tells nobody." : d.people?.length ? " matches nobody in this chat." : " is only text, so it tells nobody.";

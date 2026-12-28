@@ -84,6 +84,12 @@ func (s *Store) Schedule(id string, rev int, hash, own string, at, newest time.T
 		return nil, err
 	}
 	was := *d
+	d.Away = nil
+	for _, t := range s.tags(&was) {
+		if t.Away { // he saw that
+			d.Away = append(d.Away, t.ID)
+		}
+	}
 	d.State, d.SendAt, d.Newest, d.Own, d.Proof, d.Stopped = Scheduled, at, newest, own, &proof, ""
 	if err := s.save(); err != nil {
 		*d = was
@@ -163,7 +169,9 @@ func (s *Store) sendDue(was *Draft) error {
 	var said []Said
 	var unread error
 	if was.Payload.ChatID != "" {
+		where := s.locate(was.ID, talkEvery)
 		said, unread = s.talkOf(was)
+		await(where)
 	}
 	s.mu.Lock()
 	d := s.data.Drafts[was.ID]
@@ -183,9 +191,9 @@ func (s *Store) sendDue(was *Draft) error {
 		s.mu.Unlock()
 		return err
 	}
-	if err := s.settled(d); err != nil { // somebody tagged has left the chat since
+	if who := s.left(d); who != "" {
 		defer s.mu.Unlock()
-		return s.stop(d, err.Error())
+		return s.stop(d, who+" is tagged and has left the chat since you approved it.")
 	}
 	d.State = Sending
 	if err := s.save(); err != nil {

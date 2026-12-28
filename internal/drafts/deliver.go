@@ -3,6 +3,7 @@ package drafts
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -286,6 +287,7 @@ func (s *Store) destination(d *Draft) (Place, map[string]string, error) {
 		if err != nil {
 			return Place{}, nil, problem(502, "Lark could not be asked for the private group: %v", err)
 		}
+		d.Payload.Members = nil
 		if d.Payload.ChatID == "" {
 			d.Payload.Group = &group
 			return Place{
@@ -297,9 +299,9 @@ func (s *Store) destination(d *Draft) (Place, map[string]string, error) {
 				},
 				names, nil
 		}
-		d.Payload.Group = nil
+		d.Payload.Group, d.Payload.Members = nil, group.People
 	}
-	place, names, err := s.lark.Place(d.Payload.ChatID)
+	place, names, err := s.place(d.Payload.ChatID)
 	if err != nil {
 		return place, nil, problem(400, "%s cannot open that chat: %v", s.cfg.SenderName, err)
 	}
@@ -340,6 +342,10 @@ func (s *Store) privateGroup(g Group) (string, error) {
 	return "", nil
 }
 
+func onlyThese(names map[string]string, people []string) bool {
+	return len(names) == len(people) && !slices.ContainsFunc(people, func(id string) bool { return names[id] == "" })
+}
+
 // deliver does what was approved: uploads the pictures, makes the group if it is
 // still missing, and posts the message. Before the post, any error means that
 // nothing was sent.
@@ -376,6 +382,15 @@ func (s *Store) deliver(d *Draft) (chat string, sent SentMessage, err error) {
 		}
 		if err != nil {
 			return "", sent, fmt.Errorf("the private group could not be created: %v", err)
+		}
+	}
+	if len(p.Members) > 0 { // he approved these readers and nobody else
+		_, names, err := s.lark.Place(p.ChatID)
+		if err != nil {
+			return "", sent, fmt.Errorf("who is in the group could not be checked: %v", err)
+		}
+		if !onlyThese(names, p.Members) {
+			return "", sent, errors.New("the people in the group are not the ones you approved any more")
 		}
 	}
 	sent, err = s.lark.Send(p, d.ID)
