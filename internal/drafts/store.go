@@ -132,6 +132,7 @@ type Draft struct {
 	To       Place             `json:"to"`
 	Reply    *Quote            `json:"reply,omitempty"`
 	Warnings []string          `json:"warnings,omitempty"`
+	Linked   []Said            `json:"linked,omitempty"` // messages its links point to, as they were when it was written
 	Edited   bool              `json:"edited,omitempty"` // by the owner
 	Sources  []string          `json:"sources,omitempty"`
 	Feedback []Feedback        `json:"feedback,omitempty"`
@@ -343,6 +344,7 @@ type Request struct {
 	Until    string     `json:"until,omitempty"`   // only to put it on hold
 	Outside  *Described `json:"outside,omitempty"` // a place in another app, instead of To
 	SendAt   time.Time  `json:"send_at,omitzero"`  // proposed; the owner approves it with the text
+	Linked   []Said     `json:"linked,omitempty"`  // what the Lark links in Text and Why point to
 }
 
 // What looks like a credential is refused: a draft is stored and shown.
@@ -394,7 +396,7 @@ func (s *Store) Add(r Request) (*Draft, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &Draft{ID: newID(), Rev: 1, State: Waiting, Origins: []Origin{r.Origin}, Why: r.Why, Card: r.Card, Person: person, Images: images, Due: r.Due, SendAt: r.SendAt, Created: s.now(), Updated: s.now(), Expires: s.now().Add(Lifetime)}
+	d := &Draft{ID: newID(), Rev: 1, State: Waiting, Origins: []Origin{r.Origin}, Why: r.Why, Card: r.Card, Person: person, Images: images, Linked: r.Linked, Due: r.Due, SendAt: r.SendAt, Created: s.now(), Updated: s.now(), Expires: s.now().Add(Lifetime)}
 	d.Payload = Payload{AppID: s.lark.AppID(), ChatID: r.To, ParentID: r.ParentID}
 	var err2 error
 	if r.Outside != nil {
@@ -655,6 +657,7 @@ func (s *Store) Replace(id string, r Request) (*Draft, error) {
 		if why != "" {
 			d.Why = why
 		}
+		d.Linked = append(slices.Clone(r.Linked), d.Linked...) // those not in it any more are not shown
 		if d.State == Waiting {
 			d.Before = "" // nothing was asked about the text this replaces
 		}

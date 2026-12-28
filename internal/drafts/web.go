@@ -479,6 +479,7 @@ type view struct {
 	Threads  []Origin      `json:"threads"`
 	Expires  time.Time     `json:"expires"`
 	Warnings []string      `json:"warnings,omitempty"`
+	Linked   []Said        `json:"linked,omitempty"`
 	Edited   bool          `json:"edited,omitempty"`
 	Merged   bool          `json:"merged,omitempty"`
 	Changes  bool          `json:"changes,omitempty"` // waits for the thread, not for the owner
@@ -595,6 +596,7 @@ func (p *Page) view(d *Draft, around *talk) view {
 			}
 		}
 	}
+	v.Linked = p.linked(d)
 	if d.pending() && d.Question == nil && d.Payload.Outside == nil {
 		v.Replies = d.replier()
 	} else if d.State == Scheduled {
@@ -607,6 +609,21 @@ func (p *Page) view(d *Draft, around *talk) view {
 		v.State = d.State
 	}
 	return v
+}
+
+// linked are the messages the links in a draft point to, each once, without those
+// the conversation above it already shows.
+func (p *Page) linked(d *Draft) (out []Said) {
+	for _, m := range d.Linked {
+		if !strings.HasPrefix(m.Link, "https://") || !strings.Contains(d.Text+" "+d.Why, m.Link) || slices.ContainsFunc(out, func(o Said) bool { return o.Link == m.Link }) {
+			continue
+		}
+		if m.ID != "" && m.From == "" {
+			m.From = p.cfg.SenderName
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 // list is everything the page shows: what is not decided, what was in the last

@@ -220,7 +220,7 @@ var draftAddCmd = &cobra.Command{
 		}
 		text, images := draftMessage(outside != nil), uploadDraftImages()
 		draftFor(func(o drafts.Origin) (string, string, any) {
-			return "POST", "/agent/drafts", drafts.Request{Origin: o, Outside: outside, To: draftTo, ParentID: draftParent, Text: text, Card: draftCard, Why: draftWhy, Images: images, Due: draftDue(), SendAt: draftTime("--send-at", draftSendAt)}
+			return "POST", "/agent/drafts", drafts.Request{Origin: o, Outside: outside, To: draftTo, ParentID: draftParent, Text: text, Card: draftCard, Why: draftWhy, Images: images, Due: draftDue(), SendAt: draftTime("--send-at", draftSendAt), Linked: linkedMessages(cmd.Context(), text+" "+draftWhy)}
 		})
 	},
 }
@@ -233,7 +233,7 @@ var draftReplaceCmd = &cobra.Command{
 		outside := draftOutsideAgain(args[0])
 		text, images := draftMessage(outside != nil), uploadDraftImages()
 		draftFor(func(o drafts.Origin) (string, string, any) {
-			return "POST", "/agent/drafts/" + args[0] + "/replace", drafts.Request{Origin: o, Outside: outside, Text: text, Why: draftWhy, Images: images, Due: draftDue(), SendAt: draftTime("--send-at", draftSendAt), Changed: draftChanged}
+			return "POST", "/agent/drafts/" + args[0] + "/replace", drafts.Request{Origin: o, Outside: outside, Text: text, Why: draftWhy, Images: images, Due: draftDue(), SendAt: draftTime("--send-at", draftSendAt), Changed: draftChanged, Linked: linkedMessages(cmd.Context(), text+" "+draftWhy)}
 		})
 	},
 }
@@ -417,12 +417,7 @@ func (l larkMessenger) Talk(chatID, parentID string) ([]drafts.Said, error) {
 		if m.Deleted || m.MsgType == "system" || m.Sender == nil {
 			continue
 		}
-		ms, _ := strconv.ParseInt(m.CreateTime, 10, 64)
-		text := []rune(strings.TrimSpace(mediaKey.ReplaceAllString(extractMessageText(m), "[$1]")))
-		if len(text) > 4000 {
-			text = append(text[:4000], '…')
-		}
-		one := drafts.Said{ID: m.MessageID, From: l.sender(m.Sender), Text: string(text), At: time.UnixMilli(ms)}
+		one := told(m, l.sender(m.Sender))
 		if m.ThreadID != "" {
 			one.Link = threadLink(m.ChatID, m.ThreadID, m.ThreadMessagePosition)
 		} else if position, err := strconv.ParseInt(m.MessagePosition, 10, 64); err == nil {
@@ -450,6 +445,53 @@ func (l larkMessenger) Talk(chatID, parentID string) ([]drafts.Said, error) {
 	}
 	wait.Wait()
 	return said, nil
+}
+
+var messageLinks = regexp.MustCompile(`https://applink\.(?:larksuite\.com|feishu\.cn)/client/(?:message/link|chat)/open\?[\w%&=.~+/-]+`)
+
+// linkedMessages reads the messages that Lark links in a draft point to, as the
+// owner, so his page can show them. The draft does not wait long for them.
+func linkedMessages(ctx context.Context, text string) []drafts.Said {
+	links := []string{}
+	for _, link := range messageLinks.FindAllString(text, -1) {
+		if link = strings.TrimRight(link, "."); !slices.Contains(links, link) && len(links) < 3 {
+			links = append(links, link)
+		}
+	}
+	if len(links) == 0 {
+		return nil
+	}
+	ctx, stop := context.WithTimeout(ctx, 15*time.Second)
+	defer stop()
+	l, got := larkMessenger{client: api.NewClient()}, make(chan drafts.Said, len(links))
+	go func() { // one after the other: they may share a browser tab
+		for _, link := range links {
+			said := drafts.Said{}
+			if m, err := messageFromURL(ctx, l.client, link); err == nil && m.Sender != nil && !m.Deleted {
+				said = told(*m, l.sender(m.Sender))
+			}
+			got <- said
+		}
+	}()
+	found := make([]drafts.Said, len(links)) // with only a link, the page says that it could not be read
+	for i, link := range links {
+		select {
+		case found[i] = <-got:
+		case <-ctx.Done():
+		}
+		found[i].Link = link
+	}
+	return found
+}
+
+// told is what a message says, in plain text.
+func told(m api.Message, from string) drafts.Said {
+	ms, _ := strconv.ParseInt(m.CreateTime, 10, 64)
+	text := []rune(strings.TrimSpace(mediaKey.ReplaceAllString(extractMessageText(m), "[$1]")))
+	if len(text) > 4000 {
+		text = append(text[:4000], '…')
+	}
+	return drafts.Said{ID: m.MessageID, From: from, Text: string(text), At: time.UnixMilli(ms)}
 }
 
 // threadLink opens a thread at one of its messages; the first one is -1.

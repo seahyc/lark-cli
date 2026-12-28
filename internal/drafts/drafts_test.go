@@ -1109,6 +1109,27 @@ func TestAHoldWithAConditionSurvivesFeedbackAndNewVersions(t *testing.T) {
 	}
 }
 
+func TestADraftShowsTheMessagesItLinksTo(t *testing.T) {
+	w := newWorld(t)
+	link := "https://applink.larksuite.com/client/message/link/open?token="
+	said := []Said{{ID: "om_a", From: "Ann Lee", Text: "<b>the plan</b>", Link: link + "a"}, {ID: "om_b", Text: "mine", Link: link + "b"}, {ID: "om_c", From: "Ann Lee", Link: link + "c"}, {ID: "om_d", From: "x", Link: "javascript:a"}, {ID: "om_a", From: "Ann Lee", Link: link + "a"}}
+	d, err := w.store.Add(Request{Origin: w.session, To: group, Why: "Answers " + link + "b", Text: "See [this](" + link + "a) javascript:a", Linked: said})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := &Page{store: w.store, cfg: w.store.cfg}
+	if got := page.view(d, nil).Linked; len(got) != 2 || got[0].Text != "<b>the plan</b>" || got[1].From != w.store.cfg.SenderName {
+		t.Fatalf("%+v", got)
+	}
+	d, err = w.store.Replace(d.ID, Request{Origin: w.session, Text: "No link now"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := page.view(d, nil).Linked; len(got) != 1 || got[0].ID != "om_b" {
+		t.Fatalf("%+v", got)
+	}
+}
+
 func TestAnApprovalWaitsForWhatWasSaidSince(t *testing.T) {
 	w := newWorld(t)
 	d := w.add("Thursday")

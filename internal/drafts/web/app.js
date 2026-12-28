@@ -549,6 +549,10 @@ function message(d) {
   node.append(make("p", { className: "by" }, make("strong", { textContent: d.sender }), `, ${state}`));
   node.append(make("div", { className: "bubble" }, d.outside?.subject ? make("p", { className: "subject" }, make("strong", { textContent: d.outside.subject })) : "", ...d.lines.map((line) => make("p", {}, ...line.map((s) => segment(s.image ? { ...s, name: d.images?.find((i) => i.sha256 === s.image)?.name || "Picture" } : s))))));
 
+  const seen = (d.linked || []).filter((m) => !m.id || !d.said?.some((s) => s.id === m.id));
+  if (seen.length) node.append(make("section", { className: "said linked" }, make("h2", { textContent: seen.length > 1 ? "Messages it links to" : "Message it links to" }),
+    ...seen.map((m) => (m.id ? once(d, m) : make("p", { className: "by" }, "This one can’t be shown here. ", make("a", { href: m.link, target: "_blank", rel: "noreferrer", textContent: "Open in Lark" }))))));
+
   const about = make("div", { className: "about" }), note = (text, className = "") => about.append(make("p", { className }, ...[text].flat()));
   if (d.stale && !d.stopped) note(d.stale + ". Check that the message still fits.", "wait");
   for (const w of d.warnings || []) note(w, "bad");
