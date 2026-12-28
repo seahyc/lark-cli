@@ -35,6 +35,8 @@ type fakeLark struct {
 	recalled []string
 	fail     error
 	uploaded []string
+	changed  []string
+	frozen   error
 	videos   []string
 	upload   error
 	groups   map[string][]string // chat id to its people, all named "Bo Tan & Owner"
@@ -139,6 +141,11 @@ func (*fakeLark) Build(text string, images []string) (string, string, error) {
 func (f *fakeLark) Send(p Payload, key string) (SentMessage, error) {
 	f.sent, f.keys = append(f.sent, p), append(f.keys, key)
 	return SentMessage{MessageID: fmt.Sprintf("om_sent%d", len(f.sent)), RootID: "om_root"}, f.fail
+}
+
+func (f *fakeLark) Change(id, content string) error {
+	f.changed = append(f.changed, id+" "+content)
+	return f.frozen
 }
 
 func (f *fakeLark) Recall(id string) error { f.recalled = append(f.recalled, id); return nil }
@@ -700,7 +707,7 @@ func TestAgentDoor(t *testing.T) {
 	}
 }
 
-func TestOneNoticeWhileSomethingWaits(t *testing.T) {
+func TestTheNoticeListsWhatWaitsAndStrikesWhatIsDone(t *testing.T) {
 	w := newWorld(t)
 	w.store.Remind()
 	d := w.add("one")
@@ -710,28 +717,73 @@ func TestOneNoticeWhileSomethingWaits(t *testing.T) {
 	}
 	step := func(by time.Duration) { w.now = w.now.Add(by); w.store.Remind(); w.store.Remind() }
 	step(noticeQuiet)
-	if len(w.lark.sent) != 1 || w.lark.sent[0].ChatID != mine || strings.Contains(w.lark.sent[0].Content, "one") {
+	if len(w.lark.sent) != 1 || w.lark.sent[0].ChatID != mine {
 		t.Fatalf("%+v", w.lark.sent)
 	}
-	w.now = w.now.Add(time.Second)
+	if c := w.lark.sent[0].Content; !strings.Contains(c, "/#"+d.ID) || !strings.Contains(c, "1 message waits for you") || strings.Contains(c, "~~") {
+		t.Fatal(c)
+	}
+	last := func() string { return w.lark.changed[len(w.lark.changed)-1] }
+
+	// In sight: the same card takes the new one.
+	w.lark.talk = []Said{{ID: "om_sent1"}, {ID: "om_x"}}
 	two := w.add("two")
 	step(noticeQuiet)
-	if len(w.lark.sent) != 1 {
-		t.Fatal("a second notice within half an hour")
+	if len(w.lark.sent) != 1 || len(w.lark.changed) != 1 || !strings.HasPrefix(last(), "om_sent1 ") || !strings.Contains(last(), "/#"+two.ID) || !strings.Contains(last(), "2 messages wait for you") {
+		t.Fatal(w.lark.sent, w.lark.changed)
 	}
-	step(noticeEvery)
-	if len(w.lark.sent) != 2 || len(w.lark.recalled) != 1 {
-		t.Fatal("no new notice for the new message, or the old one stayed")
-	}
-	step(noticeEvery)
-	if len(w.lark.sent) != 2 {
+	step(time.Hour)
+	if len(w.lark.sent) != 1 || len(w.lark.changed) != 1 {
 		t.Fatal("nagged")
 	}
-	w.store.Ask(d.ID, d.Rev, "shorter")
+
+	// Dealt with: struck through at once.
 	w.store.Withdraw(two.ID, "t3:one")
+	w.store.Remind()
+	if len(w.lark.changed) != 2 || strings.Count(last(), "~~") != 2 || !strings.Contains(last(), "withdrawn") || !strings.Contains(last(), "1 message waits for you") {
+		t.Fatal(w.lark.changed)
+	}
+
+	// Out of sight: a new card with everything that waits, and the old one closes.
+	w.lark.talk = nil
+	three := w.add("three")
+	step(noticeQuiet)
+	if len(w.lark.sent) != 2 || !strings.Contains(w.lark.sent[1].Content, "/#"+d.ID) || !strings.Contains(w.lark.sent[1].Content, "/#"+three.ID) || strings.Contains(w.lark.sent[1].Content, two.ID) {
+		t.Fatal(w.lark.sent)
+	}
+	if !strings.HasPrefix(last(), "om_sent1 ") || strings.Contains(last(), "/#"+d.ID) || !strings.Contains(last(), "newer list below") {
+		t.Fatal(last())
+	}
+
+	// Back with the thread, then a new version: news again, though the last card is in sight.
+	w.store.Withdraw(three.ID, "t3:one")
+	w.store.Ask(d.ID, d.Rev, "shorter")
 	step(time.Second)
-	if len(w.lark.recalled) != 2 || w.store.data.Notice != nil {
-		t.Fatal("the notice stays although nothing waits for the owner")
+	if !strings.Contains(last(), "Nothing waiting") || !strings.Contains(last(), "back with the thread") {
+		t.Fatal(last())
+	}
+	w.lark.talk = []Said{{ID: "om_sent2"}}
+	w.store.Replace(d.ID, Request{Origin: Origin{ID: "t3:one"}, Text: "shorter"})
+	step(noticeQuiet)
+	if len(w.lark.sent) != 3 || !strings.Contains(w.lark.sent[2].Content, "/#"+d.ID) {
+		t.Fatal("a new version came without a sound", w.lark.sent)
+	}
+
+	// Lark refuses to change it any more: not tried for ever.
+	w.lark.frozen = errors.New("too old")
+	w.store.Withdraw(d.ID, "t3:one")
+	n := len(w.lark.changed)
+	for range 5 {
+		w.store.Remind()
+	}
+	if len(w.lark.changed) != n+noticeTries || w.store.data.Notice != nil {
+		t.Fatal("kept trying", len(w.lark.changed)-n)
+	}
+}
+
+func TestTheNoticeShowsNamesAsTheyAre(t *testing.T) {
+	if got := cardText("a [b](https://evil) *c*\nd"); strings.ContainsAny(got, "[]()*\n") {
+		t.Fatal(got)
 	}
 }
 

@@ -588,6 +588,17 @@ func (l larkMessenger) Send(p drafts.Payload, key string) (drafts.SentMessage, e
 
 func (l larkMessenger) Recall(messageID string) error { return l.client.RecallMessage(messageID) }
 
+func (l larkMessenger) Change(messageID, content string) error {
+	if err := auth.EnsureValidTenantToken(); err != nil {
+		return err
+	}
+	var resp api.BaseResponse
+	if err := l.client.PatchWithTenantToken("/im/v1/messages/"+messageID, map[string]any{"content": content}, &resp); err != nil {
+		return err
+	}
+	return resp.Err()
+}
+
 func init() {
 	draftAddCmd.Flags().StringVar(&draftTo, "to", "", "Chat id (oc_…) of a group the bot is in; a person's open id (ou_…) for the private group of the owner, them and the bot, made on approval if there is none; or 'me' for the owner's own chat with the bot (required)")
 	draftAddCmd.Flags().StringVar(&draftParent, "parent-id", "", "Message to reply to, in its thread")

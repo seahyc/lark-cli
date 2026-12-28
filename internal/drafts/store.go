@@ -166,11 +166,6 @@ type Event struct {
 	Merged    int    `json:"merged,omitempty"` // how many drafts went into it
 }
 
-type notice struct {
-	ID string    `json:"id"`
-	At time.Time `json:"at"`
-}
-
 type file struct {
 	Sessions map[string]time.Time `json:"sessions,omitempty"` // hash of a page cookie to when it ends
 	Drafts   map[string]*Draft    `json:"drafts"`
@@ -230,6 +225,8 @@ type Messenger interface {
 	// Send posts the payload. The key makes a repeat within the hour harmless.
 	Send(p Payload, key string) (SentMessage, error)
 	Recall(messageID string) error
+	// Change replaces the content of a card the bot posted.
+	Change(messageID, content string) error
 }
 
 type Store struct {
