@@ -124,6 +124,8 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; }
 .url { color: var(--soft); font-size: 13px; }
 .bubble .picture { display: block; width: calc(100% + 32px); min-height: 0; margin: 8px -16px; padding: 0; border: 0; border-radius: 0; background: none; text-align: left; font-weight: 400; cursor: zoom-in; }
 .picture img { display: block; width: 100%; height: auto; min-height: 60px; border: solid var(--edge); border-width: 1px 0; background: var(--paper); }
+.film { cursor: auto; }
+.film video { display: block; width: 100%; max-height: 70vh; background: #000; }
 .picture small { display: block; padding: 4px 16px 0; overflow-wrap: anywhere; }
 .meta { margin: 9px 0 14px; }
 .warn { margin-top: 10px; color: var(--bad); font-size: 15px; }

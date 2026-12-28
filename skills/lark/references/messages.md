@@ -47,7 +47,7 @@ The owner reads it on a page, then approves, edits, rejects or leaves feedback. 
 approved, so never send it yourself as well. The outcome comes to the session that wrote it: end the turn, don't poll.
 `changes wanted` means feedback: write a new version with `replace`; feedback is not an approval. `unsure` means
 Lark gave no clear answer: check the chat before writing it again. `--text` works as in `msg send`; files are not
-supported. Pictures go at each `{{image}}`, or at the end; `replace` keeps them unless given new ones. `--to` with a
+supported. Pictures and MP4 videos (`--image demo.mp4`, up to 30 MB) go at each `{{image}}`, or at the end; `replace` keeps them unless given new ones. `--to` with a
 person's open id is the private group of the owner, them and the bot; if there is none, approving makes it. `--to me` is
 the owner's own chat with the bot. `--by 16:00` (or `--by "2026-01-31 16:00"`) marks a real deadline and lists it
 first. `--why` is the line the owner sees in the list: start with what the message does. `on hold` means it

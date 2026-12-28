@@ -721,6 +721,7 @@ Output:
 ./lark draft add --to oc_xxx --why "They asked when the job moves." --text "It moves on **Thursday**."
 ./lark draft add --to oc_xxx --parent-id om_xxx --why "Answers their question." --text - < reply.md
 ./lark draft add --to ou_xxx --image page.png --why "Shows the error." --text "They see this:\n{{image}}\nOK to fix it?"
+./lark draft add --to oc_xxx --image demo.mp4 --why "…" --text "…"   # an MP4 video, up to 30 MB
 ./lark draft list [--all]      # this session's drafts, or this machine's
 ./lark draft show d-xxx        # state, text, feedback, message id
 ./lark draft replace d-xxx --text "…" [--why "…"] [--changed "Shorter, and asks one question"]

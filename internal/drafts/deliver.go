@@ -16,22 +16,26 @@ import (
 )
 
 const (
-	maxImage  = 10 << 20 // Lark's own limit
+	maxImage  = 10 << 20 // Lark's own limits
+	maxVideo  = 30 << 20
 	maxImages = 9
 	imageMark = "{{image}}"
 	pictureAt = "[Picture %d]" // how people see a mark
-	imageRef  = "sha256:"      // stands where Lark's image key goes until the picture is uploaded
+	mp4       = "video/mp4"
+	imageRef  = "sha256:" // stands where Lark's image key goes until the picture is uploaded
 )
 
-// Image is a picture in a draft. The approval covers it through its hash.
+// Image is a picture or a video in a draft. The approval covers it through its hash.
 type Image struct {
-	SHA  string `json:"sha256"`
-	Name string `json:"name,omitempty"` // its file name, only shown
+	SHA   string `json:"sha256"`
+	Name  string `json:"name,omitempty"` // its file name, only shown
+	Video bool   `json:"video,omitempty"`
+	Cover string `json:"cover,omitempty"` // of a video: the picture shown until it plays
 }
 
 var (
 	sha         = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	errBigImage = problem(413, "A picture can be at most 10 MB.")
+	errBigImage = problem(413, "A picture can be at most 10 MB, and a video 30 MB.")
 )
 
 func (s *Store) imagePath(sha string) string {
@@ -41,14 +45,15 @@ func (s *Store) imagePath(sha string) string {
 // KeepImage stores a picture for a draft that will name it. Sweep forgets it if
 // none does.
 func (s *Store) KeepImage(raw []byte) (*Image, error) {
-	if len(raw) > maxImage {
+	kind := http.DetectContentType(raw)
+	if len(raw) > maxVideo || kind != mp4 && len(raw) > maxImage {
 		return nil, errBigImage
 	}
-	if !slices.Contains([]string{"image/png", "image/jpeg", "image/gif", "image/webp"}, http.DetectContentType(raw)) {
-		return nil, problem(400, "That is not a PNG, JPEG, GIF or WebP picture.")
+	if !slices.Contains([]string{mp4, "image/png", "image/jpeg", "image/gif", "image/webp"}, kind) {
+		return nil, problem(400, "That is not a PNG, JPEG, GIF or WebP picture, or an MP4 video.")
 	}
 	sum := sha256.Sum256(raw)
-	kept := &Image{SHA: hex.EncodeToString(sum[:])}
+	kept := &Image{SHA: hex.EncodeToString(sum[:]), Video: kind == mp4}
 	path := s.imagePath(kept.SHA)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
@@ -88,8 +93,14 @@ func (s *Store) checkImages(images []Image) ([]Image, error) {
 	}
 	images = slices.Clone(images)
 	for i := range images {
-		if _, _, err := s.image(images[i].SHA); err != nil {
+		_, kind, err := s.image(images[i].SHA)
+		if err != nil {
 			return nil, problem(400, "Picture %d is not here. Upload it again.", i+1)
+		}
+		if images[i].Video = kind == mp4; !images[i].Video {
+			images[i].Cover = ""
+		} else if _, kind, err := s.image(images[i].Cover); err != nil || kind == mp4 {
+			return nil, problem(400, "Video %d has no cover picture.", i+1)
 		}
 		images[i].Name = shorten(images[i].Name, 120)
 	}
@@ -101,6 +112,26 @@ func imageRefs(images []Image) (refs []string) {
 		refs = append(refs, imageRef+i.SHA)
 	}
 	return refs
+}
+
+// videoElement is a video in a post.
+func videoElement(file, cover string) string {
+	return `{"file_key":"` + file + `","image_key":"` + cover + `","tag":"media"}`
+}
+
+// asVideos turns the picture elements of videos into video elements.
+func asVideos(content string, images []Image) (string, error) {
+	for _, i := range images {
+		if !i.Video {
+			continue
+		}
+		as := `{"image_key":"` + imageRef + i.SHA + `","tag":"img"}`
+		if !strings.Contains(content, as) {
+			return "", fmt.Errorf("the video %s has no place in the message", i.Name)
+		}
+		content = strings.ReplaceAll(content, as, videoElement(imageRef+i.SHA, imageRef+i.Cover))
+	}
+	return content, nil
 }
 
 var picture = regexp.MustCompile(`\[Picture (\d+)\]`)
@@ -174,7 +205,7 @@ func (s *Store) sweepImages() {
 		if d.Decided.IsZero() || s.now().Sub(d.Decided) < Lifetime { // the page still lists it
 			used[d.To.Avatar] = true
 			for _, i := range d.Images {
-				used[i.SHA] = true
+				used[i.SHA], used[i.Cover] = true, true
 			}
 		}
 	}
@@ -266,6 +297,21 @@ func (s *Store) deliver(d *Draft) (chat string, sent SentMessage, err error) {
 	for _, i := range d.Images {
 		if _, _, err := s.image(i.SHA); err != nil {
 			return "", sent, err
+		}
+		if i.Video {
+			if _, _, err := s.image(i.Cover); err != nil {
+				return "", sent, err
+			}
+			cover, err := s.lark.Upload(s.imagePath(i.Cover))
+			if err != nil {
+				return "", sent, fmt.Errorf("the cover of a video could not be uploaded: %v", err)
+			}
+			key, err := s.lark.UploadVideo(s.imagePath(i.SHA))
+			if err != nil {
+				return "", sent, fmt.Errorf("a video could not be uploaded: %v", err)
+			}
+			p.Content = strings.ReplaceAll(p.Content, videoElement(imageRef+i.SHA, imageRef+i.Cover), videoElement(key, cover))
+			continue
 		}
 		key, err := s.lark.Upload(s.imagePath(i.SHA))
 		if err != nil {

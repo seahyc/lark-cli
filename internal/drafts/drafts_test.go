@@ -35,6 +35,7 @@ type fakeLark struct {
 	recalled []string
 	fail     error
 	uploaded []string
+	videos   []string
 	upload   error
 	groups   map[string][]string // chat id to its people, all named "Bo Tan & Owner"
 	made     []Group
@@ -95,6 +96,12 @@ func (f *fakeLark) CreateGroup(g Group, key string) (string, error) {
 
 func (f *fakeLark) Avatar(chatID, openID string) ([]byte, error) {
 	return []byte(png + "face of " + openID), nil
+}
+
+func (f *fakeLark) UploadVideo(path string) (string, error) {
+	raw, _ := os.ReadFile(path)
+	f.videos = append(f.videos, string(raw))
+	return "file_1", nil
 }
 
 func (f *fakeLark) Upload(path string) (string, error) {
@@ -846,6 +853,44 @@ func TestPicturesAreApprovedByTheirBytes(t *testing.T) {
 	}
 	if _, err := w.store.KeepImage([]byte("<svg onload=alert(1)>")); err == nil {
 		t.Fatal("kept something that is not a picture")
+	}
+}
+
+func TestAVideoIsApprovedWithItsCover(t *testing.T) {
+	w := newWorld(t)
+	raw := "\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom film"
+	film, err := w.store.KeepImage([]byte(raw))
+	if err != nil || !film.Video {
+		t.Fatal(film, err)
+	}
+	r := Request{Origin: w.session, To: group, Text: "Watch:\n{{image}}\nOK?", Why: "Look.", Images: []Image{*film}}
+	if _, err := w.store.Add(r); err == nil {
+		t.Fatal("a video without a cover")
+	}
+	cover, other := w.picture("still"), w.picture("other")
+	r.Images[0].Cover = cover.SHA
+	d, err := w.store.Add(r)
+	if err != nil || !strings.Contains(d.Payload.Content, film.SHA) || !strings.Contains(d.Payload.Content, cover.SHA) || strings.Contains(d.Payload.Content, `"img"`) {
+		t.Fatal(err, d)
+	}
+	if l := lines(d.Payload, d.Names); l[1][0].Image != film.SHA || l[1][0].Cover != cover.SHA {
+		t.Fatal(l)
+	}
+	r.Images[0].Cover = other.SHA
+	if e, _ := w.store.Add(r); e.Payload.Hash() == d.Payload.Hash() {
+		t.Fatal("another cover has the same approval")
+	}
+	w.signIn()
+	ask := httptest.NewRequest("GET", origin+"/api/images/"+film.SHA, nil)
+	ask.Header.Set("Range", "bytes=0-3")
+	if code := w.do(w.page, ask, nil); code != 206 {
+		t.Fatalf("no ranges, so Safari plays nothing: %d", code)
+	}
+	if code, got := w.approve(d, ""); code != 200 || got["state"] != Sent {
+		t.Fatal(code, got)
+	}
+	if c := w.lark.sent[0].Content; w.lark.videos[0] != raw || w.lark.uploaded[0] != png+"still" || !strings.Contains(c, `{"file_key":"file_1","image_key":"img_1","tag":"media"}`) || strings.Contains(c, imageRef) {
+		t.Fatal(c)
 	}
 }
 

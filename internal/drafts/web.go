@@ -85,7 +85,7 @@ func (p *Page) Handler() http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", kind)
-		w.Write(raw)
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(raw)) // Safari plays a video only from ranges
 	})
 	mux.HandleFunc("GET /api/drafts", func(w http.ResponseWriter, r *http.Request) {
 		if p.admit(w, r, nil) {
@@ -138,7 +138,7 @@ func (p *Page) Handler() http.Handler {
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 		h.Set("Cache-Control", "no-store")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Content-Type-Options", "nosniff")
@@ -328,6 +328,7 @@ type Segment struct {
 	Bold   bool   `json:"bold,omitempty"`
 	Italic bool   `json:"italic,omitempty"`
 	Image  string `json:"image,omitempty"` // SHA-256
+	Cover  string `json:"cover,omitempty"` // of a video; Image is then the video
 }
 
 // lines reads back Lark content, so the page shows what goes out and not what
@@ -350,6 +351,7 @@ func lines(p Payload, names map[string]string) [][]Segment {
 			Tag, Text, Href string
 			UserID          string `json:"user_id"`
 			ImageKey        string `json:"image_key"`
+			FileKey         string `json:"file_key"`
 			Style           []string
 		}
 	}
@@ -366,6 +368,8 @@ func lines(p Payload, names map[string]string) [][]Segment {
 				segments = append(segments, Segment{At: name})
 			case "img":
 				segments = append(segments, Segment{Image: strings.TrimPrefix(e.ImageKey, imageRef)})
+			case "media":
+				segments = append(segments, Segment{Image: strings.TrimPrefix(e.FileKey, imageRef), Cover: strings.TrimPrefix(e.ImageKey, imageRef)})
 			case "a":
 				s.Href = e.Href
 				segments = append(segments, s)
