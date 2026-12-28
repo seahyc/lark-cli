@@ -95,3 +95,57 @@ func TestSendHookRefusesOnlyWithItsStatus(t *testing.T) {
 		t.Fatalf("a broken hook stopped a send: %v", err)
 	}
 }
+
+func TestCommentEventOf(t *testing.T) {
+	for _, c := range []struct {
+		path           string
+		ok             bool
+		token, comment string
+		fileType       string
+	}{
+		{"/drive/v1/files/doxTok/new_comments", true, "doxTok", "", "docx"},
+		{"/open-apis/drive/v1/files/bascTok/comments?file_type=bitable", true, "bascTok", "", "bitable"},
+		{"/drive/v1/files/doxTok/comments/c1/replies?file_type=docx", true, "doxTok", "c1", "docx"},
+		{"/drive/v1/files/doxTok/comments/batch_query?file_type=docx", false, "", "", ""},
+		{"/drive/v1/files/doxTok/subscribe", false, "", "", ""},
+		{"/drive/v1/files/doxTok/comments/c1/replies/r1", false, "", "", ""},
+	} {
+		ev, ok := sendEventOf("POST", c.path, []byte(`{}`))
+		if ok != c.ok || (ok && (ev.Kind != "comment" || ev.FileToken != c.token || ev.CommentID != c.comment || ev.FileType != c.fileType)) {
+			t.Errorf("%s: %v %+v", c.path, ok, ev)
+		}
+	}
+}
+
+func TestSendHookSeesComments(t *testing.T) {
+	log := withHook(t, "exit 0")
+	after, err := beforeSend("POST", "/drive/v1/files/doxTok/comments/c1/replies?file_type=docx", []byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	after([]byte(`{"code":0,"data":{"reply_id":"r9"}}`))
+	after2, _ := beforeSend("POST", "/drive/v1/files/doxTok/new_comments", []byte(`{}`))
+	after2([]byte(`{"code":0,"data":{"comment_id":"c2","reply_id":"r10"}}`))
+	raw, _ := os.ReadFile(log)
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("hook ran %d times: %s", len(lines), raw)
+	}
+	var reply, created SendEvent
+	_ = json.Unmarshal([]byte(lines[1]), &reply)
+	_ = json.Unmarshal([]byte(lines[3]), &created)
+	if reply.Event != "after_send" || reply.CommentID != "c1" || reply.ReplyID != "r9" || reply.FileToken != "doxTok" {
+		t.Fatalf("reply: %+v", reply)
+	}
+	if created.CommentID != "c2" || created.ReplyID != "r10" || created.Kind != "comment" {
+		t.Fatalf("created: %+v", created)
+	}
+}
+
+func TestCommentHookRefuses(t *testing.T) {
+	withHook(t, "echo held >&2; exit 3")
+	if _, err := beforeSend("POST", "/drive/v1/files/doxTok/comments/c1/replies?file_type=docx", []byte(`{}`)); err == nil ||
+		!strings.Contains(err.Error(), "held") {
+		t.Fatalf("not refused: %v", err)
+	}
+}

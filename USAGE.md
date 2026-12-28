@@ -52,6 +52,10 @@ command (`msg send`, `dm`, `api`). It reads one JSON object on stdin:
 - before: `{"event": "before_send", "app_id", "receive_id_type", "receive_id", "parent_id", "msg_type", "content"}`.
   Exit status 3 refuses the send; what the hook wrote to stderr is the reason shown.
 - after: the same with `"event": "after_send"` and the sent message's `message_id`, `root_id`, `thread_id`, `chat_id`.
+- a document comment or comment reply posted as the bot (`doc comment add`, `doc comment reply`, or `api` on
+  `/drive/v1/files/<token>/new_comments`, `…/comments` or `…/comments/<id>/replies`) runs it too, with
+  `"kind": "comment"`, `file_token`, `file_type` and, for a reply, `comment_id`. After the send it also has the
+  thread's `comment_id` and the new `reply_id`. Exit status 3 before refuses it the same way.
 
 Any other failure, or a hook slower than 15 seconds, only prints a warning. Messages sent as the user run no hook.
 

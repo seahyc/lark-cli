@@ -16,7 +16,8 @@ import (
 )
 
 // Send hooks: a command of the user's own, run around every message sent as
-// the bot, whichever command sends it (msg send, dm, api). Set in config.yaml:
+// the bot, whichever command sends it (msg send, dm, doc comment, api), and
+// around every document comment or comment reply it posts. Set in config.yaml:
 //
 //	hooks:
 //	  bot_send: ~/.local/bin/my-hook
@@ -46,6 +47,14 @@ type SendEvent struct {
 	RootID    string `json:"root_id,omitempty"`
 	ThreadID  string `json:"thread_id,omitempty"`
 	ChatID    string `json:"chat_id,omitempty"`
+	// A document comment (Kind "comment"): the file, and the thread it is in
+	// (CommentID; for a new comment, known only after it is sent) and its own
+	// reply id (after). ParentID is empty: a comment thread has no parent message.
+	Kind      string `json:"kind,omitempty"`
+	FileToken string `json:"file_token,omitempty"`
+	FileType  string `json:"file_type,omitempty"`
+	CommentID string `json:"comment_id,omitempty"`
+	ReplyID   string `json:"reply_id,omitempty"`
 }
 
 // sendEventOf reads a request that sends or replies to a message; ok is false
@@ -60,6 +69,9 @@ func sendEventOf(method, path string, body []byte) (SendEvent, bool) {
 		return ev, false
 	}
 	p := strings.TrimPrefix(strings.TrimSuffix(u.Path, "/"), "/open-apis")
+	if file, ok := strings.CutPrefix(p, "/drive/v1/files/"); ok {
+		return commentEventOf(file, u.Query().Get("file_type"))
+	}
 	rest, ok := strings.CutPrefix(p, "/im/v1/messages")
 	if !ok {
 		return ev, false
@@ -79,6 +91,29 @@ func sendEventOf(method, path string, body []byte) (SendEvent, bool) {
 	_ = json.Unmarshal(body, &req)
 	ev.ReceiveIDType, ev.ReceiveID = u.Query().Get("receive_id_type"), req.ReceiveID
 	ev.MsgType, ev.Content = req.MsgType, req.Content
+	return ev, true
+}
+
+// commentEventOf reads the path after /drive/v1/files/ of a request that
+// comments on a document: <token>/new_comments, <token>/comments (a new
+// thread), or <token>/comments/<id>/replies.
+func commentEventOf(rest, fileType string) (SendEvent, bool) {
+	ev := SendEvent{Kind: "comment", FileType: fileType}
+	parts := strings.Split(rest, "/")
+	switch {
+	case len(parts) == 2 && (parts[1] == "new_comments" || parts[1] == "comments"):
+	case len(parts) == 4 && parts[1] == "comments" && parts[3] == "replies" && parts[2] != "":
+		ev.CommentID = parts[2]
+	default:
+		return SendEvent{}, false
+	}
+	if parts[0] == "" {
+		return SendEvent{}, false
+	}
+	ev.FileToken = parts[0]
+	if ev.FileType == "" && parts[1] == "new_comments" {
+		ev.FileType = "docx"
+	}
 	return ev, true
 }
 
@@ -106,9 +141,34 @@ func beforeSend(method, path string, body []byte) (func(response []byte), error)
 				RootID    string `json:"root_id"`
 				ThreadID  string `json:"thread_id"`
 				ChatID    string `json:"chat_id"`
+				CommentID string `json:"comment_id"`
+				ReplyID   string `json:"reply_id"`
+				ReplyList struct {
+					Replies []struct {
+						ReplyID string `json:"reply_id"`
+					} `json:"replies"`
+				} `json:"reply_list"`
 			} `json:"data"`
 		}
-		if json.Unmarshal(response, &resp) != nil || resp.Code != 0 || resp.Data.MessageID == "" {
+		if json.Unmarshal(response, &resp) != nil || resp.Code != 0 {
+			return
+		}
+		if ev.Kind == "comment" {
+			if ev.CommentID == "" {
+				ev.CommentID = resp.Data.CommentID
+			}
+			ev.ReplyID = resp.Data.ReplyID
+			if ev.ReplyID == "" && len(resp.Data.ReplyList.Replies) > 0 {
+				ev.ReplyID = resp.Data.ReplyList.Replies[0].ReplyID
+			}
+			if ev.CommentID == "" || ev.ReplyID == "" {
+				return
+			}
+			ev.Event = "after_send"
+			_ = runSendHook(hook, ev)
+			return
+		}
+		if resp.Data.MessageID == "" {
 			return
 		}
 		ev.Event = "after_send"
