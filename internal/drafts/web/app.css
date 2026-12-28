@@ -202,6 +202,11 @@ textarea::placeholder { color: var(--faint); opacity: 1; }
 .does button:has(+ .more) { border-radius: 9px 3px 3px 9px; }
 .more svg { width: 18px; }
 .set { padding: 6px 8px; }
+.mail p { overflow-wrap: anywhere; }
+.mail strong { color: var(--ink); font-weight: 600; }
+.subject { padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
+.file { display: inline-flex; align-items: baseline; gap: 8px; max-width: 100%; margin: 3px 0; padding: 7px 12px; border: 1px solid var(--edge); border-radius: 9px; background: var(--paper); text-decoration: none; overflow-wrap: anywhere; }
+.file strong { font-weight: 570; }
 .later { width: min(360px, calc(100vw - 24px)); padding: 16px 10px 10px; }
 .later h2 { margin: 0 12px 8px; font-size: 16px; font-weight: 640; }
 .later > button:not(.quiet) { display: flex; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; align-items: center; padding: 0 12px; border-radius: 9px; font-size: 15px; }

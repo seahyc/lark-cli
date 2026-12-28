@@ -27,7 +27,7 @@ func (s *Store) AgentHandler() http.Handler {
 				return
 			}
 			limit := int64(256 << 10)
-			if pattern == "POST /agent/images" {
+			if pattern == "POST /agent/images" { // or a file
 				limit = maxVideo + 1
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
@@ -94,6 +94,9 @@ func (s *Store) AgentHandler() http.Handler {
 		raw, err := io.ReadAll(r.Body)
 		if err != nil {
 			return nil, errBigImage
+		}
+		if r.URL.Query().Has("file") {
+			return s.KeepFile(raw)
 		}
 		return s.KeepImage(raw)
 	})

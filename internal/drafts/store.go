@@ -390,7 +390,7 @@ func (s *Store) Add(r Request) (*Draft, error) {
 	if err := s.checkAt(r.SendAt); err != nil {
 		return nil, err
 	}
-	images, err := s.checkImages(r.Images)
+	images, err := s.checkImages(r.Images, r.Outside != nil && r.Outside.Subject != "")
 	if err != nil {
 		return nil, err
 	}
@@ -621,7 +621,7 @@ func (s *Store) Replace(id string, r Request) (*Draft, error) {
 	if secret.MatchString(changed) {
 		return nil, problem(400, "The note on what changed seems to contain a password, key or token.")
 	}
-	images, err := s.checkImages(images)
+	images, err := s.checkImages(images, r.Outside != nil && r.Outside.Subject != "")
 	if err != nil {
 		return nil, err
 	}

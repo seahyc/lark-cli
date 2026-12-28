@@ -28,6 +28,9 @@ type courierAsk struct {
 	Do       string          `json:"do"` // describe or send
 	App      string          `json:"app"`
 	To       string          `json:"to,omitempty"` // describe: a place as a person names it, or its id
+	Cc       string          `json:"cc,omitempty"` // of an email, like to: addresses with commas between
+	Bcc      string          `json:"bcc,omitempty"`
+	Subject  string          `json:"subject,omitempty"`
 	ParentID string          `json:"parent_id,omitempty"`
 	Outside  *drafts.Outside `json:"outside,omitempty"` // describe again, or send there
 	Text     string          `json:"text,omitempty"`
@@ -37,6 +40,8 @@ type courierAsk struct {
 
 // exitRefused is how the command says that a message certainly did not go out.
 const exitRefused = 3
+
+const mailEvery = 45 * time.Second
 
 var errRefused = errors.New("it was refused")
 
@@ -82,6 +87,7 @@ func inHome(path string) string {
 
 // courier does the owner's errands in other apps.
 type courier struct {
+	read  map[string]time.Time // emails, by draft: they are read less often
 	owner *drafts.Owner
 	done  string // a file with the approvals that were used, one per line
 }
@@ -112,9 +118,13 @@ func (c *courier) round() error {
 		return nil // the rest is read in the next round
 	}
 	for _, w := range e.Read {
+		if w.Subject != "" && time.Since(c.read[w.ID]) < mailEvery {
+			continue
+		}
 		word := courierWord{Unread: true}
 		if at, err := describe(courierAsk{App: w.App, ParentID: w.ParentID, Outside: &w.Outside}); err == nil {
 			word = courierWord{Said: at.Said, Unread: at.Unread}
+			c.read[w.ID] = time.Now()
 		}
 		if err := c.tell(w.ID, "said", word); err != nil {
 			log.Printf("%s: %v", w.ID, err)
@@ -225,7 +235,7 @@ Settings: drafts.courier_command, which talks to the apps, and drafts.owner_file
 "keys" as in the service's configuration. See "Message drafts" in USAGE.md.`,
 	Args: cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		c := &courier{owner: &drafts.Owner{}, done: filepath.Join(config.GetConfigDir(), "courier-sent")}
+		c := &courier{read: map[string]time.Time{}, owner: &drafts.Owner{}, done: filepath.Join(config.GetConfigDir(), "courier-sent")}
 		raw, err := os.ReadFile(inHome(config.GetDrafts("owner_file")))
 		if err == nil {
 			err = json.Unmarshal(raw, c.owner)
@@ -260,7 +270,7 @@ func draftOutside() *drafts.Described {
 	if draftApp == "" {
 		return nil
 	}
-	at, err := describe(courierAsk{App: draftApp, To: draftTo, ParentID: draftParent})
+	at, err := describe(courierAsk{App: draftApp, To: draftTo, Cc: draftCc, Bcc: draftBcc, Subject: draftSubject, ParentID: draftParent})
 	if err != nil {
 		output.Fatal("DRAFT_ERROR", err)
 	}
@@ -273,11 +283,26 @@ func draftOutsideAgain(id string) *drafts.Described {
 		if d.ID != id || d.Outside == nil {
 			continue
 		}
-		at, err := describe(courierAsk{App: d.Outside.App, ParentID: d.ReplyTo, Outside: d.Outside})
+		at := d.Outside
+		if at.Subject != "" { // of an email, also who gets it may change
+			if draftSubject != "" {
+				at.Subject = draftSubject
+			}
+			for list, given := range map[*[]string]string{&at.To: draftTo, &at.Cc: draftCc, &at.Bcc: draftBcc} {
+				if given == "none" {
+					*list = nil
+				} else if given != "" {
+					*list = []string{given}
+				}
+			}
+		} else if draftTo+draftCc+draftBcc+draftSubject != "" {
+			output.Fatalf("DRAFT_ERROR", "only an email can go to other people than before")
+		}
+		now, err := describe(courierAsk{App: at.App, ParentID: d.ReplyTo, Outside: at})
 		if err != nil {
 			output.Fatal("DRAFT_ERROR", err)
 		}
-		return at
+		return now
 	}
 	return nil
 }

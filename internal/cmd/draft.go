@@ -47,7 +47,8 @@ drafts.origin_command, a command that prints this session as JSON
 var draftTo, draftParent, draftText, draftWhy string
 var draftCard bool
 var draftImages []string
-var draftBy, draftChanged, draftUntil, draftSendAt, draftApp string
+var draftBy, draftChanged, draftUntil, draftSendAt, draftApp, draftCc, draftBcc, draftSubject string
+var draftFiles []string
 var draftAll bool
 
 // draftOrigin asks the configured command which session this is.
@@ -156,26 +157,29 @@ func draftTime(flag, at string) time.Time {
 
 // uploadDraftImages gives the service the pictures and videos and names them in order.
 func uploadDraftImages() []drafts.Image {
-	give := func(path string) (kept drafts.Image) {
+	give := func(path, kind string) (kept drafts.Image) {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			output.Fatal("FILE_ERROR", err)
 		}
-		if err := draftCall("POST", "/agent/images", raw, &kept); err != nil {
+		if err := draftCall("POST", "/agent/images"+kind, raw, &kept); err != nil {
 			output.Fatal("DRAFT_ERROR", fmt.Errorf("%s: %w", path, err))
 		}
 		kept.Name = filepath.Base(path)
 		return kept
 	}
 	var out []drafts.Image
+	for _, path := range draftFiles {
+		out = append(out, give(path, "?file"))
+	}
 	for _, path := range draftImages {
-		kept := give(path)
+		kept := give(path, "")
 		if kept.Video {
 			still, err := videoCover(path)
 			if err != nil {
 				output.Fatal("FILE_ERROR", err)
 			}
-			kept.Cover = give(still).SHA
+			kept.Cover = give(still, "").SHA
 			os.Remove(still)
 		}
 		out = append(out, kept)
@@ -210,6 +214,9 @@ var draftAddCmd = &cobra.Command{
 			if err := api.CheckBotReply(draftTo, draftParent); err != nil {
 				output.Fatal("DRAFT_ERROR", err)
 			}
+		}
+		if (draftSubject+draftCc+draftBcc != "" || len(draftFiles) > 0) && (outside == nil || outside.Subject == "") {
+			output.Fatalf("DRAFT_ERROR", "--subject, --cc, --bcc and --attach are for emails (--app gmail or glints-mail)")
 		}
 		text, images := draftMessage(outside != nil), uploadDraftImages()
 		draftFor(func(o drafts.Origin) (string, string, any) {
@@ -789,16 +796,21 @@ func init() {
 	draftAnswerCmd.Flags().StringVar(&draftThread, "thread", "", "Session he said it in, when it is not this one")
 	draftAnswerCmd.MarkFlagRequired("quote")
 	draftAddCmd.Flags().StringVar(&draftTo, "to", "", "Chat id (oc_…) of a group the bot is in; a person's open id (ou_…) for the private group of the owner, them and the bot, made on approval if there is none; or 'me' for the owner's own chat with the bot (required)")
-	draftAddCmd.Flags().StringVar(&draftApp, "app", "", "Send it as the owner in another app: whatsapp or telegram. --to is then that app's chat id. Only on a machine with a courier")
+	draftAddCmd.Flags().StringVar(&draftApp, "app", "", "Send it as the owner in another app, for example whatsapp, telegram or gmail; the courier of this machine knows which. --to is then that app's chat id, or email addresses with commas between")
 	draftAddCmd.Flags().StringVar(&draftParent, "parent-id", "", "Message to reply to, in its thread")
 	for _, c := range []*cobra.Command{draftAddCmd, draftReplaceCmd} {
 		c.Flags().StringVar(&draftText, "text", "", "Message, as in `lark msg send`; - reads standard input (required)")
 		c.MarkFlagRequired("text")
 		c.Flags().StringVar(&draftBy, "by", "", "When it should be out, as 16:00 or 2026-01-31 16:00: the owner sees the earliest first. Only for a real deadline")
+		c.Flags().StringVar(&draftSubject, "subject", "", "Subject of an email. For a reply it may be left out")
+		c.Flags().StringVar(&draftCc, "cc", "", "Who else gets an email, with commas between")
+		c.Flags().StringVar(&draftBcc, "bcc", "", "Who gets an email without the others seeing it, with commas between")
+		c.Flags().StringArrayVar(&draftFiles, "attach", nil, "File to attach to an email (repeatable, up to 20 MB each). A replacement without it keeps the files")
 		c.Flags().StringVar(&draftSendAt, "send-at", "", "When it should go out, as 09:00 or 2026-01-31 09:00: a proposal, which the owner approves together with the text or changes")
 		c.Flags().StringArrayVar(&draftImages, "image", nil, "Picture or MP4 video to include (repeatable): at each {{image}} in the text, or at the end. A replacement without it keeps the pictures")
 	}
 	draftAddCmd.Flags().StringVar(&draftWhy, "why", "", "Why it is sent, for the owner: one or two sentences (required)")
+	draftReplaceCmd.Flags().StringVar(&draftTo, "to", "", "Only for an email: who gets it now. For --cc and --bcc, 'none' leaves nobody")
 	draftReplaceCmd.Flags().StringVar(&draftWhy, "why", "", "A new reason, if it changed")
 	draftReplaceCmd.Flags().StringVar(&draftChanged, "changed", "", "One line on what is new, for the owner")
 	draftAddCmd.Flags().BoolVar(&draftCard, "card", false, "Send it as a card, which the bot can change for two weeks (a plain message: less than a day). A replacement stays a card")

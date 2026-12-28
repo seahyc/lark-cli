@@ -63,8 +63,10 @@ func (s *Store) composeOutside(d *Draft, text string, at *Described) error {
 			return problem(400, "In %s, pictures go below the text, and there are no cards.", o.App)
 		case o.App == "" || o.App == "Lark" || o.Account == "" || o.AccountID == "" || o.Chat == "" || len(o.To) == 0 || at.Name == "":
 			return problem(400, "This machine did not say where the message goes.")
-		case len(d.Images) > 1:
+		case o.Subject == "" && len(d.Images) > 1:
 			return problem(400, "In %s, a message takes one picture or video.", o.App)
+		case len(o.Subject) > 400 || strings.ContainsAny(o.Subject, "\r\n") || secret.MatchString(o.Subject):
+			return problem(400, "That subject cannot be used.")
 		case len(o.App) > 40 || len(o.To)+len(o.Cc)+len(o.Bcc) > 1100:
 			return problem(400, "That is too many recipients.")
 		}
@@ -77,7 +79,7 @@ func (s *Store) composeOutside(d *Draft, text string, at *Described) error {
 		}
 		d.Payload = Payload{ChatID: o.Chat, ParentID: d.Payload.ParentID, MsgType: "text", Outside: &o}
 		everybody := append(append(slices.Clone(o.To), o.Cc...), o.Bcc...)
-		d.To = Place{ID: o.App + ":" + o.Chat, Name: shorten(at.Name, 120), People: everybody, Members: len(everybody), Direct: !at.Group}
+		d.To = Place{ID: o.App + ":" + o.Chat + mailTo(o), Name: shorten(at.Name, 120), People: everybody, Members: len(everybody), Direct: !at.Group}
 		d.Reply, d.Warnings = at.Reply, nil
 		if d.Reply != nil {
 			d.Reply.Text = shorten(d.Reply.Text, 280)
@@ -87,6 +89,14 @@ func (s *Store) composeOutside(d *Draft, text string, at *Described) error {
 	content, _ := json.Marshal(map[string]string{"text": text})
 	d.Payload.Content = string(content)
 	return nil
+}
+
+// mailTo tells new emails to different people apart; they have no chat yet.
+func mailTo(o Outside) string {
+	if o.Subject == "" || len(o.To) == 0 {
+		return ""
+	}
+	return ":" + o.To[0]
 }
 
 // hear keeps what a courier read around a draft.
