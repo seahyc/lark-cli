@@ -15,9 +15,18 @@ const (
 
 // Serve runs both doors until ctx ends or one of them fails.
 func Serve(ctx context.Context, s *Store) error {
-	web := &http.Server{Addr: s.cfg.Web, Handler: NewPage(s).Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 3 * time.Minute, MaxHeaderBytes: 16 << 10}
+	page := NewPage(s)
+	web := &http.Server{Addr: s.cfg.Web, Handler: page.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 3 * time.Minute, MaxHeaderBytes: 16 << 10}
 	agent := &http.Server{Addr: s.cfg.Agent, Handler: s.AgentHandler(), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 3 * time.Minute}
+	closing := make(chan struct{})
+	web.RegisterOnShutdown(func() { close(closing) })
+	page.closing = closing
 	failed := make(chan error, 2)
+	go func() {
+		for ; ctx.Err() == nil; time.Sleep(20 * time.Second) {
+			s.Listen()
+		}
+	}()
 	for _, server := range []*http.Server{web, agent} {
 		go func() { failed <- server.ListenAndServe() }()
 	}
