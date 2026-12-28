@@ -14,7 +14,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; }
-main { width: min(100%, 640px); margin: 0 auto; padding: 20px 12px calc(32px + env(safe-area-inset-bottom)); }
+main { width: min(100%, 760px); margin: 0 auto; padding: 20px 12px calc(32px + env(safe-area-inset-bottom)); }
 header { padding: 0 4px 12px; }
 h1 { margin: 0; font-size: 22px; line-height: 1.25; color: var(--strong); }
 header p { margin: 2px 0 0; color: var(--soft); }
@@ -26,8 +26,14 @@ article, #gate { padding: 16px; margin-bottom: 14px; border: 1px solid var(--lin
 .reply { margin: 0 0 6px; padding-left: 10px; border-left: 3px solid var(--line); color: var(--soft); font-size: 14px; overflow-wrap: anywhere; }
 .bubble { padding: 11px 13px; border-radius: 4px 12px 12px; background: var(--bubble); color: var(--strong); overflow-wrap: anywhere; }
 .bubble p { margin: 0; min-height: 1.5em; white-space: pre-wrap; }
-.picture { display: block; margin: 6px 0; }
-.picture img { display: block; max-width: 100%; max-height: 420px; border: 1px solid var(--line); border-radius: 8px; }
+.bubble .picture { display: block; width: calc(100% + 26px); min-height: 0; margin: 8px -13px; padding: 0; border: 0; border-radius: 0; text-align: left; font-weight: 400; cursor: zoom-in; }
+.picture img { display: block; width: 100%; height: auto; min-height: 60px; border: solid var(--line); border-width: 1px 0; background: var(--paper); }
+.picture small { display: block; padding: 4px 13px 0; color: var(--soft); font-size: 13px; overflow-wrap: anywhere; }
+.viewer { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: #111; }
+.viewer .scroll { width: 100%; height: 100%; overflow: auto; display: flex; }
+.viewer img { flex: none; height: 82dvh; width: auto; margin: auto; cursor: zoom-out; background: #fff; }
+.viewer.whole img { height: auto; max-width: 100%; max-height: 100%; cursor: zoom-in; }
+.viewer .primary { position: fixed; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom)); }
 article.wanted { border: 2px solid var(--green); }
 .at { color: var(--green); font-weight: 600; }
 .url { color: var(--soft); font-size: 13px; }

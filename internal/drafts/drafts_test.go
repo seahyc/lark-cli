@@ -210,6 +210,7 @@ func (w *world) post(path string, body any, out any) int {
 	r := httptest.NewRequest("POST", origin+path, bytes.NewReader(raw))
 	r.Header.Set("Origin", origin)
 	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("X-Page", pageVersion())
 	return w.do(w.page, r, out)
 }
 
@@ -569,6 +570,7 @@ func TestPageKeepsStrangersOut(t *testing.T) {
 	get := func(url, host string) (int, string) {
 		r := httptest.NewRequest("GET", url, nil)
 		r.Host = host
+		r.Header.Set("X-Page", pageVersion())
 		rec := httptest.NewRecorder()
 		w.page.ServeHTTP(rec, r)
 		return rec.Code, rec.Body.String()
@@ -706,8 +708,14 @@ func TestPicturesAreApprovedByTheirBytes(t *testing.T) {
 	if err != nil || d.Text != "one\n{{image}}\ntwo\n{{image}}" || !strings.Contains(d.Payload.Content, a.SHA) || !strings.Contains(d.Payload.Content, b.SHA) {
 		t.Fatal(err, d)
 	}
-	if _, err := w.store.Edit(d.ID, d.Rev, "one\n{{image}}"); err == nil {
-		t.Fatal("an edit dropped a picture without saying which")
+	if d.Readable() != "one\n[Picture 1]\ntwo\n[Picture 2]" {
+		t.Fatal(d.Readable())
+	}
+	if d, err = w.store.Edit(d.ID, d.Rev, "[Picture 2]\none [Picture 7]\n[Picture 1]"); err != nil || d.Images[0] != b || d.Images[1] != a || d.Text != "{{image}}\none [Picture 7]\n{{image}}" {
+		t.Fatal("moving a picture", err, d)
+	}
+	if d, err = w.store.Edit(d.ID, d.Rev, "one\n[Picture 2]"); err != nil || len(d.Images) != 1 || d.Images[0] != a || strings.Contains(d.Payload.Content, b.SHA) {
+		t.Fatal("leaving a picture out", err, d)
 	}
 	get := func() int {
 		return w.do(w.page, httptest.NewRequest("GET", origin+"/api/images/"+a.SHA, nil), nil)
@@ -812,5 +820,33 @@ func TestPrivateGroupIsMadeOnlyOnApproval(t *testing.T) {
 	}
 	if d := ask(); d.To.New || d.Payload.ChatID != chat || d.Payload.Group != nil {
 		t.Fatalf("%+v", d)
+	}
+}
+
+// A tab from before an update may draw a message without everything in it, so it gets nothing and can approve nothing.
+func TestAnOldPageGetsNothing(t *testing.T) {
+	w := newWorld(t)
+	d := w.add("x")
+	w.signIn()
+	for _, version := range []string{"", "older"} {
+		r := httptest.NewRequest("GET", origin+"/api/drafts", nil)
+		r.Header.Set("X-Page", version)
+		if code := w.do(w.page, r, nil); code != 412 {
+			t.Fatal(code)
+		}
+		raw, _ := json.Marshal(approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), ""})
+		r = httptest.NewRequest("POST", origin+"/api/approve/begin", bytes.NewReader(raw))
+		r.Header.Set("Origin", origin)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Page", version)
+		if code := w.do(w.page, r, nil); code != 412 {
+			t.Fatal(code)
+		}
+	}
+	r := httptest.NewRequest("GET", origin+"/app.js", nil)
+	rec := httptest.NewRecorder()
+	w.page.ServeHTTP(rec, r)
+	if !strings.Contains(rec.Body.String(), `VERSION = "`+pageVersion()+`"`) {
+		t.Fatal("the page does not know its version")
 	}
 }
