@@ -1,6 +1,7 @@
 package drafts
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,12 +14,13 @@ import (
 
 // The notice is one card in the owner's chat with the bot. It lists what waits,
 // each with its own link, and is edited in place: what is dealt with is struck
-// through with its outcome.
+// through with its outcome, and nothing is left of the list when nothing waits.
 
 const (
 	noticeQuiet = 10 * time.Second // let a thread finish writing several drafts
 	noticeNear  = 5                // messages from the end of the chat that still count as in sight
 	noticeTries = 3
+	noticeMost  = 5 // bullets; the rest is a number
 )
 
 type notice struct {
@@ -159,55 +161,99 @@ func (s *Store) openItems(n *notice) (open []noted) {
 	return open
 }
 
-// noticeCard writes the card, and marks in n which items it shows as dealt with.
-// A notice that a newer one replaces keeps only those.
+// noticeCard writes the card: a bullet for each item that waits, the most urgent
+// first, then what was dealt with. It marks in n which items it shows as dealt
+// with. Once nothing waits, or a newer notice replaces this one, one line is left.
 func (s *Store) noticeCard(n *notice, replaced bool) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	waiting, asked, lines := 0, 0, []string{}
+	var waiting []*Draft
+	var done []string
+	since, asked := map[string]time.Time{}, 0
 	for i := range n.Items {
 		item := &n.Items[i]
 		d := s.data.Drafts[item.ID]
 		if d == nil {
 			continue
 		}
-		link := fmt.Sprintf("[%s](%s/#%s)", cardText(shorten(d.To.Name, 60)), s.cfg.Origin, d.ID)
 		if d.State == Waiting && !item.Done {
 			if d.Question != nil {
 				asked++
 			}
-			if waiting++; !replaced {
-				lines = append(lines, fmt.Sprintf("**%s** %s\n%s", link, clock(item.At, s.now()), cardText(shorten(d.Why, 160))))
-			}
+			waiting, since[d.ID] = append(waiting, d), item.At
 			continue
 		}
 		item.Done = true
-		lines = append(lines, fmt.Sprintf("~~%s~~ %s", link, d.outcome(s.now())))
+		done = append(done, fmt.Sprintf("- ~~%s~~ %s", cardText(d.whom(s.cfg.OwnerName)), d.outcome(s.now())))
 	}
+	slices.SortStableFunc(waiting, func(a, b *Draft) int {
+		if a.Due.IsZero() != b.Due.IsZero() {
+			if a.Due.IsZero() {
+				return 1
+			}
+			return -1
+		}
+		return cmp.Or(a.Due.Compare(b.Due), since[a.ID].Compare(since[b.ID]))
+	})
 	what := "message"
 	if asked > 0 {
-		if what = "decision"; asked < waiting {
+		if what = "decision"; asked < len(waiting) {
 			what = "item"
 		}
 	}
-	title := "Nothing waiting"
+	title := "Nothing is waiting for you"
 	switch {
-	case replaced && waiting > 0:
+	case replaced && len(waiting) > 0:
 		title = "The rest is in the newer list below"
-	case waiting == 1:
-		title = "1 " + what + " waits for you"
-	case waiting > 1:
-		title = fmt.Sprintf("%d %ss wait for you", waiting, what)
+	case len(waiting) == 1:
+		title = "1 " + what + " is waiting for you"
+	case len(waiting) > 1:
+		title = fmt.Sprintf("%d %ss are waiting for you", len(waiting), what)
 	}
-	elements := []any{map[string]any{"tag": "markdown", "content": "**" + title + "**"}}
-	for _, line := range lines {
-		elements = append(elements, map[string]any{"tag": "markdown", "content": line})
+	text := "**" + title + "**"
+	if len(waiting) > 0 && !replaced {
+		for _, d := range waiting[:min(noticeMost, len(waiting))] {
+			due := ""
+			if !d.Due.IsZero() {
+				due = " (by " + clock(d.Due, s.now()) + ")"
+			}
+			text += fmt.Sprintf("\n- **%s**: %s%s [Open](%s/#%s)", cardText(d.whom(s.cfg.OwnerName)), cardText(words(d.Why, 12)), due, s.cfg.Origin, d.ID)
+		}
+		if more := len(waiting) - noticeMost; more > 0 {
+			text += fmt.Sprintf("\n- [+%d more](%s/)", more, s.cfg.Origin)
+		}
+		if len(done) > 0 {
+			text += "\n" + strings.Join(done[max(0, len(done)-3):], "\n")
+		}
 	}
 	raw, _ := json.Marshal(map[string]any{
 		"schema": "2.0", "config": map[string]any{"update_multi": true, "summary": map[string]any{"content": title}},
-		"body": map[string]any{"elements": elements},
+		"body": map[string]any{"elements": []any{map[string]any{"tag": "markdown", "content": text}}},
 	})
 	return string(raw)
+}
+
+// whom says who a message is for, and where they will read it.
+func (d *Draft) whom(owner string) string {
+	others := slices.DeleteFunc(slices.Clone(d.To.People), func(name string) bool { return name == owner })
+	name := shorten(d.To.Name, 60)
+	switch {
+	case d.Question != nil || d.To.Direct:
+		return name
+	case d.Reply != nil && d.Reply.From != "" && d.Reply.From != d.To.Name:
+		return shorten(d.Reply.From, 40) + " (" + name + ")"
+	case d.To.Members <= 2 && len(others) > 0:
+		return shorten(others[0], 40) + " (your group)"
+	}
+	return name
+}
+
+// words cuts a text after so many words.
+func words(text string, most int) string {
+	if all := strings.Fields(text); len(all) > most {
+		return strings.TrimRight(strings.Join(all[:most], " "), ".,;:") + "…"
+	}
+	return text
 }
 
 func clock(at, now time.Time) string {

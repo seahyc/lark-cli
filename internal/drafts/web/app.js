@@ -5,6 +5,9 @@ const make = (tag, props = {}, ...children) => {
   node.append(...children.filter((c) => c !== null && c !== undefined && c !== ""));
   return node;
 };
+// Every shortcut needs ⌘ on a Mac and Ctrl elsewhere: a plain key never does anything.
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+const chord = (k) => (MAC ? { go: "⌘↵", next: "⌘⇧.", previous: "⌘⇧,", help: "⌘/" } : { go: "Ctrl ↵", next: "Ctrl ⇧ .", previous: "Ctrl ⇧ ,", help: "Ctrl /" })[k];
 const cap = (k) => make("kbd", { textContent: k, ariaHidden: "true" });
 const bytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 const text64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -18,7 +21,6 @@ const LISTS = [
 const OPEN = ["pending", "working"]; // what is not decided yet
 let items = new Map(LISTS.map((l) => [l.key, []]));
 let chosen = location.hash.slice(1); // the message in the main pane
-let draft = null; // {id, mode: "edit" | "reject", text}: the message is not redrawn meanwhile
 const typed = new Map(); // draft id -> feedback he began to write; it waits for him while he looks at another one
 let compare = false; // the earlier version is open
 let past = false; // the settled ones are listed
@@ -34,7 +36,7 @@ async function call(path, body, signal) {
   });
   const answer = await response.json().catch(() => ({}));
   // An older page may not show everything a message has, so it is never left open.
-  if (response.status === 412 && !draft?.text && Date.now() - (sessionStorage.reloaded || 0) > 10000) {
+  if (response.status === 412 && !typed.has(chosen) && Date.now() - (sessionStorage.reloaded || 0) > 10000) {
     sessionStorage.reloaded = Date.now();
     location.reload();
     await new Promise(() => {});
@@ -193,7 +195,7 @@ function dialog(box, close) {
 
 // ---- comments on a passage or an area ----
 
-const notable = (d) => !!d && (d.group === "needs" || d.group === "changing") && draft?.id !== d.id;
+const notable = (d) => !!d && (d.group === "needs" || d.group === "changing");
 const of = (d) => notes.get(d.id) || [];
 const said = (d) => typed.has(d.id) || of(d).length > 0;
 const outgoing = (d) => of(d).map(({ quote, image, area, comment }) => ({ quote, image, area, comment }));
@@ -201,7 +203,7 @@ const outgoing = (d) => of(d).map(({ quote, image, area, comment }) => ({ quote,
 // Asks for the comment. `at` is an existing one to change.
 function comment(d, about, done, at) {
   const area = make("textarea", { rows: 3, value: about.comment || "", placeholder: "Your comment", ariaLabel: "Your comment" });
-  const add = make("button", { type: "button", className: "primary" }, at === undefined ? "Add comment" : "Save", cap("⌘↵")), close = make("button", { type: "button", className: "quiet", textContent: "Cancel" });
+  const add = make("button", { type: "button", className: "primary" }, at === undefined ? "Add comment" : "Save", cap(chord("go"))), close = make("button", { type: "button", className: "quiet", textContent: "Cancel" });
   const box = make("dialog", { className: "note" }, make("blockquote", { textContent: about.quote || `${about.name}, the area you marked` }), area, make("div", { className: "does" }, close, add));
   add.onclick = () => {
     if (!area.value.trim()) return area.focus();
@@ -212,7 +214,7 @@ function comment(d, about, done, at) {
     render(true);
     done?.();
   };
-  area.onkeydown = (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add.click(); } };
+  area.onkeydown = (e) => { if (e.key === "Enter" && held(e) && !e.repeat) { e.preventDefault(); add.click(); } };
   dialog(box, close);
   area.focus();
 }
@@ -230,7 +232,7 @@ function pinned(d) {
 }
 
 // A button follows the selection, as in T3 Code.
-const cite = make("button", { type: "button", id: "cite", className: "primary", hidden: true }, "Comment", cap("N"));
+const cite = make("button", { type: "button", id: "cite", className: "primary", hidden: true }, "Comment");
 document.body.append(cite);
 function selected() {
   const s = getSelection(), d = find(chosen);
@@ -335,66 +337,53 @@ function changes(d) {
   return { line, sides: () => make("div", { className: "sides" }, side("Before", before, has), side("Now", after, had)) };
 }
 
-// ---- actions, each with a key ----
+// ---- actions ----
 
-let keys = new Map(); // key -> {label, run}
-function key(k, label, run) { keys.set(k, { label, run }); }
-function action(k, label, run, className = "quiet") {
-  const button = make("button", { type: "button", className }, label, cap(k));
-  button.setAttribute("aria-keyshortcuts", k);
+function action(label, run, className = "quiet") {
+  const button = make("button", { type: "button", className }, label);
   button.onclick = () => run(button);
-  key(k, label, () => { button.focus(); run(button); });
   return button;
 }
-function away(k, label, href) {
-  const link = make("a", { className: "quiet", href, target: "_blank", rel: "noreferrer" }, label, cap(k));
-  key(k, label, () => link.click());
-  return link;
-}
 
-// The box at the bottom takes feedback at any time. Editing and rejecting borrow it.
-function box(d, { value, label, go, busyWith, optional, run, set, extra = [] }) {
-  const area = make("textarea", { id: "box", rows: 1, value, placeholder: label, ariaLabel: label });
-  const send = make("button", { type: "button", className: "primary" }, go, cap("⌘↵"));
+const held = (e) => (MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey;
+const finger = matchMedia("(pointer: coarse)");
+// The box is ready to type in, except where that would push a keyboard over the message.
+const ready = () => { if (!finger.matches) $("box")?.focus({ preventScroll: true }); };
+
+// One box, always open, and two buttons. Only the lit one can be pressed, and ⌘↵ presses it.
+// `now` says which that is.
+function box(d, { value, label, hint, first, second, now }) {
+  const area = make("textarea", { id: "box", rows: 1, value, placeholder: hint });
   const fit = () => { area.style.height = "auto"; area.style.height = area.scrollHeight + "px"; };
-  area.oninput = () => { set(area.value); fit(); };
-  requestAnimationFrame(fit);
-  send.onclick = () => { if (optional || area.value.trim()) during(send, busyWith, () => run(area.value)); else area.focus(); };
-  area.onkeydown = (e) => {
-    if (e.key === "Escape") { e.preventDefault(); area.blur(); if (draft) { draft = null; render(true); } }
-    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send.click(); }
+  const light = () => {
+    const main = now();
+    for (const b of [first, second]) {
+      if (!b) continue;
+      b.className = b === main ? "primary" : "quiet";
+      b.querySelector("kbd")?.remove();
+      if (b === main) b.append(cap(chord("go")));
+    }
   };
+  area.oninput = () => { if (area.value.trim()) typed.set(d.id, area.value); else typed.delete(d.id); fit(); light(); };
   area.onblur = () => setTimeout(() => { if (!typing() && !busy) render(false); }, 1000); // what came in meanwhile
-  return { area, send, node: make("div", { className: "box" }, area, make("div", { className: "does" }, ...extra, send)) };
+  requestAnimationFrame(fit);
+  light();
+  return { area, light, node: make("div", { className: "box" }, pinned(d), make("label", { htmlFor: "box", textContent: label }), area, make("div", { className: "does" }, first, second || "")) };
 }
-const typing = () => !!draft || document.activeElement?.id === "box" || !!document.querySelector("dialog[open]") || !!selected();
-const begin = (d, mode) => () => { draft = { id: d.id, mode, text: mode === "edit" ? d.text : typed.get(d.id) || "" }; render(true); $("box").focus(); };
-const cancel = () => action("Esc", "Cancel", () => { draft = null; render(true); });
-
-function editor(d) {
-  const b = box(d, { value: draft.text, label: "Message", go: "Save and preview", busyWith: "Saving…", extra: [cancel()], set: (v) => { draft.text = v; }, run: async (text) => {
-    await call("/api/edit", { id: d.id, rev: d.rev, text });
-    draft = null;
-    await refresh(true);
-  } });
-  b.node.className = "edit";
-  return make("div", {}, b.node, make("p", { className: "hint", textContent: "**bold**, [text](link) and @{Full Name} work. Move [Picture 1] to move that picture or video, or delete it to leave it out. Nothing is sent until you approve." }));
-}
+const typing = () => (document.activeElement?.id === "box" && typed.has(chosen)) || !!document.querySelector("dialog[open]") || !!selected();
 
 function ownership(d) {
   const choose = (own) => { d.replies = own; call("/api/replies", { id: d.id, rev: d.rev, own }).catch((e) => say(e.message)); };
   if (d.threads.length === 1) {
     const tick = make("input", { type: "checkbox", checked: d.replies !== "" });
     tick.onchange = () => choose(tick.checked ? d.threads[0].id : "");
-    key("R", "Let this thread answer the replies", () => tick.click());
-    return make("label", { className: "own", title: `As ${d.sender}, on this topic only, without asking you each time. Otherwise ${d.sender} answers.` }, tick, "Let this thread answer the replies", cap("R"));
+    return make("label", { className: "own", title: `As ${d.sender}, on this topic only, without asking you each time. Otherwise ${d.sender} answers.` }, tick, "Let this thread answer the replies");
   }
   const pick = make("select", { id: "own" }, make("option", { value: "", textContent: d.sender }),
     ...d.threads.map((t) => make("option", { value: t.id, textContent: title(t) })));
   pick.value = d.replies;
   pick.onchange = () => choose(pick.value);
-  key("R", "Choose who answers the replies", () => pick.focus());
-  return make("label", { className: "own" }, "Replies are answered by", pick, cap("R"));
+  return make("label", { className: "own" }, "Replies are answered by", pick);
 }
 
 async function approve(d, button) {
@@ -447,39 +436,41 @@ function decision(d) {
   [...q.choices, { label: "Something else", detail: "Write your own answer below" }].forEach((c, i, all) => {
     const n = i === all.length - 1 ? 0 : i + 1, tick = make("input", { type: "radio", name: "choice", value: n, checked: picked(d) === n });
     tick.onchange = () => { picks.set(d.id, n); swap(d); if (!n) $("box")?.focus(); };
-    if (d.group === "needs") key(String(i + 1), c.label, () => tick.click());
-    box.append(make("label", {}, tick, make("span", {}, make("strong", { textContent: c.label }), n === q.recommend ? make("em", { textContent: "Recommended" }) : "", c.detail ? make("small", { textContent: c.detail }) : ""), cap(String(i + 1))));
+    box.append(make("label", {}, tick, make("span", {}, make("strong", { textContent: c.label }), n === q.recommend ? make("em", { textContent: "Recommended" }) : "", c.detail ? make("small", { textContent: c.detail }) : "")));
   });
   node.append(box);
   if (d.group === "changing") {
     const last = d.feedback.at(-1);
     node.append(make("p", { className: "soft", textContent: `You asked: “${last?.text || ""}” ${last?.taken ? "The thread is working on it, and the question comes back to Pending." : "That has not reached the thread yet."}` }));
   } else if (d.note) node.append(make("p", { className: "soft", textContent: `${ended[d.state]}: ${d.note}` }));
-  if (/^https:\/\//.test(d.threads[0].url || "")) key("T", "Open the thread", () => $("main").querySelector(".name a").click());
   return node;
 }
 // The button always says which answer it gives.
 let swap = () => {};
 function answering(d) {
-  const reply = async (choice, words) => {
-    await call("/api/answer", { id: d.id, rev: d.rev, choice, words, notes: outgoing(d) });
-    typed.delete(d.id);
-    notes.delete(d.id);
-    $("box")?.blur();
-    next(d);
-    await refresh(true);
-    say("Answered. The thread is told.", true);
-  };
-  const more = action("C", "Ask the thread", (b) => { if (said(d)) during(b, "Asking…", () => back(d, typed.get(d.id) || "", "Sent to the thread. The question comes back here.")); else $("box").focus(); });
-  const b = box(d, { value: typed.get(d.id) || "", label: "Add a note, or ask the thread something", go: "Answer", busyWith: "Answering…", optional: true,
-    extra: [action("H", "Hold", (h) => hold(d, h, true)), action("X", "Drop it", begin(d, "reject")), more],
-    set: (v) => { if (v.trim()) typed.set(d.id, v); else typed.delete(d.id); swap(d); }, run: (text) => { if (picked(d) || text.trim() || of(d).length) return reply(picked(d), text); $("box").focus(); } });
+  const words = () => typed.get(d.id) || "";
+  const answer = action("", (b) => {
+    if (!picked(d) && !said(d)) return $("box").focus();
+    return during(b, "Answering…", async () => {
+      await call("/api/answer", { id: d.id, rev: d.rev, choice: picked(d), words: words(), notes: outgoing(d) });
+      typed.delete(d.id);
+      notes.delete(d.id);
+      next(d);
+      await refresh(true);
+      say("Answered. The thread is told.", true);
+    });
+  });
+  const ask = action("Ask the thread", (b) => during(b, "Asking…", () => back(d, words(), "Sent to the thread. The question comes back here.")));
   const yes = make("span");
-  b.send.replaceChildren(yes, cap("A"));
-  key("A", "Give the marked answer", () => b.send.click());
-  swap = (now) => { const n = picked(now); yes.textContent = n ? `Answer “${now.question.choices[n - 1].label}”` : "Send my answer"; b.area.placeholder = n ? "Add a note, or ask the thread something" : "Write your answer"; };
+  answer.replaceChildren(yes);
+  const b = box(d, { value: words(), label: "Note", hint: "", first: ask, second: answer, now: () => {
+    const n = picked(d);
+    yes.textContent = n ? `Answer “${d.question.choices[n - 1].label}”` + (said(d) ? " with this note" : "") : "Send my answer";
+    ask.disabled = !said(d);
+    return answer;
+  } });
+  swap = (q) => { b.area.placeholder = picked(q) ? "Add a note, or ask the thread something" : "Write your answer"; b.light(); };
   swap(d);
-  b.node.prepend(pinned(d));
   b.node.classList.add("answers");
   return b.node;
 }
@@ -495,7 +486,6 @@ function message(d) {
   const state = { needs: () => (change ? "new version, not sent yet" : "not sent yet"), changing: () => "being rewritten, not sent", held: () => "on hold, not sent",
     sent: () => `sent ${clock(d.decided)}`, closed: () => (d.state === "unsure" ? "unclear if sent" : (ended[d.state] || d.state).toLowerCase() + ", not sent") }[d.group]();
   node.append(make("p", { className: "by" }, make("strong", { textContent: d.sender }), `, ${state}`));
-  if (draft?.id === d.id && draft.mode === "edit") { node.append(editor(d)); return node; }
   node.append(make("div", { className: "bubble" }, ...d.lines.map((line) => make("p", {}, ...line.map((s) => segment(s.image ? { ...s, name: d.images?.find((i) => i.sha256 === s.image)?.name || "Picture" } : s))))));
 
   const about = make("div", { className: "about" }), note = (text, className = "") => about.append(make("p", { className }, ...[text].flat()));
@@ -519,43 +509,36 @@ function message(d) {
   if (change && compare) node.append(change.sides());
 
   const links = make("div", { className: "links" });
-  if (change) links.append(action("D", compare ? "Hide the earlier version" : "Compare with the earlier version", () => { compare = !compare; render(true); }, "text"));
+  if (change) links.append(action(compare ? "Hide the earlier version" : "Compare with the earlier version", () => { compare = !compare; render(true); }, "text"));
   if (d.group === "needs") {
     const alike = items.get("pending").filter((o) => o.to.id === d.to.id && !o.merged);
-    if (alike.length > 1 && !d.merged) links.append(action("M", `Combine the ${alike.length} for this chat`, (b) => during(b, "Combining…", async () => {
+    if (alike.length > 1 && !d.merged) links.append(action(`Combine the ${alike.length} for this chat`, (b) => during(b, "Combining…", async () => {
       const made = await call("/api/merge", { drafts: alike.map((o) => ({ id: o.id, rev: o.rev })) });
       choose(made.id);
       await refresh(true);
     }), "text"));
-    if (d.merged) links.append(action("U", "Separate them again", (b) => during(b, "Separating…", async () => { await call("/api/split", { id: d.id, rev: d.rev }); await refresh(true); }), "text"));
+    if (d.merged) links.append(action("Separate them again", (b) => during(b, "Separating…", async () => { await call("/api/split", { id: d.id, rev: d.rev }); await refresh(true); }), "text"));
   }
-  if (/^https:\/\//.test(d.threads[0].url || "")) key("T", "Open the thread", () => from.querySelector("a").click());
   if (links.childNodes.length) node.append(links);
   return node;
 }
 
-// What he can do about it. Typing feedback turns the main button into sending that feedback.
+// What he can do about it: send the message, or say what is wrong with it. While
+// there is feedback, the message cannot be sent, so what he typed is never lost
+// and never sends anything.
 function dock(d) {
-  if (d.question && d.group === "needs" && draft?.id !== d.id) return make("div", { className: "dock" }, answering(d));
-  if (d.decided || (draft?.id === d.id && draft.mode === "edit")) return "";
-  const reject = () => action("X", "Reject", begin(d, "reject"), "quiet");
-  if (draft?.id === d.id) return make("div", { className: "dock" }, box(d, { value: draft.text, label: "Why not? The thread is told. (optional)", go: "Reject", busyWith: "Rejecting…", optional: true, extra: [cancel()],
-    set: (v) => { draft.text = v; }, run: (note) => decide(d, "/api/reject", { note }, "Rejected. The thread is told.") }).node);
-  if (d.group === "held") {
-    const off = action("H", "Take off hold", (b) => hold(d, b, false), "primary");
-    return make("div", { className: "dock" }, make("div", { className: "box" }, d.until ? make("p", {}, make("strong", { textContent: d.question ? "On hold until " : "Can’t be sent until " }), d.until + ". New versions stay on hold too.") : make("p", { textContent: d.question ? "You put this aside." : "You put this aside. It can’t be sent until you take it off hold." }),
-      make("div", { className: "does" }, reject(), off)));
-  }
-  const needs = d.group === "needs", yes = needs && action("A", "Approve and send", (b) => approve(d, b), "primary");
-  const extra = needs ? [action("E", "Edit", begin(d, "edit"), "quiet"), action("H", "Hold", (b) => hold(d, b, true), "quiet"), reject()] : [reject()];
-  const b = box(d, { value: typed.get(d.id) || "", label: needs ? "Tell the thread what to change" : "Add to your feedback", go: "Send feedback", busyWith: "Sending…", optional: of(d).length > 0, extra,
-    set: (v) => { if (v.trim()) typed.set(d.id, v); else typed.delete(d.id); swap(); }, run: (text) => back(d, text, "Sent to the thread. The new version comes back here.") });
-  if (yes) b.send.after(yes);
-  const swap = () => { const has = said(d); b.send.hidden = !has; if (yes) yes.hidden = has; };
-  swap();
-  key("C", needs ? "Ask for changes" : "Add to your feedback", () => b.area.focus());
-  b.node.prepend(pinned(d));
-  return make("div", { className: "dock" }, needs ? ownership(d) : "", b.node);
+  if (d.decided) return "";
+  if (d.question && d.group === "needs") return make("div", { className: "dock" }, answering(d));
+  const share = action("Share feedback", (b) => during(b, "Sharing…", () => back(d, typed.get(d.id) || "", "Feedback sent, a new version is coming.")));
+  const go = d.group === "needs" ? action("Send message", (b) => approve(d, b)) : d.group === "held" ? action("Take off hold", (b) => release(d, b)) : null;
+  const b = box(d, { value: typed.get(d.id) || "", label: "Feedback", hint: d.group === "changing" ? "Add to your feedback" : "What should change, or “drop it”", first: share, second: go, now: () => {
+    const has = said(d);
+    share.disabled = !has;
+    if (go) { go.disabled = has; go.title = has ? "Share or clear your feedback first" : ""; }
+    return has || !go ? share : go;
+  } });
+  const why = d.group === "held" && make("p", { className: "until" }, d.until ? make("strong", { textContent: d.question ? "On hold until " : "Can’t be sent until " }) : "", d.until ? d.until + ". New versions stay on hold too." : "You put this aside.");
+  return make("div", { className: "dock" }, why || "", d.group === "needs" ? ownership(d) : "", b.node);
 }
 // Feedback with its comments. What he wrote is kept until it has arrived.
 async function back(d, text, done) {
@@ -570,8 +553,6 @@ async function back(d, text, done) {
 }
 async function decide(d, path, more, done) {
   await call(path, { id: d.id, rev: d.rev, ...more });
-  draft = null;
-  $("box")?.blur();
   next(d);
   await refresh(true);
   say(done, true);
@@ -595,17 +576,16 @@ function conversation(d) {
   return list;
 }
 
-const hold = (d, button, on) => during(button, on ? "Putting aside…" : "Taking back…", async () => {
-  await call("/api/hold", { id: d.id, rev: d.rev, hold: on });
-  if (on) next(d);
+const release = (d, button) => during(button, "Taking back…", async () => {
+  await call("/api/hold", { id: d.id, rev: d.rev, hold: false });
   await refresh(true);
-  say(on ? "On hold. The thread is told." : "Back in Pending.", true);
+  say("Back in Pending.", true);
 });
 
 // ---- the list ----
 
 const listed = (key) => items.get(key).filter((d) => !app || d.app === app);
-// Swiping and the arrow keys go through everything that is not decided, or through the settled ones.
+// Swiping and the shortcuts go through everything that is not decided, or through the settled ones.
 function order() {
   const d = find(chosen);
   return d?.decided ? items.get("settled") : OPEN.flatMap(listed);
@@ -613,7 +593,7 @@ function order() {
 const find = (id) => LISTS.flatMap((l) => items.get(l.key)).find((d) => d.id === id);
 
 function choose(id) {
-  if (id !== chosen) { draft = null; compare = false; }
+  if (id !== chosen) compare = false;
   chosen = id;
   history.replaceState(null, "", id ? "#" + id : location.pathname);
   document.body.classList.remove("listing");
@@ -664,7 +644,7 @@ function sidebar() {
     fold.ontoggle = () => { past = fold.open; };
     return fold;
   }));
-  const help = make("button", { type: "button", className: "quiet help" }, "Keyboard shortcuts", cap("?"));
+  const help = make("button", { type: "button", className: "quiet help" }, "Keyboard shortcuts", cap(chord("help")));
   help.onclick = shortcuts;
   $("side").append(help);
   $("side").scrollTop = at;
@@ -672,13 +652,13 @@ function sidebar() {
 
 let looked = ""; // the message whose conversation was asked for last
 let placed = ""; // the message on the page, so a redraw does not move it
+let read = { of: "", at: 0 }; // the version on the page, and since when
 function render(force) {
   const d = find(chosen);
   sidebar();
   const now = JSON.stringify([d, chosen]);
   if (!force && now === drawn) return; // never redrawn under his fingers
   drawn = now;
-  keys = new Map([["→", { label: "Next message (also J)", run: () => step(1) }], ["←", { label: "Previous message (also K)", run: () => step(-1) }], ["?", { label: "Show the shortcuts", run: shortcuts }]]);
   const need = items.get("pending").length;
   document.title = need ? `(${need}) Waiting for you` : "Waiting for you";
   if (!d) {
@@ -686,15 +666,16 @@ function render(force) {
     $("main").replaceChildren(make("div", { className: "top" }, everything()), make("div", { className: "blank" }, make("h1", { textContent: need ? "Choose one from the list" : "Nothing waits for you" }), make("p", { textContent: need ? "" : "New messages and questions show up here by themselves." })));
     return;
   }
-  const at = placed === d.id && $("log")?.scrollTop;
+  const at = placed === d.id && $("log")?.scrollTop, idle = [document.body, null].includes(document.activeElement) || document.activeElement.id === "box";
+  if (read.of !== d.id + d.rev) read = { of: d.id + d.rev, at: Date.now() };
   const node = d.question ? decision(d) : message(d), log = make("div", { id: "log" }, node);
   $("main").replaceChildren(header(d), log, dock(d));
   // A long one opens where it starts, with the last thing said above it.
   const start = node.querySelector(".bubble, .edit")?.offsetTop - log.offsetTop - Math.min(150, log.clientHeight / 4);
   log.scrollTop = at === false || at === undefined ? (d.question ? 0 : start) : at;
+  if (placed !== d.id || idle) ready();
   placed = d.id;
   highlight(d);
-  if (notable(d)) key("N", "Comment on the selected text", () => cite.click());
   if (!d.decided && looked !== d.id) { looked = d.id; call("/api/look", { id: d.id, rev: d.rev }).catch(() => {}); }
 }
 
@@ -707,7 +688,7 @@ function arrive(by) {
 let touch = null; // {x, y, by, card, dx}
 $("main").addEventListener("touchstart", (e) => {
   touch = null;
-  if (e.touches.length > 1 || draft || busy || visualViewport?.scale > 1.05 || !getSelection().isCollapsed || e.target.closest("select, textarea, video")) return;
+  if (e.touches.length > 1 || busy || visualViewport?.scale > 1.05 || !getSelection().isCollapsed || e.target.closest("select, textarea, video")) return;
   const { clientX: x, clientY: y } = e.touches[0];
   if (x < 24 || x > innerWidth - 24) return; // the browser's own back and forward
   touch = { x, y, card: $("message"), dx: 0 };
@@ -757,24 +738,26 @@ function header(d) {
     b.onclick = () => step(by);
     return b;
   };
-  const chat = d.chat && away("O", `Open in ${d.app}`, d.chat);
-  if (chat) chat.className = "quiet open-chat";
+  const chat = d.chat && make("a", { className: "quiet open-chat", href: d.chat, target: "_blank", rel: "noreferrer", textContent: `Open in ${d.app}` });
   return make("header", { className: "top" }, everything(), face(d), make("div", { className: "name" }, make("h1", { textContent: d.to.name }), recipients(d)), chat || "",
-    make("div", { className: "pager" }, make("span", { className: "place", textContent: `${among.indexOf(d) + 1} of ${among.length} ${own.name.toLowerCase()}` }), go("Previous message (←)", "M11 4 6 9l5 5", -1), go("Next message (→)", "m7 4 5 5-5 5", 1)));
+    make("div", { className: "pager" }, make("span", { className: "place", textContent: `${among.indexOf(d) + 1} of ${among.length} ${own.name.toLowerCase()}` }), go(`Previous message (${chord("previous")})`, "M11 4 6 9l5 5", -1), go(`Next message (${chord("next")})`, "m7 4 5 5-5 5", 1)));
 }
 
 function shortcuts() {
   const close = make("button", { type: "button", className: "primary", textContent: "Close" });
   dialog(make("dialog", { className: "keys" }, make("h2", { textContent: "Keyboard shortcuts" }),
-    make("dl", {}, ...[...keys].flatMap(([k, { label }]) => [make("dt", {}, cap(k)), make("dd", { textContent: label })])), close), close);
+    make("dl", {}, ...[["go", "The dark button: send the message, or share your feedback if you wrote some"], ["next", "Next message"], ["previous", "Previous message"], ["help", "Show the shortcuts"]].flatMap(([k, label]) => [make("dt", {}, cap(chord(k))), make("dd", { textContent: label })])), close), close);
 }
 
 addEventListener("keydown", (e) => {
-  if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || busy || $("app").hidden || draft || document.querySelector("dialog[open]")) return;
-  if (e.target.closest?.("textarea, select, input:not([type=checkbox])")) return;
-  const k = { ArrowRight: "→", ArrowLeft: "←", J: "→", K: "←" }[e.key.length > 1 ? e.key : e.key.toUpperCase()] || e.key.toUpperCase();
-  const found = keys.get(k);
-  if (found) { e.preventDefault(); found.run(); }
+  if (!held(e) || e.isComposing || $("app").hidden || document.querySelector("dialog[open]")) return;
+  const run = e.key === "Enter" && !e.shiftKey ? () => {
+    // A second press, or one meant for what stood here a moment ago, does nothing.
+    if (Date.now() - read.at > 700) document.querySelector(".dock .primary:not(:disabled)")?.click();
+  } : e.shiftKey && e.code === "Period" ? () => step(1) : e.shiftKey && e.code === "Comma" ? () => step(-1) : e.code === "Slash" && !e.shiftKey ? shortcuts : null;
+  if (!run) return;
+  e.preventDefault();
+  if (!e.repeat && !busy) run();
 });
 
 // ---- loading ----
@@ -791,7 +774,7 @@ const item = () => "item=" + encodeURIComponent(chosen);
 async function refresh(force) { take(await call("/api/drafts?" + item()), force); }
 function take(answer, force) {
   version = answer.version;
-  if (answer.instead && draft?.id !== chosen) { // it became part of a combined message
+  if (answer.instead) { // it became part of a combined message
     chosen = answer.instead;
     history.replaceState(null, "", "#" + chosen);
   }
@@ -811,9 +794,9 @@ function take(answer, force) {
     choose("");
   }
   if (!chosen) choose(listed("pending")[0]?.id || "");
-  if (!force && typing() && find(chosen)) sidebar(); else { if (draft && !find(draft.id)) draft = null; render(force); }
+  if (!force && typing() && find(chosen)) sidebar(); else render(force);
 }
-addEventListener("hashchange", () => { chosen = location.hash.slice(1); draft = null; if (!$("app").hidden) refresh(true).catch(() => {}); });
+addEventListener("hashchange", () => { chosen = location.hash.slice(1); if (!$("app").hidden) refresh(true).catch(() => {}); });
 
 // The server answers as soon as anything changes, so the page is never behind.
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));

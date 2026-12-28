@@ -720,7 +720,7 @@ func TestTheNoticeListsWhatWaitsAndStrikesWhatIsDone(t *testing.T) {
 	if len(w.lark.sent) != 1 || w.lark.sent[0].ChatID != mine {
 		t.Fatalf("%+v", w.lark.sent)
 	}
-	if c := w.lark.sent[0].Content; !strings.Contains(c, "/#"+d.ID) || !strings.Contains(c, "1 message waits for you") || strings.Contains(c, "~~") {
+	if c := w.lark.sent[0].Content; !strings.Contains(c, "/#"+d.ID) || !strings.Contains(c, "1 message is waiting for you") || strings.Contains(c, "~~") {
 		t.Fatal(c)
 	}
 	last := func() string { return w.lark.changed[len(w.lark.changed)-1] }
@@ -729,7 +729,7 @@ func TestTheNoticeListsWhatWaitsAndStrikesWhatIsDone(t *testing.T) {
 	w.lark.talk = []Said{{ID: "om_sent1"}, {ID: "om_x"}}
 	two := w.add("two")
 	step(noticeQuiet)
-	if len(w.lark.sent) != 1 || len(w.lark.changed) != 1 || !strings.HasPrefix(last(), "om_sent1 ") || !strings.Contains(last(), "/#"+two.ID) || !strings.Contains(last(), "2 messages wait for you") {
+	if len(w.lark.sent) != 1 || len(w.lark.changed) != 1 || !strings.HasPrefix(last(), "om_sent1 ") || !strings.Contains(last(), "/#"+two.ID) || !strings.Contains(last(), "2 messages are waiting for you") {
 		t.Fatal(w.lark.sent, w.lark.changed)
 	}
 	step(time.Hour)
@@ -740,7 +740,7 @@ func TestTheNoticeListsWhatWaitsAndStrikesWhatIsDone(t *testing.T) {
 	// Dealt with: struck through at once.
 	w.store.Withdraw(two.ID, "t3:one")
 	w.store.Remind()
-	if len(w.lark.changed) != 2 || strings.Count(last(), "~~") != 2 || !strings.Contains(last(), "withdrawn") || !strings.Contains(last(), "1 message waits for you") {
+	if len(w.lark.changed) != 2 || strings.Count(last(), "~~") != 2 || !strings.Contains(last(), "withdrawn") || !strings.Contains(last(), "1 message is waiting for you") {
 		t.Fatal(w.lark.changed)
 	}
 
@@ -759,7 +759,7 @@ func TestTheNoticeListsWhatWaitsAndStrikesWhatIsDone(t *testing.T) {
 	w.store.Withdraw(three.ID, "t3:one")
 	w.store.Ask(d.ID, d.Rev, "shorter")
 	step(time.Second)
-	if !strings.Contains(last(), "Nothing waiting") || !strings.Contains(last(), "back with the thread") {
+	if !strings.Contains(last(), "Nothing is waiting") || strings.Contains(last(), "~~") || strings.Contains(last(), "/#") {
 		t.Fatal(last())
 	}
 	w.lark.talk = []Said{{ID: "om_sent2"}}
@@ -778,6 +778,31 @@ func TestTheNoticeListsWhatWaitsAndStrikesWhatIsDone(t *testing.T) {
 	}
 	if len(w.lark.changed) != n+noticeTries || w.store.data.Notice != nil {
 		t.Fatal("kept trying", len(w.lark.changed)-n)
+	}
+}
+
+func TestTheNoticeSaysWhatEachMessageIs(t *testing.T) {
+	w := newWorld(t)
+	var ids []string
+	for i := range 7 {
+		d, err := w.store.Add(Request{Origin: w.session, To: group, Why: fmt.Sprintf("Number%d two three four five six seven eight nine ten eleven twelve thirteen", i), Text: fmt.Sprint(i)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, d.ID)
+		w.now = w.now.Add(time.Second)
+	}
+	w.store.data.Drafts[ids[6]].Due = w.now.Add(time.Hour)
+	w.store.data.Drafts[ids[1]].Reply = &Quote{From: "Bo"}
+	w.now = w.now.Add(noticeQuiet)
+	w.store.Remind()
+	c := w.lark.sent[0].Content
+	first, urgent := strings.Index(c, "/#"+ids[0]), strings.Index(c, "/#"+ids[6])
+	if urgent < 0 || first < urgent || strings.Contains(c, ids[4]) || !strings.Contains(c, "+2 more") || !strings.Contains(c, "7 messages are waiting") {
+		t.Fatal(c)
+	}
+	if !strings.Contains(c, "eleven twelve…") || strings.Contains(c, "thirteen") || !strings.Contains(c, "**Bo ") || !strings.Contains(c, "**Ann Lee ") {
+		t.Fatal(c)
 	}
 }
 
