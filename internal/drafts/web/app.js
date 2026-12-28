@@ -649,7 +649,7 @@ const emoji = (name) => EMOJI[name] || EMOJI[Object.keys(EMOJI).find((k) => k.to
 const opened = new Set(); // long messages he opened
 function once(d, m, first) {
   const long = m.text.length > (first ? 160 : 320) || m.text.split("\n").length > (first ? 2 : 6), open = opened.has(m.id), answers = m.id === d.parent;
-  const time = m.link ? make("a", { href: m.link, target: "_blank", rel: "noreferrer", title: "Open this message in Lark", textContent: clock(m.at) }) : clock(m.at);
+  const time = m.link ? make("a", { href: m.link, target: "_blank", rel: "noreferrer", title: `Open this message in ${d.app}`, textContent: clock(m.at) }) : clock(m.at);
   const text = m.pictures?.length ? m.text.replace(/\s*\[image\]\s*/g, "\n").trim() : m.text || "(no text)";
   const node = make("div", { className: [answers && "answered", first && "began"].filter(Boolean).join(" ") }, make("p", { className: "by" }, make("strong", { textContent: m.from }), ", ", time, answers ? make("em", { textContent: "Answering this" }) : ""),
     text ? make("p", { className: long && !open ? (first ? "short first" : "short") : "", textContent: text }) : "");
@@ -672,7 +672,7 @@ function conversation(d) {
   const gap = () => {
     if (hidden + older) list.append(make("p", { className: "gap" }, `${hidden + older} left out`,
       hidden ? action(older ? `Show ${hidden}` : "Show", () => { whole = d.id; render(true); }, "text") : "",
-      older && all[0].link ? make("a", { href: all[0].link, target: "_blank", rel: "noreferrer", textContent: "Open in Lark" }) : ""));
+      older && all[0].link ? make("a", { href: all[0].link, target: "_blank", rel: "noreferrer", textContent: `Open in ${d.app}` }) : ""));
     hidden = older = 0;
   };
   all.forEach((m, i) => {

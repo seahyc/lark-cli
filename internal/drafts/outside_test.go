@@ -290,3 +290,18 @@ func get(path string) *http.Request {
 	r.Header.Set("X-Page", pageVersion())
 	return r
 }
+
+func TestOnlyGmailLinksComeFromACourier(t *testing.T) {
+	w := newWorld(t)
+	at := there("Bo Tan (+66)")
+	gmail := "https://mail.google.com/mail/?authuser=o@example.com#all/1"
+	at.Said = []Said{{ID: "1", From: "Bo Tan", Link: gmail}, {ID: "2", From: "Bo Tan", Link: "https://example.com/"}, {ID: "3", From: "Bo Tan", Link: "javascript:alert(1)"}}
+	d, err := w.store.Add(Request{Origin: w.session, Text: "x", Why: "y", Outside: at})
+	if err != nil {
+		t.Fatal(err)
+	}
+	said, err := w.store.heardOf(d.ID)
+	if err != nil || len(said) != 3 || said[0].Link != gmail || said[1].Link+said[2].Link != "" {
+		t.Fatalf("%+v %v", said, err)
+	}
+}

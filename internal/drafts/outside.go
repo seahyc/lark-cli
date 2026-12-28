@@ -107,7 +107,9 @@ func (s *Store) hear(id string, said []Said, unread bool) {
 		said = said[len(said)-60:]
 	}
 	for i := range said {
-		said[i].Link, said[i].Pictures = "", nil
+		if said[i].Pictures = nil; !strings.HasPrefix(said[i].Link, "https://mail.google.com/mail/") {
+			said[i].Link = "" // the only other app with an address for a message
+		}
 	}
 	old := s.heard[id]
 	if unread && old != nil {
