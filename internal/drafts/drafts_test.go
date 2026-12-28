@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,23 +27,25 @@ const (
 	mine   = "oc_owner00000000000000"
 	person = "oc_person0000000000000"
 	ann    = "ou_ann"
+	cy     = "ou_cy"
 )
 
 // fakeLark records what was sent and answers as Lark would.
 type fakeLark struct {
-	sent     []Payload
-	keys     []string
-	recalled []string
-	fail     error
-	uploaded []string
-	changed  []string
-	frozen   error
-	videos   []string
-	upload   error
-	groups   map[string][]string // chat id to its people, all named "Bo Tan & Owner"
-	made     []Group
-	talk     []Said
-	deaf     error
+	sent       []Payload
+	keys       []string
+	recalled   []string
+	fail       error
+	uploaded   []string
+	changed    []string
+	frozen     error
+	videos     []string
+	upload     error
+	groups     map[string][]string // chat id to its people
+	groupNames map[string]string   // chat id to its name; empty means "Bo Tan & Owner"
+	made       []Group
+	talk       []Said
+	deaf       error
 }
 
 func (*fakeLark) AppID() string { return "cli_bot" }
@@ -53,7 +56,11 @@ func (f *fakeLark) Place(id string) (Place, map[string]string, error) {
 		for _, p := range people {
 			names[p] = p
 		}
-		return Place{ID: id, Name: "Bo Tan & Owner", Members: len(people), People: people}, names, nil
+		name := f.groupNames[id]
+		if name == "" {
+			name = "Bo Tan & Owner"
+		}
+		return Place{ID: id, Name: name, Members: len(people), People: people}, names, nil
 	}
 	switch id {
 	case group, other:
@@ -77,15 +84,22 @@ func (f *fakeLark) Picture(message, key string) ([]byte, error) {
 }
 
 func (*fakeLark) Person(id string) (string, error) {
-	if id == "ou_bo" {
+	switch id {
+	case "ou_bo":
 		return "Bo Tan", nil
+	case cy:
+		return "Cy Lin", nil
 	}
 	return "", errors.New("unknown")
 }
 
 func (f *fakeLark) Groups(name string) (ids []string, err error) {
 	for id := range f.groups {
-		if name == "Bo Tan & Owner" {
+		got := f.groupNames[id]
+		if got == "" {
+			got = "Bo Tan & Owner"
+		}
+		if name == got {
 			ids = append(ids, id)
 		}
 	}
@@ -96,6 +110,10 @@ func (f *fakeLark) CreateGroup(g Group, key string) (string, error) {
 	f.made = append(f.made, g)
 	id := fmt.Sprintf("oc_made0000000000000%d", len(f.made))
 	f.groups[id] = g.People
+	if f.groupNames == nil {
+		f.groupNames = map[string]string{}
+	}
+	f.groupNames[id] = g.Name
 	return id, nil
 }
 
@@ -1045,6 +1063,44 @@ func TestPrivateGroupIsMadeOnlyOnApproval(t *testing.T) {
 	}
 	if d := ask(); d.To.New || d.Payload.ChatID != chat || d.Payload.Group != nil {
 		t.Fatalf("%+v", d)
+	}
+}
+
+func TestMultiPersonPrivateGroupIsMadeOnlyOnApproval(t *testing.T) {
+	w := newWorld(t)
+	ask := func(to string) (*Draft, error) {
+		return w.store.Add(Request{Origin: w.session, To: to, Text: "@{ou_bo} @{ou_cy} hello", Why: "y"})
+	}
+	d, err := ask("ou_bo,ou_cy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.To.New || d.To.Name != "Bo Tan, Cy Lin & Owner" || d.To.Members != 3 ||
+		len(d.To.People) != 3 || d.Readable() != "@{Bo Tan} @{Cy Lin} hello" || len(w.lark.made) != 0 {
+		t.Fatalf("%+v readable=%q", d, d.Readable())
+	}
+	if d.Payload.Group == nil || !slices.Equal(d.Payload.Group.People, []string{"ou_owner", "ou_bo", cy}) {
+		t.Fatalf("group = %+v", d.Payload.Group)
+	}
+	if _, err := ask("ou_bo,ou_bo"); err == nil {
+		t.Fatal("one person twice should not make a multi-person group")
+	}
+	if _, err := ask("ou_bo,ou_owner"); err == nil {
+		t.Fatal("including the owner should fail")
+	}
+	w.signIn()
+	if _, got := w.approve(d, "t3:one"); got["state"] != Sent || len(w.lark.made) != 1 {
+		t.Fatal(got)
+	}
+	if g := w.lark.made[0]; g.Name != "Bo Tan, Cy Lin & Owner" || !slices.Equal(g.People, []string{"ou_owner", "ou_bo", cy}) {
+		t.Fatalf("made = %+v", g)
+	}
+	again, err := ask("ou_bo,ou_cy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.To.New || again.Payload.ChatID != w.lark.sent[0].ChatID || again.Payload.Group != nil {
+		t.Fatalf("second draft did not reuse the group: %+v", again)
 	}
 }
 

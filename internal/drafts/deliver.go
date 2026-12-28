@@ -197,6 +197,11 @@ func withMarks(text string, images int) string {
 // chat, or the chat. It only helps to tell messages apart, so it may be missing.
 func (s *Store) avatar(d *Draft, place Place, names map[string]string) string {
 	chat, person := d.Payload.ChatID, d.Person
+	if person == "" {
+		if targets := d.recipients(); len(targets) == 1 {
+			person = targets[0]
+		}
+	}
 	if person == "" && len(names) == 2 && names[s.cfg.OwnerID] != "" {
 		for id := range names {
 			if id != s.cfg.OwnerID {
@@ -244,31 +249,53 @@ func (s *Store) sweepImages() {
 }
 
 // destination says where a draft goes, as Lark describes it now. A draft for
-// one person goes to the private group with them, which may not exist yet.
+// one or more people goes to the private group with them, which may not exist yet.
 func (s *Store) destination(d *Draft) (Place, map[string]string, error) {
-	if d.Person != "" {
+	if targets := d.recipients(); len(targets) > 0 {
 		if s.cfg.OwnerID == "" || s.cfg.OwnerName == "" {
 			return Place{}, nil, problem(400, "This service is not set up for private groups. Give a chat id (oc_…).")
 		}
-		if d.Person == s.cfg.OwnerID {
+		if len(targets) == 1 && targets[0] == s.cfg.OwnerID {
 			return Place{}, nil, problem(400, "For the owner, use 'me'.")
 		}
 		if d.Payload.ParentID != "" {
 			return Place{}, nil, problem(400, "To reply to a message, give its chat id (oc_…).")
 		}
-		name, err := s.lark.Person(d.Person)
-		if err != nil {
-			return Place{}, nil, problem(400, "Lark does not say who that person is: %v", err)
+		names := map[string]string{s.cfg.OwnerID: s.cfg.OwnerName}
+		var peopleNames []string
+		for _, id := range targets {
+			if id == s.cfg.OwnerID {
+				return Place{}, nil, problem(400, "Do not include the owner in the list; they are added automatically.")
+			}
+			name, err := s.lark.Person(id)
+			if err != nil {
+				if len(targets) == 1 {
+					return Place{}, nil, problem(400, "Lark does not say who that person is: %v", err)
+				}
+				return Place{}, nil, problem(400, "Lark does not say who %s is: %v", id, err)
+			}
+			names[id] = name
+			peopleNames = append(peopleNames, name)
 		}
-		group := Group{Name: name + " & " + s.cfg.OwnerName, People: []string{s.cfg.OwnerID, d.Person}}
+		group := Group{
+			Name:   strings.Join(peopleNames, ", ") + " & " + s.cfg.OwnerName,
+			People: append([]string{s.cfg.OwnerID}, targets...),
+		}
+		var err error
 		d.Payload.ChatID, err = s.privateGroup(group)
 		if err != nil {
 			return Place{}, nil, problem(502, "Lark could not be asked for the private group: %v", err)
 		}
 		if d.Payload.ChatID == "" {
 			d.Payload.Group = &group
-			return Place{ID: d.Person, Name: group.Name, Members: 2, People: []string{name, s.cfg.OwnerName}, New: true},
-				map[string]string{d.Person: name, s.cfg.OwnerID: s.cfg.OwnerName}, nil
+			return Place{
+					ID:      groupCacheKey(targets),
+					Name:    group.Name,
+					Members: len(group.People),
+					People:  append(peopleNames, s.cfg.OwnerName),
+					New:     true,
+				},
+				names, nil
 		}
 		d.Payload.Group = nil
 	}
@@ -294,7 +321,7 @@ func (s *Store) privateGroup(g Group) (string, error) {
 		return true, nil
 	}
 	s.mu.Lock()
-	made := s.data.Groups[g.People[1]] // Lark's search may not know a new group yet
+	made := s.data.Groups[groupCacheKey(g.People[1:])] // Lark's search may not know a new group yet
 	s.mu.Unlock()
 	if made != "" {
 		if ok, err := fits(made); ok && err == nil {

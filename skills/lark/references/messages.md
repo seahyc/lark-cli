@@ -38,6 +38,7 @@ lark msg send --to oc_12345 --file ./demo.mp4 --cover ./poster.jpg
 lark draft add --to oc_12345 --why "One or two sentences for the owner: why this, why now." --text "..."
 lark draft add --to oc_12345 --parent-id om_abcdef --why "..." --text - < reply.md   # reply in the thread
 lark draft add --to ou_abc --image a.png --image b.png --why "..." --text "...{{image}}..."   # private group with one person
+lark draft add --to ou_aaa,ou_bbb,ou_ccc --why "..." --text "@{ou_aaa} @{ou_bbb} @{ou_ccc} hello"   # private group with several people
 lark draft show d-abc                                         # state, feedback, message id
 lark draft replace d-abc --changed "Shorter" --text "..."     # new version, with one line on what is new
 lark draft add --to oc_12345 --send-at 09:00 --why "..." --text "..."   # proposes when it goes out
@@ -50,8 +51,8 @@ approved, so never send it yourself as well. The outcome comes to the session th
 `changes wanted` means feedback: write a new version with `replace`; feedback is not an approval. `unsure` means
 Lark gave no clear answer: check the chat before writing it again. `--text` works as in `msg send`; files are not
 supported. Pictures and MP4 videos (`--image demo.mp4`, up to 30 MB) go at each `{{image}}`, or at the end; `replace` keeps them unless given new ones. `--to` with a
-person's open id is the private group of the owner, them and the bot; if there is none, approving makes it. `--to me` is
-the owner's own chat with the bot. `--by 16:00` (or `--by "2026-01-31 16:00"`) marks a real deadline and lists it
+person's open id is the private group of the owner, them and the bot; comma-separated open ids make a private group with
+those people; if there is none, approving makes it. `--to me` is the owner's own chat with the bot. `--by 16:00` (or `--by "2026-01-31 16:00"`) marks a real deadline and lists it
 first. `--why` is the line the owner sees in the list: start with what the message does. `on hold` means it
 must wait: leave it; only the owner takes it off hold. The page shows the conversation around the draft and stops an
 approval when someone wrote there since, so write a new version if a reply changes what the message should say. Give the owner the draft's `page` link instead of pasting the text.

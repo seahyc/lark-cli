@@ -127,7 +127,8 @@ type Draft struct {
 	Card     bool              `json:"card,omitempty"`
 	Payload  Payload           `json:"payload"`
 	Names    map[string]string `json:"names,omitempty"`  // open_id to name, for the mentions
-	Person   string            `json:"person,omitempty"` // open_id, when it goes to the private group with them
+	Person   string            `json:"person,omitempty"` // open_id, when it goes to the private group with one person (old drafts)
+	People   []string          `json:"people,omitempty"` // open_ids, when it goes to a private group with several people
 	Images   []Image           `json:"images,omitempty"` // in the order of the {{image}} marks in Text
 	To       Place             `json:"to"`
 	Reply    *Quote            `json:"reply,omitempty"`
@@ -382,12 +383,27 @@ func (s *Store) Add(r Request) (*Draft, error) {
 		r.To = s.cfg.OwnerChat
 	}
 	person := ""
+	var people []string
 	if r.Outside != nil {
 		r.Card, r.To = false, r.Outside.Chat
 	} else if personID.MatchString(r.To) {
 		person, r.To = r.To, ""
+	} else if strings.Contains(r.To, ",") {
+		for _, id := range strings.Split(r.To, ",") {
+			id = strings.TrimSpace(id)
+			if !personID.MatchString(id) {
+				return nil, problem(400, "Each person must be an open id (ou_…): %q", id)
+			}
+			if !slices.Contains(people, id) {
+				people = append(people, id)
+			}
+		}
+		if len(people) < 2 {
+			return nil, problem(400, "Give at least two different people's open ids (ou_…), separated by commas.")
+		}
+		r.To = ""
 	} else if !chatID.MatchString(r.To) {
-		return nil, problem(400, "Give a chat id (oc_…), or a person's open id (ou_…) for the private group with them.")
+		return nil, problem(400, "Give a chat id (oc_…), a person's open id (ou_…) for the private group with them, or several open ids separated by commas for a group with them.")
 	}
 	if err := s.checkAt(r.SendAt); err != nil {
 		return nil, err
@@ -396,7 +412,7 @@ func (s *Store) Add(r Request) (*Draft, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &Draft{ID: newID(), Rev: 1, State: Waiting, Origins: []Origin{r.Origin}, Why: r.Why, Card: r.Card, Person: person, Images: images, Linked: r.Linked, Due: r.Due, SendAt: r.SendAt, Created: s.now(), Updated: s.now(), Expires: s.now().Add(Lifetime)}
+	d := &Draft{ID: newID(), Rev: 1, State: Waiting, Origins: []Origin{r.Origin}, Why: r.Why, Card: r.Card, Person: person, People: people, Images: images, Linked: r.Linked, Due: r.Due, SendAt: r.SendAt, Created: s.now(), Updated: s.now(), Expires: s.now().Add(Lifetime)}
 	d.Payload = Payload{AppID: s.lark.AppID(), ChatID: r.To, ParentID: r.ParentID}
 	var err2 error
 	if r.Outside != nil {
@@ -522,6 +538,22 @@ func shorten(text string, n int) string {
 		return string(r[:n]) + "…"
 	}
 	return string(r)
+}
+
+// recipients are the other people in a private group the draft will create.
+// Person keeps old one-person drafts readable; new drafts use People.
+func (d *Draft) recipients() []string {
+	if len(d.People) > 0 {
+		return d.People
+	}
+	if d.Person != "" {
+		return []string{d.Person}
+	}
+	return nil
+}
+
+func groupCacheKey(people []string) string {
+	return strings.Join(people, ",")
 }
 
 // Readable is text with the mentions by name, as the owner edits it. A name
@@ -754,7 +786,7 @@ func (s *Store) Merge(picks []Pick) (*Draft, error) {
 		s.mu.Unlock()
 		return nil, err
 	}
-	m := &Draft{ID: newID(), Rev: 1, State: Waiting, Payload: from[0].Payload, Person: from[0].Person, Created: s.now(), Updated: s.now(), Expires: from[0].Expires}
+	m := &Draft{ID: newID(), Rev: 1, State: Waiting, Payload: from[0].Payload, Person: from[0].Person, People: slices.Clone(from[0].People), Created: s.now(), Updated: s.now(), Expires: from[0].Expires}
 	var texts, whys []string
 	for _, d := range from {
 		if d.Payload.ParentID != m.Payload.ParentID {
@@ -1041,7 +1073,7 @@ func (s *Store) post(d, approved *Draft, later bool) (*Draft, error) {
 		if s.data.Groups == nil {
 			s.data.Groups = map[string]string{}
 		}
-		s.data.Groups[d.Person] = chat
+		s.data.Groups[groupCacheKey(d.recipients())] = chat
 	}
 	switch {
 	case err == nil:
