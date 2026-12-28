@@ -339,7 +339,7 @@ function recipients(d) {
 function landing(d) {
   if (d.question || d.vault || d.outside) return [];
   const line = (...parts) => make("p", { className: "lands" }, ...parts), out = [];
-  const words = (m) => { const all = [...(m.text || "a picture").replace(/\s+/g, " ").trim()]; return `“${all.slice(0, 60).join("")}${all.length > 60 ? "…" : ""}”`; };
+  const words = (m) => { const all = [...(m.text || "a picture").replace(/\s+/g, " ").trim()]; return `“${all.slice(0, 52).join("")}${all.length > 52 ? "…" : ""}”`; };
   const opens = (m) => (m.link ? make("a", { href: m.link, target: "_blank", rel: "noreferrer", title: `Open it in ${d.app}` }, words(m), outside()) : words(m));
   if (d.lost) out.push(make("p", { className: "lands wait", textContent: `Lark can’t confirm this chat just now. Its name and people are from ${clock(d.updated)}.` }));
   if (!d.parent && !d.reply) return [...out, line(make("strong", { textContent: "New post" }), d.to.direct || d.to.new ? "" : ", not in a thread")];
