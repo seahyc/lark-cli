@@ -55,6 +55,8 @@ the owner's own chat with the bot. `--by 16:00` (or `--by "2026-01-31 16:00"`) m
 first. `--why` is the line the owner sees in the list: start with what the message does. `on hold` means it
 must wait: leave it; only the owner takes it off hold. The page shows the conversation around the draft and stops an
 approval when someone wrote there since, so write a new version if a reply changes what the message should say. Give the owner the draft's `page` link instead of pasting the text.
+For a Lark message, "Let this thread answer the replies" is ticked on the page from the start and approved with the message, on
+this topic and for facts and status only. The owner may untick it; his choice stays for later versions. The outcome says who answers.
 `--send-at 09:00` (or `"2026-01-31 09:00"`) proposes a time, for example the start of their working day; the owner approves text
 and time together, or picks another time. Then the state is `scheduled`: it goes out by itself, and only its text may still
 change, which needs a new approval. If anyone writes in that conversation first, the owner and Chris included, or it would
