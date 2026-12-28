@@ -225,3 +225,32 @@ func TestALinkKeepsWorkingAfterItsItemIsSettled(t *testing.T) {
 		t.Fatal("something was found for an unknown link")
 	}
 }
+
+func TestCommentsReachTheThreadWithWhatTheyAreAbout(t *testing.T) {
+	w := newWorld(t)
+	w.signIn()
+	d := w.add("It moves on Thursday.")
+	w.store.data.Drafts[d.ID].Images = []Image{{SHA: "abc", Name: "page.png"}}
+	send := func(notes ...Note) int {
+		return w.post("/api/feedback", map[string]any{"id": d.ID, "rev": d.Rev, "text": "Shorter please.", "notes": notes}, nil)
+	}
+	for _, bad := range []Note{{Quote: "Thursday"}, {Comment: "about nothing"}, {Image: "zzz", Comment: "x"}} {
+		if code := send(bad); code != 400 {
+			t.Fatalf("%+v got %d", bad, code)
+		}
+	}
+	if code := send(Note{Quote: "on\n Thursday", Comment: "which one?"}, Note{Image: "abc", Area: &Area{10, 20, 300, 40}, Comment: "blur this"}); code != 200 {
+		t.Fatal(code)
+	}
+	want := "On “on Thursday”:\nwhich one?\n\nOn picture 1, page.png (the area 300×40 pixels, from x 10, y 20):\nblur this\n\nShorter please."
+	if e := w.events("t3:"); len(e) != 1 || e[0].Note != want {
+		t.Fatalf("%q", e[0].Note)
+	}
+	q := w.question()
+	if code := w.post("/api/answer", map[string]any{"id": q.ID, "rev": q.Rev, "choice": 1, "notes": []Note{{Quote: "at 22:00", Comment: "23:00 is better"}}}, nil); code != 200 {
+		t.Fatal(code)
+	}
+	if a := w.store.data.Drafts[q.ID].Answer; a.Words != "On “at 22:00”:\n23:00 is better" {
+		t.Fatalf("%q", a.Words)
+	}
+}

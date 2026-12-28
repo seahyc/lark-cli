@@ -120,16 +120,26 @@ func (p *Page) Handler() http.Handler {
 	})
 	handle(p, mux, "POST /api/feedback", func(q struct {
 		Pick
-		Text string `json:"text"`
+		Text  string `json:"text"`
+		Notes []Note `json:"notes"`
 	}) (any, error) {
-		return ok, p.store.Ask(q.ID, q.Rev, q.Text)
+		text, err := p.store.Annotated(q.ID, q.Text, q.Notes)
+		if err != nil {
+			return nil, err
+		}
+		return ok, p.store.Ask(q.ID, q.Rev, text)
 	})
 	handle(p, mux, "POST /api/answer", func(q struct {
 		Pick
 		Choice int    `json:"choice"`
 		Words  string `json:"words"`
+		Notes  []Note `json:"notes"`
 	}) (any, error) {
-		return ok, p.store.Answer(q.ID, q.Rev, q.Choice, q.Words)
+		words, err := p.store.Annotated(q.ID, q.Words, q.Notes)
+		if err != nil {
+			return nil, err
+		}
+		return ok, p.store.Answer(q.ID, q.Rev, q.Choice, words)
 	})
 	handle(p, mux, "POST /api/merge", func(q struct {
 		Drafts []Pick `json:"drafts"`

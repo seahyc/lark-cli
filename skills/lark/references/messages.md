@@ -53,6 +53,22 @@ the owner's own chat with the bot. `--by 16:00` (or `--by "2026-01-31 16:00"`) m
 first. `--why` is the line the owner sees in the list: start with what the message does. `on hold` means it
 must wait: leave it; only the owner takes it off hold. The page shows the conversation around the draft and stops an
 approval when someone wrote there since, so write a new version if a reply changes what the message should say. Give the owner the draft's `page` link instead of pasting the text.
+Feedback may hold comments on passages: each is `On “passage”:` or `On picture 1, name (the area …):`, then the comment.
+Answer all of them in the new version.
+
+**Ask the owner to decide something**, on the same page:
+```bash
+lark draft ask --title "Rotate the reporting key tonight?" --context "..." --risks "..." --effects "..." \
+  --trade-offs "..." --choice "Tonight: 22:00, about ten minutes" --choice "Monday: 10:00, with the team" \
+  --recommend 1 --because "..."                                # every part is required; two to four choices
+lark draft ask --replaces d-abc --changed "Costs added" ...    # he asked something back: a new version
+lark draft answer d-abc --choice 1 --quote "yes, tonight"      # he answered in the conversation instead
+```
+He decides from this alone, so put in what he needs: links as `[text](https://...)`, `**bold**` and `- ` lists work, and
+`\n` starts a new line. The outcome comes to the session that asked: end the turn, don't poll. An answer covers only the
+choice as written, and only once. When he answers in words, record it at once with `answer`: quote his exact words
+(`--thread <id>` or `--message <id>` when he said it elsewhere). It is refused unless he typed that message himself,
+after the question. What needs agent-vault still needs its own approval there: put that link in the context.
 
 **Read / search / forward:**
 ```bash
