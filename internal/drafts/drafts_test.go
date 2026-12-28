@@ -810,6 +810,15 @@ func TestTheNoticeSaysWhatEachMessageIs(t *testing.T) {
 	}
 }
 
+func TestTheNoticeNamesTheOtherPerson(t *testing.T) {
+	for _, people := range [][]string{{"Owner Tan", "Ann Lee"}, {"Ann Lee", "Owner"}} {
+		d := &Draft{To: Place{Name: "Ann Lee & Owner", Members: 2, People: people}}
+		if got := d.whom("Owner"); got != "Ann Lee (your group)" {
+			t.Fatal(got)
+		}
+	}
+}
+
 func TestTheNoticeShowsNamesAsTheyAre(t *testing.T) {
 	if got := cardText("a [b](https://evil) *c*\nd"); strings.ContainsAny(got, "[]()*\n") {
 		t.Fatal(got)
