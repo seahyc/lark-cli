@@ -37,7 +37,7 @@ Everything goes through the `lark` CLI. Find the area below, read its reference,
 | bitable | Full CRUD over Lark Bitable (multi-dimensional databases) - create Bitables, manage tables/fields, read/write/search records, batch operations, and fill/submit Base forms (form views, e.g. request forms whose cards a bot posts "From Form") with dry-run | [references/bitable.md](references/bitable.md) |
 | calendar | Manage Lark calendar - view schedule, create/update/delete events, check availability, find meeting slots, RSVP to invitations | [references/calendar.md](references/calendar.md) |
 | contacts | Look up employee information via Lark - find colleagues by ID, list department members, search users by name, search departments | [references/contacts.md](references/contacts.md) |
-| docs | Read and write Lark documents - get content as markdown or blocks, create new documents, append content (text, headings, lists, code), download images, list folders | [references/docs.md](references/docs.md) |
+| docs | Read and write Lark documents - get content as markdown or blocks, create new documents, append content (text, headings, lists, code), download images, list folders, read comments, comment on a paragraph and reply | [references/docs.md](references/docs.md) |
 | email | Read, search, send, reply, schedule, and manage emails from Lark Mail via IMAP/SMTP and the native Lark Mail API | [references/email.md](references/email.md) |
 | events | Subscribe to real-time Lark events (messages, reactions, calendar, etc.) via long-polling, streamed as NDJSON | [references/events.md](references/events.md) |
 | meetings | Search Lark video meetings and fetch their notes, transcripts, and recording info | [references/meetings.md](references/meetings.md) |

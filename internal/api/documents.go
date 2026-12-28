@@ -18,10 +18,15 @@ import (
 // GetDocument retrieves document metadata
 // documentID: the document ID (token from document URL)
 func (c *Client) GetDocument(documentID string) (*Document, error) {
+	return c.GetDocumentAs(true, documentID)
+}
+
+// GetDocumentAs is GetDocument as the user, or as the bot when asUser is false.
+func (c *Client) GetDocumentAs(asUser bool, documentID string) (*Document, error) {
 	path := fmt.Sprintf("/docx/v1/documents/%s", url.PathEscape(documentID))
 
 	var resp DocumentResponse
-	if err := c.Get(path, &resp); err != nil {
+	if err := c.requestAs(asUser, http.MethodGet, path, nil, &resp); err != nil {
 		return nil, err
 	}
 
@@ -53,6 +58,11 @@ func (c *Client) GetDocumentContent(documentID string) (string, error) {
 // GetDocumentBlocks retrieves all blocks in a document with pagination
 // documentID: the document ID (token from document URL)
 func (c *Client) GetDocumentBlocks(documentID string) ([]DocumentBlock, error) {
+	return c.GetDocumentBlocksAs(true, documentID)
+}
+
+// GetDocumentBlocksAs is GetDocumentBlocks as the user, or as the bot when asUser is false.
+func (c *Client) GetDocumentBlocksAs(asUser bool, documentID string) ([]DocumentBlock, error) {
 	return PaginateWith(func(pageToken string) ([]DocumentBlock, bool, string, error) {
 		path := fmt.Sprintf("/docx/v1/documents/%s/blocks?page_size=500",
 			url.PathEscape(documentID))
@@ -61,7 +71,7 @@ func (c *Client) GetDocumentBlocks(documentID string) ([]DocumentBlock, error) {
 		}
 
 		var resp DocumentBlocksResponse
-		if err := c.Get(path, &resp); err != nil {
+		if err := c.requestAs(asUser, http.MethodGet, path, nil, &resp); err != nil {
 			return nil, false, "", err
 		}
 		if err := resp.Err(); err != nil {
@@ -179,6 +189,11 @@ func (c *Client) ListFolderItems(folderToken string, pageSize int, pageToken str
 // fileToken: the document token (same as document ID)
 // fileType: document type (e.g., "docx", "doc", "sheet")
 func (c *Client) GetDocumentComments(fileToken, fileType string) ([]DocumentComment, error) {
+	return c.GetDocumentCommentsAs(true, fileToken, fileType)
+}
+
+// GetDocumentCommentsAs is GetDocumentComments as the user, or as the bot when asUser is false.
+func (c *Client) GetDocumentCommentsAs(asUser bool, fileToken, fileType string) ([]DocumentComment, error) {
 	return PaginateWith(func(pageToken string) ([]DocumentComment, bool, string, error) {
 		path := fmt.Sprintf("/drive/v1/files/%s/comments?file_type=%s&page_size=100",
 			url.PathEscape(fileToken), url.QueryEscape(fileType))
@@ -187,7 +202,7 @@ func (c *Client) GetDocumentComments(fileToken, fileType string) ([]DocumentComm
 		}
 
 		var resp DocumentCommentsResponse
-		if err := c.Get(path, &resp); err != nil {
+		if err := c.requestAs(asUser, http.MethodGet, path, nil, &resp); err != nil {
 			return nil, false, "", err
 		}
 		if err := resp.Err(); err != nil {

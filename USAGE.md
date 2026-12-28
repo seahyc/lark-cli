@@ -904,6 +904,17 @@ Fields:
 - `is_solved`: whether the comment thread has been resolved
 - `quote`: the text from the document that was highlighted when commenting (for inline comments)
 
+#### Add a Document Comment or Reply
+
+```bash
+./lark doc comment add <document-id> --at "text in the paragraph" --text "@{Display Name} please check https://..." --dry-run
+./lark doc comment add <document-id> --block <block-id> --text "..."
+./lark doc comment add <document-id> --text "On the whole document"
+./lark doc comment reply <document-id> <comment-id> --text "Done" --as user
+```
+
+Posts as the app bot unless `--as user` is given. `--at` must match exactly one paragraph; otherwise the candidates are listed and nothing is posted. See `skills/lark/references/docs.md` for mentions, links and limits.
+
 #### Efficient Extraction with jq and grep
 
 For large documents, use `jq` and `grep` to extract specific information:

@@ -48,6 +48,11 @@ func parseDocRef(arg string) (docRef, error) {
 // resolveDocArg turns a doc argument into a docx document ID (resolving wiki
 // nodes) and returns any comment_id carried by the URL.
 func resolveDocArg(client *api.Client, arg string) (string, string, error) {
+	return resolveDocArgAs(client, true, arg)
+}
+
+// resolveDocArgAs is resolveDocArg as the user, or as the bot when asUser is false.
+func resolveDocArgAs(client *api.Client, asUser bool, arg string) (string, string, error) {
 	ref, err := parseDocRef(arg)
 	if err != nil {
 		return "", "", err
@@ -55,7 +60,7 @@ func resolveDocArg(client *api.Client, arg string) (string, string, error) {
 	if !ref.Wiki {
 		return ref.Token, ref.CommentID, nil
 	}
-	node, err := client.GetWikiNode(ref.Token)
+	node, err := client.GetWikiNodeAs(asUser, ref.Token)
 	if err != nil {
 		return "", "", fmt.Errorf("resolve wiki node %s: %w", ref.Token, err)
 	}

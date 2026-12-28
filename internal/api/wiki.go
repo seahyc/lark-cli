@@ -2,17 +2,23 @@ package api
 
 import (
 	"fmt"
+	"net/http"
 	"net/url"
 )
 
 // GetWikiNode retrieves wiki node information
 // nodeToken: the wiki node token from the wiki URL
 func (c *Client) GetWikiNode(nodeToken string) (*WikiNode, error) {
+	return c.GetWikiNodeAs(true, nodeToken)
+}
+
+// GetWikiNodeAs is GetWikiNode as the user, or as the bot when asUser is false.
+func (c *Client) GetWikiNodeAs(asUser bool, nodeToken string) (*WikiNode, error) {
 	path := fmt.Sprintf("/wiki/v2/spaces/get_node?token=%s",
 		url.QueryEscape(nodeToken))
 
 	var resp WikiNodeResponse
-	if err := c.Get(path, &resp); err != nil {
+	if err := c.requestAs(asUser, http.MethodGet, path, nil, &resp); err != nil {
 		return nil, err
 	}
 
