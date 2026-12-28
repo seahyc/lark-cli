@@ -69,7 +69,8 @@ He decides from this alone, so put in what he needs: links as `[text](https://..
 `\n` starts a new line. The outcome comes to the session that asked: end the turn, don't poll. An answer covers only the
 choice as written, and only once. When he answers in words, record it at once with `answer`: quote his exact words
 (`--thread <id>` or `--message <id>` when he said it elsewhere). It is refused unless he typed that message himself,
-after the question. What needs agent-vault still needs its own approval there: put that link in the context.
+after the question. A tool that acts on the answer names what it is for with `--about` and reads `lark draft show <id>`:
+`state`, `origin`, `question.about` and `answer` (choice, words, by, at, how, said). What needs agent-vault still needs its own approval there: put that link in the context.
 
 **Read / search / forward:**
 ```bash
