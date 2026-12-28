@@ -206,6 +206,7 @@ var draftAddCmd = &cobra.Command{
 	Example: `  lark draft add --to oc_xxx --why "They asked when the job moves." --text "It moves on **Thursday**."
   lark draft add --to oc_xxx --parent-id om_xxx --why "Answers their question." --text - < reply.md
   lark draft add --to ou_xxx --image page.png --why "Shows the error." --text "This is what they see:\n{{image}}\nOK to fix?"
+  lark draft add --to ou_aaa,ou_bbb,ou_ccc --why "One note for the group." --text "@{ou_aaa} @{ou_bbb} @{ou_ccc} hello"
   lark draft add --to me --why "A test." --text "Hello"`,
 	Args: cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
@@ -837,7 +838,7 @@ func init() {
 	draftAnswerCmd.Flags().StringVar(&draftMessageID, "message", "", "Id of his message, when it is not in this session")
 	draftAnswerCmd.Flags().StringVar(&draftThread, "thread", "", "Session he said it in, when it is not this one")
 	draftAnswerCmd.MarkFlagRequired("quote")
-	draftAddCmd.Flags().StringVar(&draftTo, "to", "", "Chat id (oc_…) of a group the bot is in; a person's open id (ou_…) for the private group of the owner, them and the bot, made on approval if there is none; or 'me' for the owner's own chat with the bot (required)")
+	draftAddCmd.Flags().StringVar(&draftTo, "to", "", "Chat id (oc_…) of a group the bot is in; a person's open id (ou_…) or comma-separated open ids for the private group of the owner, them and the bot, made on approval if there is none; or 'me' for the owner's own chat with the bot (required)")
 	draftAddCmd.Flags().StringVar(&draftApp, "app", "", "Send it as the owner in another app, for example whatsapp, telegram or gmail; the courier of this machine knows which. --to is then that app's chat id, or email addresses with commas between")
 	draftAddCmd.Flags().StringVar(&draftParent, "parent-id", "", "Message to reply to, in its thread")
 	for _, c := range []*cobra.Command{draftAddCmd, draftReplaceCmd} {
