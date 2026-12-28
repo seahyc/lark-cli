@@ -1,9 +1,11 @@
 package drafts
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -37,6 +39,7 @@ type Page struct {
 	store     *Store
 	cfg       *Config
 	host      string
+	version   string // of the page's files; a tab that has older ones may show a message incompletely
 	mu        sync.Mutex
 	sessions  map[[32]byte]time.Time
 	logins    map[string]approvalTicket // anyone may ask to sign in, so these are apart
@@ -51,12 +54,14 @@ func NewPage(s *Store) *Page {
 
 func (p *Page) Handler() http.Handler {
 	mux := http.NewServeMux()
+	p.version = pageVersion()
 	for path, name := range map[string]string{"/{$}": "index.html", "/app.js": "app.js", "/app.css": "app.css", "/icon.svg": "icon.svg"} {
 		kind := map[string]string{"html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml"}[name[strings.LastIndex(name, ".")+1:]]
 		body, err := assets.ReadFile("web/" + name)
 		if err != nil {
 			panic(err)
 		}
+		body = bytes.ReplaceAll(body, []byte("PAGE_VERSION"), []byte(p.version))
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", kind+"; charset=utf-8")
 			w.Write(body)
@@ -129,9 +134,23 @@ func (p *Page) Handler() http.Handler {
 			answer(w, nil, problem(403, "That request did not come from this page."))
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/api/images/") && r.Header.Get("X-Page") != p.version {
+			answer(w, nil, problem(http.StatusPreconditionFailed, "This page was updated. Close it and open it again."))
+			return
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
 		mux.ServeHTTP(w, r)
 	})
+}
+
+func pageVersion() string {
+	h := sha256.New()
+	files, _ := assets.ReadDir("web")
+	for _, f := range files {
+		body, _ := assets.ReadFile("web/" + f.Name())
+		h.Write(body)
+	}
+	return hex.EncodeToString(h.Sum(nil)[:8])
 }
 
 var ok = map[string]bool{"ok": true}

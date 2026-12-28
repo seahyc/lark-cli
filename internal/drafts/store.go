@@ -444,7 +444,7 @@ func shorten(text string, n int) string {
 // Readable is text with the mentions by name, as the owner edits it. A name
 // two mentioned people share stays an id.
 func (d *Draft) Readable() string {
-	return mention.ReplaceAllStringFunc(d.Text, func(m string) string {
+	return mention.ReplaceAllStringFunc(byName(d.Text), func(m string) string {
 		id := m[2 : len(m)-1]
 		name, same := d.Names[id], 0
 		for _, other := range d.Names {
@@ -535,6 +535,8 @@ func (s *Store) Replace(id, origin, text, why string, images []Image) (*Draft, e
 		edited := d.Edited
 		if len(images) > 0 {
 			d.Images = images
+		} else if named, kept := fromNames(text, d.Images); len(kept) > 0 {
+			text, d.Images = named, kept
 		}
 		if why != "" {
 			d.Why = why
@@ -590,6 +592,7 @@ func (s *Store) dissolve(id, origin string) error {
 func (s *Store) Edit(id string, rev int, text string) (*Draft, error) {
 	return s.change(id, rev, waitingOnly, func(d *Draft) error {
 		d.Edited = true
+		text, d.Images = fromNames(text, d.Images)
 		return s.compose(d, text)
 	})
 }

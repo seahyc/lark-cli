@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -18,7 +19,8 @@ const (
 	maxImage  = 10 << 20 // Lark's own limit
 	maxImages = 9
 	imageMark = "{{image}}"
-	imageRef  = "sha256:" // stands where Lark's image key goes until the picture is uploaded
+	pictureAt = "[Picture %d]" // how people see a mark
+	imageRef  = "sha256:"      // stands where Lark's image key goes until the picture is uploaded
 )
 
 // Image is a picture in a draft. The approval covers it through its hash.
@@ -99,6 +101,33 @@ func imageRefs(images []Image) (refs []string) {
 		refs = append(refs, imageRef+i.SHA)
 	}
 	return refs
+}
+
+var picture = regexp.MustCompile(`\[Picture (\d+)\]`)
+
+// byName writes each {{image}} as people see it: [Picture 1], [Picture 2].
+func byName(text string) string {
+	for n := 1; strings.Contains(text, imageMark); n++ {
+		text = strings.Replace(text, imageMark, fmt.Sprintf(pictureAt, n), 1)
+	}
+	return text
+}
+
+// fromNames undoes byName after an edit. Moving [Picture 2] moves that picture,
+// and taking it out drops it. A number no picture has is just text.
+func fromNames(text string, images []Image) (string, []Image) {
+	var kept []Image
+	seen := map[int]bool{}
+	text = picture.ReplaceAllStringFunc(text, func(m string) string {
+		n, _ := strconv.Atoi(picture.FindStringSubmatch(m)[1])
+		if n < 1 || n > len(images) || seen[n] {
+			return m
+		}
+		seen[n] = true
+		kept = append(kept, images[n-1])
+		return imageMark
+	})
+	return text, kept
 }
 
 // withMarks puts pictures the text does not place at its end.

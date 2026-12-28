@@ -8,6 +8,7 @@ const make = (tag, props = {}, ...children) => {
 const bytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 const text64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
+const VERSION = "PAGE_VERSION";
 let drafts = [];
 let open = null; // {id, mode: "edit" | "feedback" | "reject", text}: the card being worked on keeps what was typed
 const own = new Map(); // draft id -> the thread that may handle the replies ("" for Chris)
@@ -15,10 +16,16 @@ let shown = "";
 let wanted = location.hash.slice(1); // the draft this address is for
 
 async function call(path, body) {
-  const response = await fetch(path, body === undefined ? {} : {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  const response = await fetch(path, body === undefined ? { headers: { "X-Page": VERSION } } : {
+    method: "POST", headers: { "Content-Type": "application/json", "X-Page": VERSION }, body: JSON.stringify(body),
   });
   const answer = await response.json().catch(() => ({}));
+  // An older page may not show everything a message has, so it is never left open.
+  if (response.status === 412 && !open?.text && Date.now() - (sessionStorage.reloaded || 0) > 10000) {
+    sessionStorage.reloaded = Date.now();
+    location.reload();
+    await new Promise(() => {});
+  }
   if (response.status === 401) { gate(); throw new Error(answer.error || "Sign in again."); }
   if (!response.ok) throw new Error(answer.error || "The server did not answer. Try again.");
   return answer;
@@ -71,8 +78,13 @@ const when = (iso) => new Date(iso).toLocaleString([], { weekday: "short", hour:
 
 function segment(s) {
   if (s.image) {
-    const picture = make("img", { src: "/api/images/" + s.image, alt: s.name, loading: "lazy" });
-    return make("a", { className: "picture", href: picture.src, target: "_blank", rel: "noreferrer" }, picture);
+    const picture = make("img", { src: "/api/images/" + s.image, alt: s.name });
+    const node = make("button", { type: "button", className: "picture" }, picture, make("small", { textContent: `${s.name} · tap to enlarge` }));
+    node.onclick = () => enlarge(picture);
+    picture.onerror = () => {
+      node.replaceWith(make("span", { className: "warn", textContent: `${s.name} could not be shown. Reload the page before you approve this.` }));
+    };
+    return node;
   }
   if (s.at) return make("span", { className: "at", textContent: "@" + s.at });
   if (s.href) {
@@ -85,6 +97,18 @@ function segment(s) {
   if (s.italic) node = make("em", {}, node);
   if (s.bold) node = make("strong", {}, node);
   return node;
+}
+
+// A picture over the whole screen: high enough to read, moved by scrolling. A tap on it shows all of it, or its real size.
+function enlarge(picture) {
+  const big = make("img", { src: picture.src, alt: picture.alt });
+  const close = make("button", { type: "button", className: "primary", textContent: "Close" });
+  const box = make("dialog", { className: "viewer" }, make("div", { className: "scroll" }, big), close);
+  big.onclick = () => box.classList.toggle("whole");
+  close.onclick = () => box.close();
+  box.onclose = () => box.remove();
+  document.body.append(box);
+  box.showModal();
 }
 
 function threadLink(t) {
@@ -148,7 +172,7 @@ function ownership(d) {
 
 const modes = {
   edit: { path: "/api/edit", field: "text", label: "Message", go: "Save and preview", busy: "Saving…",
-    hint: "You can use **bold**, [text](link) and @{Full Name}. Each {{image}} is a picture. Nothing is sent until you approve." },
+    hint: "You can use **bold**, [text](link) and @{Full Name}. Move [Picture 1] to move that picture, or delete it to leave it out. Nothing is sent until you approve." },
   feedback: { path: "/api/feedback", field: "text", label: "Feedback for the thread", go: "Send feedback", busy: "Sending…",
     hint: "The thread gets your words and writes a new version. This one can’t be sent." },
   reject: { path: "/api/reject", field: "note", label: "Why not? (optional)", go: "Reject", busy: "Rejecting…",
