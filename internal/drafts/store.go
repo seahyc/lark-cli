@@ -1,0 +1,895 @@
+// Package drafts keeps messages that wait for their owner's approval, shows
+// them on a web page, and sends exactly what was approved.
+//
+// Two doors lead to it. Programs that write drafts use the agent door
+// (agent.go): they add, replace and withdraw, and learn the outcome. The owner
+// uses the page (web.go): signing in and every approval need a passkey, and an
+// approval is for one exact message. The agent door has no way to approve.
+package drafts
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	Lifetime   = 3 * 24 * time.Hour
+	keepFor    = 30 * 24 * time.Hour // decided drafts, as a record
+	maxText    = 8000
+	maxWhy     = 600
+	maxWaiting = 100
+)
+
+// States. Only waiting drafts can be approved. Sending is written before anything
+// is sent, so an interrupted send ends as unsure and is never sent again.
+const (
+	Waiting   = "waiting"
+	Changes   = "changes wanted" // the owner asked for another version; only a new one can be sent
+	Merged    = "merged"         // part of another draft, which waits in its place
+	Sending   = "sending"
+	Sent      = "sent"
+	Failed    = "failed" // Lark refused it: it did not go out
+	Unsure    = "unsure" // it may have gone out
+	Rejected  = "rejected"
+	Withdrawn = "withdrawn"
+	Expired   = "expired"
+)
+
+// Origin is the session that asked for a message.
+type Origin struct {
+	ID      string `json:"id"`
+	Title   string `json:"title,omitempty"`
+	URL     string `json:"url,omitempty"`
+	Machine string `json:"machine,omitempty"`
+}
+
+// Place is a chat as Lark describes it, never as the drafter does.
+type Place struct {
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Members  int      `json:"members"`
+	People   []string `json:"people"`
+	External bool     `json:"external,omitempty"`
+	Direct   bool     `json:"direct,omitempty"`
+}
+
+// Quote is the message a draft replies to.
+type Quote struct {
+	From string `json:"from"`
+	Text string `json:"text"`
+}
+
+// Payload is what goes to Lark. Its hash is what an approval is for.
+type Payload struct {
+	AppID    string `json:"app_id"`
+	ChatID   string `json:"chat_id"`
+	ParentID string `json:"parent_id"`
+	MsgType  string `json:"msg_type"`
+	Content  string `json:"content"`
+}
+
+func (p Payload) Hash() string {
+	b, _ := json.Marshal(p)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// Proof is the owner's signature on one approval, kept with the draft. The
+// challenge he signed is the SHA-256 of Statement.
+type Proof struct {
+	Statement string    `json:"statement"`
+	Assertion Assertion `json:"assertion"`
+	At        time.Time `json:"at"`
+}
+
+// Feedback is what the owner wrote about a draft for its session. Taken is
+// when the session's machine handed it over.
+type Feedback struct {
+	Text  string    `json:"text"`
+	At    time.Time `json:"at"`
+	Seq   int64     `json:"seq"`
+	Taken time.Time `json:"taken,omitzero"`
+}
+
+type Draft struct {
+	ID       string            `json:"id"`
+	Rev      int               `json:"rev"`
+	State    string            `json:"state"`
+	Origins  []Origin          `json:"origins"`
+	Why      string            `json:"why"`
+	Text     string            `json:"text"` // mentions as @{ou_…}
+	Payload  Payload           `json:"payload"`
+	Names    map[string]string `json:"names,omitempty"` // open_id to name, for the mentions
+	To       Place             `json:"to"`
+	Reply    *Quote            `json:"reply,omitempty"`
+	Warnings []string          `json:"warnings,omitempty"`
+	Edited   bool              `json:"edited,omitempty"` // by the owner
+	Sources  []string          `json:"sources,omitempty"`
+	Feedback []Feedback        `json:"feedback,omitempty"`
+	Before   string            `json:"before,omitempty"` // the text the last feedback was about
+	Created  time.Time         `json:"created"`
+	Updated  time.Time         `json:"updated"` // when its session last wrote it
+	Expires  time.Time         `json:"expires"`
+
+	Own       string    `json:"own,omitempty"` // origin that may handle the replies
+	Proof     *Proof    `json:"proof,omitempty"`
+	Decided   time.Time `json:"decided,omitzero"`
+	Note      string    `json:"note,omitempty"`
+	MessageID string    `json:"message_id,omitempty"`
+	RootID    string    `json:"root_id,omitempty"`
+}
+
+// Event tells one origin what became of its draft.
+type Event struct {
+	Seq       int64  `json:"seq"`
+	DraftID   string `json:"draft_id"`
+	Origin    string `json:"origin"`
+	State     string `json:"state"` // the draft's; "changes wanted" carries feedback in Note
+	To        Place  `json:"to"`
+	MessageID string `json:"message_id,omitempty"`
+	RootID    string `json:"root_id,omitempty"`
+	Own       bool   `json:"own"`
+	Note      string `json:"note,omitempty"`
+	Why       string `json:"why,omitempty"`
+	Text      string `json:"text"`             // the final text, mentions by name
+	Changed   bool   `json:"changed"`          // the owner edited or merged it
+	Merged    int    `json:"merged,omitempty"` // how many drafts went into it
+}
+
+type notice struct {
+	ID string    `json:"id"`
+	At time.Time `json:"at"`
+}
+
+type file struct {
+	Drafts map[string]*Draft `json:"drafts"`
+	Events []Event           `json:"events"`
+	Seq    int64             `json:"seq"`
+	Notice *notice           `json:"notice,omitempty"`
+}
+
+// Problem is an error whose text is meant for whoever asked.
+type Problem struct {
+	Status int
+	Text   string
+}
+
+func (p *Problem) Error() string { return p.Text }
+
+func problem(status int, format string, args ...any) error {
+	return &Problem{status, fmt.Sprintf(format, args...)}
+}
+
+var (
+	errGone    = problem(404, "That draft is not waiting any more.")
+	errChanged = problem(409, "The message changed since you opened it. Read it again, then approve.")
+	errOrigin  = problem(403, "Another thread wrote that draft.")
+)
+
+// ErrUnsure marks a send whose outcome is unknown.
+var ErrUnsure = errors.New("no clear answer from Lark")
+
+type SentMessage struct{ MessageID, RootID string }
+
+// Messenger is what drafts need from Lark, always as the bot.
+type Messenger interface {
+	AppID() string
+	// Place describes a chat the bot is in; names maps its members' open_ids.
+	Place(chatID string) (place Place, names map[string]string, err error)
+	// Quote reads a message; senderID may be an app's.
+	Quote(messageID string) (chatID, senderID, text string, err error)
+	// Build turns text with @{ou_…} mentions into Lark content.
+	Build(text string) (msgType, content string, err error)
+	// Send posts the payload. The key makes a repeat within the hour harmless.
+	Send(p Payload, key string) (SentMessage, error)
+	Recall(messageID string) error
+}
+
+type Store struct {
+	path  string
+	cfg   *Config
+	lark  Messenger
+	now   func() time.Time
+	mu    sync.Mutex
+	data  file
+	fresh chan struct{} // closed and replaced when an event arrives
+}
+
+func Open(path string, cfg *Config, lark Messenger) (*Store, error) {
+	s := &Store{path: path, cfg: cfg, lark: lark, now: time.Now, fresh: make(chan struct{})}
+	raw, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return nil, err
+	default:
+		// Never start over from nothing: the file says what has already gone out.
+		if err := json.Unmarshal(raw, &s.data); err != nil {
+			return nil, fmt.Errorf("%s cannot be read: %w", path, err)
+		}
+	}
+	if s.data.Drafts == nil {
+		s.data.Drafts = map[string]*Draft{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, d := range s.data.Drafts {
+		if d.State == Sending {
+			s.finish(d, Unsure, "The service stopped while sending it.")
+		}
+	}
+	return s, s.save()
+}
+
+func (s *Store) save() error {
+	raw, err := json.Marshal(s.data)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(s.path), ".drafts-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.Write(raw); err == nil {
+		err = f.Sync()
+	}
+	if closed := f.Close(); err == nil {
+		err = closed
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), s.path)
+}
+
+func newID() string {
+	b := make([]byte, 6)
+	rand.Read(b)
+	return "d-" + hex.EncodeToString(b)
+}
+
+// ---- writing a draft ----
+
+type Request struct {
+	Origin   Origin `json:"origin"`
+	To       string `json:"to"`
+	ParentID string `json:"parent_id,omitempty"`
+	Text     string `json:"text"`
+	Why      string `json:"why"`
+}
+
+// What looks like a credential is refused: a draft is stored and shown.
+var secret = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY|\bAKIA[0-9A-Z]{16}\b|\bLTAI[0-9A-Za-z]{12,}|\bgl(?:pat|dt|rt)-[\w-]{16,}|\bgh[pousr]_\w{30,}|\bgithub_pat_\w{30,}|\bxox[abprs]-[\w-]{10,}|\bsk-[\w-]{24,}|\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.`)
+
+func checkText(text string) error {
+	switch {
+	case strings.TrimSpace(text) == "":
+		return problem(400, "The message is empty.")
+	case utf8.RuneCountInString(text) > maxText:
+		return problem(400, "The message is longer than %d characters.", maxText)
+	case secret.MatchString(text):
+		return problem(400, "The message seems to contain a password, key or token. Share it through the vault instead.")
+	}
+	return nil
+}
+
+var (
+	chatID    = regexp.MustCompile(`^oc_[0-9a-zA-Z]{16,64}$`)
+	messageID = regexp.MustCompile(`^om_[0-9A-Za-z_-]{8,80}$`)
+	mention   = regexp.MustCompile(`@\{([^}]*)\}`)
+)
+
+// Add checks a request against Lark and keeps it for the owner.
+func (s *Store) Add(r Request) (*Draft, error) {
+	r.Why = strings.TrimSpace(r.Why)
+	if r.Why == "" || utf8.RuneCountInString(r.Why) > maxWhy {
+		return nil, problem(400, "Say why it is sent, in one or two sentences (at most %d characters).", maxWhy)
+	}
+	if secret.MatchString(r.Why) {
+		return nil, problem(400, "The reason seems to contain a password, key or token.")
+	}
+	if r.To == "me" {
+		r.To = s.cfg.OwnerChat
+	}
+	if !chatID.MatchString(r.To) {
+		return nil, problem(400, "Give a chat id (oc_…). For one person, use the private group of three with them.")
+	}
+	d := &Draft{ID: newID(), Rev: 1, State: Waiting, Origins: []Origin{r.Origin}, Why: r.Why, Created: s.now(), Updated: s.now(), Expires: s.now().Add(Lifetime)}
+	d.Payload = Payload{AppID: s.lark.AppID(), ChatID: r.To, ParentID: r.ParentID}
+	if err := s.compose(d, r.Text); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.in(Waiting, Changes)) >= maxWaiting {
+		return nil, problem(429, "%d messages already wait for approval.", maxWaiting)
+	}
+	s.data.Drafts[d.ID] = d
+	return clone(d), s.save()
+}
+
+// compose sets everything shown and sent for text, from what Lark says now.
+// It works on a draft nobody else can see yet.
+func (s *Store) compose(d *Draft, text string) error {
+	if err := checkText(text); err != nil {
+		return err
+	}
+	place, names, err := s.lark.Place(d.Payload.ChatID)
+	if err != nil {
+		return problem(400, "Chris cannot open that chat: %v", err)
+	}
+	if place.Direct {
+		if place.ID != s.cfg.OwnerChat {
+			return problem(400, "Chris does not write to people one to one. Use the private group of three with them.")
+		}
+		place.Name = "You"
+	}
+	d.To, d.Warnings, d.Names, d.Reply = place, nil, map[string]string{}, nil
+	if place.External {
+		d.Warnings = append(d.Warnings, "People outside the company are in this chat.")
+	}
+	if p := d.Payload.ParentID; p != "" {
+		if !messageID.MatchString(p) {
+			return problem(400, "The message to reply to must be a message id (om_…).")
+		}
+		chat, sender, said, err := s.lark.Quote(p)
+		if err != nil {
+			return problem(400, "The message to reply to cannot be read: %v", err)
+		}
+		if chat != d.Payload.ChatID {
+			return problem(400, "The message to reply to is in another chat.")
+		}
+		from := names[sender]
+		if sender == s.lark.AppID() {
+			from = s.cfg.SenderName
+		} else if from == "" {
+			from = "someone"
+		}
+		d.Reply = &Quote{From: from, Text: shorten(said, 280)}
+	}
+	// The owner writes mentions by name; Lark needs ids.
+	var bad error
+	text = mention.ReplaceAllStringFunc(text, func(m string) string {
+		who := strings.TrimSpace(m[2 : len(m)-1])
+		if who == "all" {
+			d.Names[who] = "everyone"
+			return "@{all}"
+		}
+		if strings.HasPrefix(who, "ou_") {
+			name := names[who]
+			if name == "" {
+				name = who
+				d.Warnings = append(d.Warnings, who+" is not in this chat and will not be notified.")
+			}
+			d.Names[who] = name
+			return m
+		}
+		var found []string
+		for id, name := range names {
+			if strings.EqualFold(name, who) {
+				found = append(found, id)
+			}
+		}
+		if len(found) != 1 {
+			bad = problem(400, "%q does not match exactly one person in this chat.", who)
+			return m
+		}
+		d.Names[found[0]] = names[found[0]]
+		return "@{" + found[0] + "}"
+	})
+	if bad != nil {
+		return bad
+	}
+	d.Text = text
+	if d.Payload.MsgType, d.Payload.Content, err = s.lark.Build(text); err != nil {
+		return problem(400, "%v", err)
+	}
+	return nil
+}
+
+func shorten(text string, n int) string {
+	r := []rune(strings.Join(strings.Fields(text), " "))
+	if len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return string(r)
+}
+
+// Readable is text with the mentions by name, as the owner edits it. A name
+// two mentioned people share stays an id.
+func (d *Draft) Readable() string {
+	return mention.ReplaceAllStringFunc(d.Text, func(m string) string {
+		id := m[2 : len(m)-1]
+		name, same := d.Names[id], 0
+		for _, other := range d.Names {
+			if strings.EqualFold(other, name) {
+				same++
+			}
+		}
+		if id == "all" || name == "" || same != 1 {
+			return m
+		}
+		return "@{" + name + "}"
+	})
+}
+
+// change replaces a waiting draft with an edited copy. Lark is asked outside
+// the lock, so the revision is checked again before the copy is kept.
+func (s *Store) change(id string, rev int, allowed func(*Draft) error, edit func(*Draft) error) (*Draft, error) {
+	s.mu.Lock()
+	d, ok := s.data.Drafts[id]
+	if !ok || !d.pending() {
+		s.mu.Unlock()
+		return nil, errGone
+	}
+	if rev == 0 {
+		rev = d.Rev
+	}
+	if err := allowed(d); err != nil || d.Rev != rev {
+		s.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		return nil, errChanged
+	}
+	next := clone(d)
+	s.mu.Unlock()
+	if err := edit(next); err != nil {
+		return nil, err
+	}
+	next.Rev++
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now := s.data.Drafts[id]; now == nil || !now.pending() || now.Rev != rev {
+		return nil, errChanged
+	}
+	s.data.Drafts[id] = next
+	return clone(next), s.save()
+}
+
+func clone(d *Draft) *Draft {
+	c := *d
+	c.Origins, c.Warnings, c.Sources = slices.Clone(d.Origins), slices.Clone(d.Warnings), slices.Clone(d.Sources)
+	c.Feedback = slices.Clone(d.Feedback)
+	return &c
+}
+
+func (d *Draft) pending() bool { return d.State == Waiting || d.State == Changes }
+
+func waitingOnly(d *Draft) error {
+	if d.State != Waiting {
+		return errGone
+	}
+	return nil
+}
+
+func by(origin string) func(*Draft) error {
+	return func(d *Draft) error {
+		if len(d.Origins) != 1 || d.Origins[0].ID != origin {
+			return errOrigin
+		}
+		return nil
+	}
+}
+
+// Replace is the asking session's own correction.
+func (s *Store) Replace(id, origin, text, why string) (*Draft, error) {
+	if why != "" && (utf8.RuneCountInString(why) > maxWhy || secret.MatchString(why)) {
+		return nil, problem(400, "Say why it is sent in at most %d characters, without secrets.", maxWhy)
+	}
+	if err := s.dissolve(id, origin); err != nil {
+		return nil, err
+	}
+	return s.change(id, 0, by(origin), func(d *Draft) error {
+		edited := d.Edited
+		if why != "" {
+			d.Why = why
+		}
+		if d.State == Waiting {
+			d.Before = "" // nothing was asked about the text this replaces
+		}
+		d.State, d.Edited, d.Updated, d.Expires = Waiting, false, s.now(), s.now().Add(Lifetime)
+		if err := s.compose(d, text); err != nil {
+			return err
+		}
+		if edited {
+			d.Warnings = append(d.Warnings, "The thread changed this after you edited it.")
+		}
+		return nil
+	})
+}
+
+// Withdraw takes a draft back before it is decided.
+func (s *Store) Withdraw(id, origin string) (*Draft, error) {
+	if err := s.dissolve(id, origin); err != nil {
+		return nil, err
+	}
+	return s.change(id, 0, by(origin), func(d *Draft) error {
+		d.State, d.Decided = Withdrawn, s.now()
+		return nil
+	})
+}
+
+// dissolve undoes the merge a source is part of, when its session changes it:
+// the merged text would no longer say what the session asked for.
+func (s *Store) dissolve(id, origin string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.data.Drafts[id]
+	if d == nil || d.State != Merged {
+		return nil
+	}
+	if err := by(origin)(d); err != nil {
+		return err
+	}
+	for _, m := range s.data.Drafts {
+		if m.State == Waiting && slices.Contains(m.Sources, id) {
+			s.restore(m)
+			return s.save()
+		}
+	}
+	return errGone
+}
+
+// ---- the owner's choices ----
+
+func (s *Store) Edit(id string, rev int, text string) (*Draft, error) {
+	return s.change(id, rev, waitingOnly, func(d *Draft) error {
+		d.Edited = true
+		return s.compose(d, text)
+	})
+}
+
+type Pick struct {
+	ID  string `json:"id"`
+	Rev int    `json:"rev"`
+}
+
+// Merge puts several drafts for one chat into a new one, which waits instead.
+func (s *Store) Merge(picks []Pick) (*Draft, error) {
+	s.mu.Lock()
+	from, err := s.picked(picks)
+	if err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
+	m := &Draft{ID: newID(), Rev: 1, State: Waiting, Payload: from[0].Payload, Created: s.now(), Updated: s.now(), Expires: from[0].Expires}
+	var texts, whys []string
+	for _, d := range from {
+		if d.Payload.ParentID != m.Payload.ParentID {
+			m.Payload.ParentID = "" // different threads: a message of its own
+		}
+		if d.Expires.Before(m.Expires) {
+			m.Expires = d.Expires
+		}
+		texts, whys = append(texts, d.Text), append(whys, d.Why)
+		m.Sources = append(m.Sources, d.ID)
+		for _, o := range d.Origins {
+			if !slices.ContainsFunc(m.Origins, func(have Origin) bool { return have.ID == o.ID }) {
+				m.Origins = append(m.Origins, o)
+			}
+		}
+	}
+	m.Why = strings.Join(whys, " ")
+	s.mu.Unlock()
+	if err := s.compose(m, strings.Join(texts, "\n\n")); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if from, err = s.picked(picks); err != nil {
+		return nil, err
+	}
+	for _, d := range from {
+		d.State = Merged
+	}
+	s.data.Drafts[m.ID] = m
+	return clone(m), s.save()
+}
+
+func (s *Store) picked(picks []Pick) ([]*Draft, error) {
+	var from []*Draft
+	for _, p := range picks {
+		d := s.data.Drafts[p.ID]
+		if d == nil || d.State != Waiting || slices.Contains(from, d) {
+			return nil, errGone
+		}
+		if d.Rev != p.Rev {
+			return nil, errChanged
+		}
+		if len(d.Sources) > 0 {
+			return nil, problem(400, "One of these is already a merged message. Undo that merge first.")
+		}
+		if d.Payload.ChatID != s.data.Drafts[picks[0].ID].Payload.ChatID {
+			return nil, problem(400, "Only messages for the same chat can be merged.")
+		}
+		from = append(from, d)
+	}
+	if len(from) < 2 {
+		return nil, problem(400, "Choose at least two messages.")
+	}
+	return from, nil
+}
+
+// Split undoes a merge: the original drafts wait again.
+func (s *Store) Split(id string, rev int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.data.Drafts[id]
+	if d == nil || d.State != Waiting || len(d.Sources) == 0 {
+		return errGone
+	}
+	if d.Rev != rev {
+		return errChanged
+	}
+	s.restore(d)
+	return s.save()
+}
+
+func (s *Store) restore(m *Draft) {
+	for _, id := range m.Sources {
+		if d := s.data.Drafts[id]; d != nil && d.State == Merged {
+			d.State = Waiting
+		}
+	}
+	delete(s.data.Drafts, m.ID)
+}
+
+func (s *Store) Reject(id string, rev int, note string) error {
+	if utf8.RuneCountInString(note) > maxText {
+		return problem(400, "The note is too long.")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.data.Drafts[id]
+	if d == nil || !d.pending() {
+		return errGone
+	}
+	if d.Rev != rev {
+		return errChanged
+	}
+	s.finish(d, Rejected, strings.TrimSpace(note))
+	return s.save()
+}
+
+// Ask sends the owner's words back to the session and holds the draft until the
+// session writes a new version. It never approves anything. Feedback on a merged
+// message goes to each session in it, and the merge is undone.
+func (s *Store) Ask(id string, rev int, text string) error {
+	text = strings.TrimSpace(text)
+	if text == "" || utf8.RuneCountInString(text) > maxText {
+		return problem(400, "Write your feedback first (at most %d characters).", maxText)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.data.Drafts[id]
+	if d == nil || !d.pending() {
+		return errGone
+	}
+	if d.Rev != rev {
+		return errChanged
+	}
+	about, merged, tell := d.Readable(), len(d.Sources), []*Draft{d}
+	if merged > 0 {
+		tell = nil
+		for _, source := range d.Sources {
+			if one := s.data.Drafts[source]; one != nil {
+				tell = append(tell, one)
+			}
+		}
+		s.restore(d)
+	}
+	for _, t := range tell {
+		if t.State == Waiting {
+			t.Before = t.Readable()
+		}
+		t.State, t.Expires = Changes, s.now().Add(Lifetime)
+		t.Rev++
+		s.tell(t, Event{State: Changes, To: t.To, Note: text, Text: about, Changed: d.Edited || merged > 0, Merged: merged})
+		t.Feedback = append(t.Feedback, Feedback{Text: text, At: s.now(), Seq: s.data.Seq})
+	}
+	return s.save()
+}
+
+// tell queues an event for the session that wrote t.
+func (s *Store) tell(t *Draft, e Event) {
+	s.data.Seq++
+	e.Seq, e.DraftID, e.Origin, e.Why = s.data.Seq, t.ID, t.Origins[0].ID, t.Why
+	s.data.Events = append(s.data.Events, e)
+	close(s.fresh)
+	s.fresh = make(chan struct{})
+}
+
+// check returns a waiting draft exactly as the owner saw it.
+func (s *Store) check(id string, rev int, hash, own string) (*Draft, error) {
+	d := s.data.Drafts[id]
+	if d == nil || d.State != Waiting || !s.now().Before(d.Expires) {
+		return nil, errGone
+	}
+	if d.Rev != rev || d.Payload.Hash() != hash {
+		return nil, errChanged
+	}
+	if own != "" && !slices.ContainsFunc(d.Origins, func(o Origin) bool { return o.ID == own }) {
+		return nil, problem(400, "That thread did not write this message.")
+	}
+	return d, nil
+}
+
+func (s *Store) Check(id string, rev int, hash, own string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.check(id, rev, hash, own)
+	return err
+}
+
+// Send posts an approved draft. Only the page calls it, with a verified proof.
+func (s *Store) Send(id string, rev int, hash, own string, proof Proof) (*Draft, error) {
+	s.mu.Lock()
+	d, err := s.check(id, rev, hash, own)
+	if err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
+	d.State, d.Own, d.Proof = Sending, own, &proof
+	if err := s.save(); err != nil {
+		d.State, d.Own, d.Proof = Waiting, "", nil
+		s.mu.Unlock()
+		return nil, err
+	}
+	payload := d.Payload
+	s.mu.Unlock()
+
+	sent, err := s.lark.Send(payload, id)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case err == nil:
+		d.MessageID, d.RootID = sent.MessageID, sent.RootID
+		s.finish(d, Sent, "")
+	case errors.Is(err, ErrUnsure):
+		s.finish(d, Unsure, "Lark gave no clear answer.")
+	default:
+		s.finish(d, Failed, shorten(err.Error(), 300))
+	}
+	return clone(d), s.save()
+}
+
+// finish decides a draft and tells every session that wrote part of it.
+func (s *Store) finish(d *Draft, state, note string) {
+	d.State, d.Note, d.Decided = state, note, s.now()
+	log.Printf("%s %s %s", d.ID, state, d.MessageID) // never the text
+	tell := []*Draft{d}
+	if len(d.Sources) > 0 {
+		tell = nil
+		for _, id := range d.Sources {
+			if source := s.data.Drafts[id]; source != nil {
+				source.State, source.Decided, source.MessageID = state, d.Decided, d.MessageID
+				tell = append(tell, source)
+			}
+		}
+	}
+	for _, t := range tell {
+		s.tell(t, Event{State: state, To: d.To, MessageID: d.MessageID, RootID: d.RootID, Own: d.Own == t.Origins[0].ID,
+			Note: note, Text: d.Readable(), Changed: d.Edited || t.Edited || len(d.Sources) > 0, Merged: len(d.Sources)})
+	}
+}
+
+// ---- reading ----
+
+func (s *Store) in(states ...string) []*Draft {
+	var out []*Draft
+	for _, d := range s.data.Drafts {
+		if slices.Contains(states, d.State) {
+			out = append(out, d)
+		}
+	}
+	slices.SortFunc(out, func(a, b *Draft) int { return a.Created.Compare(b.Created) })
+	return out
+}
+
+// Lists returns copies of the drafts not decided yet, oldest first, and of those
+// decided in the last three days, newest first.
+func (s *Store) Lists() (waiting, decided []*Draft) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	merged := map[string]bool{}
+	for _, d := range s.data.Drafts {
+		for _, id := range d.Sources {
+			merged[id] = true
+		}
+	}
+	for _, d := range s.in(Waiting, Changes) {
+		waiting = append(waiting, clone(d))
+	}
+	for _, d := range s.data.Drafts {
+		if !d.Decided.IsZero() && !merged[d.ID] && s.now().Sub(d.Decided) < Lifetime {
+			decided = append(decided, clone(d))
+		}
+	}
+	slices.SortFunc(decided, func(a, b *Draft) int { return b.Decided.Compare(a.Decided) })
+	return waiting, decided
+}
+
+// Mine returns copies of the drafts whose origin starts with prefix.
+func (s *Store) Mine(prefix string) []*Draft {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []*Draft{}
+	for _, d := range s.data.Drafts {
+		if len(d.Sources) == 0 && strings.HasPrefix(d.Origins[0].ID, prefix) {
+			out = append(out, clone(d))
+		}
+	}
+	slices.SortFunc(out, func(a, b *Draft) int { return b.Created.Compare(a.Created) })
+	return out
+}
+
+// Events returns what prefix's sessions have not taken yet, and a channel that
+// closes when there is more.
+func (s *Store) Events(prefix string) ([]Event, <-chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []Event{}
+	for _, e := range s.data.Events {
+		if strings.HasPrefix(e.Origin, prefix) {
+			out = append(out, e)
+		}
+	}
+	return out, s.fresh
+}
+
+// Taken drops an event its machine has handled.
+func (s *Store) Taken(prefix string, seq int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.data.Events = slices.DeleteFunc(s.data.Events, func(e Event) bool {
+		if e.Seq != seq || !strings.HasPrefix(e.Origin, prefix) {
+			return false
+		}
+		if d := s.data.Drafts[e.DraftID]; d != nil {
+			for i := range d.Feedback {
+				if d.Feedback[i].Seq == seq {
+					d.Feedback[i].Taken = s.now()
+				}
+			}
+		}
+		return true
+	})
+	return s.save()
+}
+
+// Sweep expires old drafts and forgets decided ones after a month.
+func (s *Store) Sweep() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	changed := false
+	for id, d := range s.data.Drafts {
+		switch {
+		case d.pending() && !s.now().Before(d.Expires):
+			s.finish(d, Expired, "")
+			changed = true
+		case !d.Decided.IsZero() && s.now().Sub(d.Decided) > keepFor:
+			delete(s.data.Drafts, id)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return s.save()
+}

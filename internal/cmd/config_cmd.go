@@ -23,9 +23,10 @@ var settableConfigKeys = map[string]func(string) (string, error){
 	"message_links.workspace_url": func(v string) (string, error) {
 		return linkWorkspaceOrigin(strings.TrimSpace(v))
 	},
-	"hooks.bot_send": func(v string) (string, error) {
-		return strings.TrimSpace(v), nil
-	},
+	"hooks.bot_send":        trimmed,
+	"drafts.url":            trimmed,
+	"drafts.token_file":     trimmed,
+	"drafts.origin_command": trimmed,
 	"auto_update": func(v string) (string, error) {
 		switch strings.ToLower(strings.TrimSpace(v)) {
 		case "true", "on", "yes", "1":
@@ -36,6 +37,8 @@ var settableConfigKeys = map[string]func(string) (string, error){
 		return "", fmt.Errorf("auto_update must be true or false")
 	},
 }
+
+func trimmed(v string) (string, error) { return strings.TrimSpace(v), nil }
 
 func settableKeyList() string {
 	keys := make([]string, 0, len(settableConfigKeys))
@@ -72,7 +75,7 @@ func getConfigValue(key string) (string, error) {
 var configCmd = &cobra.Command{
 	Use:   "config",
 	Short: "Read and write CLI settings",
-	Long:  "Read and write CLI settings stored in the config file. Supported keys: auto_update, hooks.bot_send, message_links.browser, message_links.workspace_url.",
+	Long:  "Read and write CLI settings stored in the config file. Supported keys: auto_update, drafts.origin_command, drafts.token_file, drafts.url, hooks.bot_send, message_links.browser, message_links.workspace_url.",
 }
 
 var configSetCmd = &cobra.Command{

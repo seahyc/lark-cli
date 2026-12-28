@@ -145,6 +145,11 @@ func GetBotSendHook() string {
 	return strings.TrimSpace(viper.GetString("hooks.bot_send"))
 }
 
+// GetDrafts returns a setting of `lark draft`: url, token_file or origin_command.
+func GetDrafts(key string) string {
+	return strings.TrimSpace(viper.GetString("drafts." + key))
+}
+
 // GetTimezone returns the default timezone
 func GetTimezone() string {
 	return viper.GetString("defaults.timezone")

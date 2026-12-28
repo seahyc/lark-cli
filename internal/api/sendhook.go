@@ -146,3 +146,13 @@ func runSendHook(hook string, ev SendEvent) error {
 	}
 	return nil
 }
+
+// CheckBotReply asks the send hook whether this session may reply to a message,
+// for a reply that somebody else sends later.
+func CheckBotReply(chatID, parentID string) error {
+	hook := config.GetBotSendHook()
+	if hook == "" || parentID == "" {
+		return nil
+	}
+	return runSendHook(hook, SendEvent{Event: "before_send", AppID: config.GetAppID(), ReceiveIDType: "chat_id", ReceiveID: chatID, ParentID: parentID})
+}

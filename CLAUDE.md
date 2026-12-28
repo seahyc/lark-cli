@@ -11,6 +11,7 @@ internal/
   auth/           # OAuth authentication
   cmd/            # Cobra command implementations
   config/         # Configuration handling
+  drafts/         # Messages waiting for approval: store, passkey check, web page, agent API
   conflicts/      # Conflict detection
   mail/           # IMAP mail client with caching
   output/         # JSON/human-readable output formatting

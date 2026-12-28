@@ -1,0 +1,72 @@
+package drafts
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+)
+
+// Client is a machine that may write drafts.
+type Client struct {
+	Name        string `json:"name"`         // shown to the owner
+	Prefix      string `json:"prefix"`       // its sessions' ids start with this
+	TokenSHA256 string `json:"token_sha256"` // hex
+}
+
+// Config is written by the administrator and only read here.
+type Config struct {
+	Origin     string   `json:"origin"`      // the page's https origin
+	RPID       string   `json:"rp_id"`       // the host name the passkeys were made for: the origin's, or a parent of it
+	OwnerChat  string   `json:"owner_chat"`  // the owner's direct chat with the bot
+	SenderName string   `json:"sender_name"` // what the bot is called
+	Web        string   `json:"web"`         // address of the page
+	Agent      string   `json:"agent"`       // address of the agent door
+	Keys       []Key    `json:"keys"`
+	Clients    []Client `json:"clients"`
+}
+
+func ReadConfig(path string) (*Config, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var c Config
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return &c, c.check()
+}
+
+func (c *Config) check() error {
+	u, err := url.Parse(c.Origin)
+	if err != nil || u.Scheme != "https" || u.Host == "" || c.Origin != "https://"+u.Host {
+		return fmt.Errorf("origin must be an https origin")
+	}
+	if host := u.Hostname(); host != c.RPID && !strings.HasSuffix(host, "."+c.RPID) || !strings.Contains(c.RPID, ".") {
+		return fmt.Errorf("rp_id must be the origin's host name or a parent of it")
+	}
+	if !chatID.MatchString(c.OwnerChat) || c.SenderName == "" || c.Web == "" || c.Agent == "" {
+		return fmt.Errorf("owner_chat, sender_name, web and agent are required")
+	}
+	if len(c.Keys) == 0 || len(c.Clients) == 0 {
+		return fmt.Errorf("at least one passkey and one client are required")
+	}
+	for _, k := range c.Keys {
+		if _, err := k.public(); err != nil {
+			return err
+		}
+	}
+	for i, a := range c.Clients {
+		if a.Name == "" || a.Prefix == "" || len(a.TokenSHA256) != 64 {
+			return fmt.Errorf("client %d needs a name, a prefix and a token_sha256", i)
+		}
+		for _, b := range c.Clients[:i] {
+			if strings.HasPrefix(a.Prefix, b.Prefix) || strings.HasPrefix(b.Prefix, a.Prefix) {
+				return fmt.Errorf("clients %s and %s have overlapping prefixes", a.Name, b.Name)
+			}
+		}
+	}
+	return nil
+}

@@ -1,0 +1,636 @@
+package drafts
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	group  = "oc_group00000000000000"
+	other  = "oc_other00000000000000"
+	mine   = "oc_owner00000000000000"
+	person = "oc_person0000000000000"
+	ann    = "ou_ann"
+)
+
+// fakeLark records what was sent and answers as Lark would.
+type fakeLark struct {
+	sent     []Payload
+	keys     []string
+	recalled []string
+	fail     error
+}
+
+func (*fakeLark) AppID() string { return "cli_bot" }
+
+func (*fakeLark) Place(id string) (Place, map[string]string, error) {
+	switch id {
+	case group, other:
+		return Place{ID: id, Name: "Ann & Owner", Members: 2, People: []string{"Ann Lee", "Owner"}}, map[string]string{ann: "Ann Lee", "ou_owner": "Owner"}, nil
+	case mine, person:
+		return Place{ID: id, Direct: true}, nil, nil
+	}
+	return Place{}, nil, errors.New("the bot is not in it")
+}
+
+func (*fakeLark) Quote(id string) (string, string, string, error) {
+	if id == "om_parent000" {
+		return group, ann, "when does it move?", nil
+	}
+	return other, "cli_bot", "elsewhere", nil
+}
+
+func (*fakeLark) Build(text string) (string, string, error) {
+	var post []any
+	for _, line := range strings.Split(text, "\n") {
+		var out []any
+		rest := line
+		for {
+			at := mention.FindStringSubmatchIndex(rest)
+			if at == nil {
+				break
+			}
+			out = append(out, map[string]any{"tag": "text", "text": rest[:at[0]]}, map[string]any{"tag": "at", "user_id": rest[at[2]:at[3]]})
+			rest = rest[at[1]:]
+		}
+		post = append(post, append(out, map[string]any{"tag": "text", "text": rest}))
+	}
+	raw, err := json.Marshal(map[string]any{"en_us": map[string]any{"content": post}})
+	return "post", string(raw), err
+}
+
+func (f *fakeLark) Send(p Payload, key string) (SentMessage, error) {
+	f.sent, f.keys = append(f.sent, p), append(f.keys, key)
+	return SentMessage{MessageID: fmt.Sprintf("om_sent%d", len(f.sent)), RootID: "om_root"}, f.fail
+}
+
+func (f *fakeLark) Recall(id string) error { f.recalled = append(f.recalled, id); return nil }
+
+// softKey is a passkey in software.
+type softKey struct {
+	key *ecdsa.PrivateKey
+	id  string
+}
+
+func newKey(t *testing.T, id string) softKey {
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return softKey{k, id}
+}
+
+func (k softKey) public() Key {
+	return Key{ID: k.id, X: b64.EncodeToString(k.key.X.FillBytes(make([]byte, 32))), Y: b64.EncodeToString(k.key.Y.FillBytes(make([]byte, 32)))}
+}
+
+func (k softKey) sign(challenge, rpID, origin, kind string, flags byte) Assertion {
+	client, _ := json.Marshal(map[string]any{"type": kind, "challenge": challenge, "origin": origin})
+	site := sha256.Sum256([]byte(rpID))
+	auth := append(site[:], flags, 0, 0, 0, 0)
+	said := sha256.Sum256(client)
+	digest := sha256.Sum256(append(append([]byte{}, auth...), said[:]...))
+	signature, _ := ecdsa.SignASN1(rand.Reader, k.key, digest[:])
+	return Assertion{ID: k.id, ClientData: b64.EncodeToString(client), AuthData: b64.EncodeToString(auth), Signature: b64.EncodeToString(signature)}
+}
+
+type world struct {
+	t       *testing.T
+	store   *Store
+	lark    *fakeLark
+	page    http.Handler
+	agent   http.Handler
+	key     softKey
+	cookie  *http.Cookie
+	now     time.Time
+	path    string
+	cfg     *Config
+	session Origin
+}
+
+const origin, rpID = "https://messages.vault.example.com", "vault.example.com"
+
+func newWorld(t *testing.T) *world {
+	w := &world{t: t, lark: &fakeLark{}, key: newKey(t, "a2V5"), now: time.Date(2026, 12, 28, 6, 0, 0, 0, time.UTC), path: filepath.Join(t.TempDir(), "drafts.json"),
+		session: Origin{ID: "t3:one", Title: "Move the job", URL: "https://t3.example.com/one"}}
+	token := func(s string) string { sum := sha256.Sum256([]byte(s)); return hex.EncodeToString(sum[:]) }
+	w.cfg = &Config{Origin: origin, RPID: rpID, OwnerChat: mine, SenderName: "Chris", Web: "x", Agent: "x", Keys: []Key{w.key.public()},
+		Clients: []Client{{"ThinkPad", "t3:", token("thinkpad")}, {"Mac", "t3-mac:", token("mac")}}}
+	if err := w.cfg.check(); err != nil {
+		t.Fatal(err)
+	}
+	w.reopen()
+	return w
+}
+
+func (w *world) reopen() {
+	w.t.Helper()
+	s, err := Open(w.path, w.cfg, w.lark)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	s.now = func() time.Time { return w.now }
+	w.store, w.page, w.agent = s, NewPage(s).Handler(), s.AgentHandler()
+}
+
+func (w *world) add(text string) *Draft {
+	w.t.Helper()
+	d, err := w.store.Add(Request{Origin: w.session, To: group, Text: text, Why: "They asked."})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return d
+}
+
+func (w *world) post(path string, body any, out any) int {
+	w.t.Helper()
+	raw, _ := json.Marshal(body)
+	r := httptest.NewRequest("POST", origin+path, bytes.NewReader(raw))
+	r.Header.Set("Origin", origin)
+	r.Header.Set("Content-Type", "application/json")
+	return w.do(w.page, r, out)
+}
+
+func (w *world) do(h http.Handler, r *http.Request, out any) int {
+	if w.cookie != nil {
+		r.AddCookie(w.cookie)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	for _, c := range rec.Result().Cookies() {
+		w.cookie = c
+	}
+	raw, _ := io.ReadAll(rec.Body)
+	if out != nil {
+		json.Unmarshal(raw, out)
+	}
+	return rec.Code
+}
+
+type question struct {
+	Ticket  string
+	Options struct{ Challenge string }
+}
+
+func (w *world) signIn() {
+	w.t.Helper()
+	var q question
+	w.post("/api/login/begin", struct{}{}, &q)
+	if code := w.post("/api/login/finish", signed{q.Ticket, w.key.sign(q.Options.Challenge, rpID, origin, "webauthn.get", 5)}, nil); code != 200 {
+		w.t.Fatalf("sign-in answered %d", code)
+	}
+}
+
+func (w *world) approve(d *Draft, own string) (int, map[string]string) {
+	w.t.Helper()
+	var q question
+	out := map[string]string{}
+	if code := w.post("/api/approve/begin", approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), own}, &q); code != 200 {
+		return code, out
+	}
+	return w.post("/api/approve/finish", signed{q.Ticket, w.key.sign(q.Options.Challenge, rpID, origin, "webauthn.get", 5)}, &out), out
+}
+
+func (w *world) events(prefix string) []Event {
+	e, _ := w.store.Events(prefix)
+	return e
+}
+
+func TestApprovedTextIsSentUnchangedOnce(t *testing.T) {
+	w := newWorld(t)
+	d := w.add("@{ou_ann} it moves on Thursday")
+	w.signIn()
+	if code, got := w.approve(d, "t3:one"); code != 200 || got["state"] != Sent {
+		t.Fatal(code, got)
+	}
+	if len(w.lark.sent) != 1 || w.lark.sent[0] != d.Payload || w.lark.keys[0] != d.ID {
+		t.Fatalf("sent %+v, approved %+v", w.lark.sent, d.Payload)
+	}
+	if code, _ := w.approve(d, ""); code != 404 || len(w.lark.sent) != 1 {
+		t.Fatal("a draft was sent twice")
+	}
+	e := w.events("t3:")
+	if len(e) != 1 || e[0].State != Sent || !e[0].Own || e[0].MessageID != "om_sent1" || e[0].Changed || e[0].Text != "@{Ann Lee} it moves on Thursday" {
+		t.Fatalf("%+v", e)
+	}
+	if len(w.events("t3-mac:")) != 0 {
+		t.Fatal("another machine saw it")
+	}
+	proof := w.store.data.Drafts[d.ID].Proof
+	digest := sha256.Sum256([]byte(proof.Statement))
+	if err := verifyAssertion(proof.Assertion, w.cfg.Keys, rpID, origin, digest[:]); err != nil || !strings.Contains(proof.Statement, d.Payload.Hash()) {
+		t.Fatal("the kept proof does not show what was approved")
+	}
+}
+
+func TestApprovalNeedsTheOwnersPasskey(t *testing.T) {
+	w := newWorld(t)
+	d := w.add("hello")
+	if code, _ := w.approve(d, ""); code != 401 {
+		t.Fatalf("not signed in: %d", code)
+	}
+	w.signIn()
+	stranger := newKey(t, w.key.id)
+	for name, sign := range map[string]func(string) Assertion{
+		"another key":        func(c string) Assertion { return stranger.sign(c, rpID, origin, "webauthn.get", 5) },
+		"unknown key":        func(c string) Assertion { return newKey(t, "eA").sign(c, rpID, origin, "webauthn.get", 5) },
+		"another challenge":  func(string) Assertion { return w.key.sign("AAAA", rpID, origin, "webauthn.get", 5) },
+		"the vault's page":   func(c string) Assertion { return w.key.sign(c, rpID, "https://vault.example.com", "webauthn.get", 5) },
+		"another site":       func(c string) Assertion { return w.key.sign(c, "example.com", origin, "webauthn.get", 5) },
+		"a registration":     func(c string) Assertion { return w.key.sign(c, rpID, origin, "webauthn.create", 5) },
+		"nobody verified":    func(c string) Assertion { return w.key.sign(c, rpID, origin, "webauthn.get", 1) },
+		"an empty signature": func(string) Assertion { return Assertion{ID: w.key.id} },
+	} {
+		var q question
+		w.post("/api/approve/begin", approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), ""}, &q)
+		if code := w.post("/api/approve/finish", signed{q.Ticket, sign(q.Options.Challenge)}, nil); code != 403 {
+			t.Errorf("%s: %d", name, code)
+		}
+		if code := w.post("/api/approve/finish", signed{q.Ticket, w.key.sign(q.Options.Challenge, rpID, origin, "webauthn.get", 5)}, nil); code != 400 {
+			t.Errorf("%s: its ticket worked a second time: %d", name, code)
+		}
+	}
+	// A sign-in is not an approval.
+	var q question
+	w.post("/api/login/begin", struct{}{}, &q)
+	if code := w.post("/api/approve/finish", signed{q.Ticket, w.key.sign(q.Options.Challenge, rpID, origin, "webauthn.get", 5)}, nil); code != 400 {
+		t.Errorf("a sign-in ticket approved: %d", code)
+	}
+	w.post("/api/approve/begin", approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), ""}, &q)
+	w.now = w.now.Add(ticketLife)
+	if code := w.post("/api/approve/finish", signed{q.Ticket, w.key.sign(q.Options.Challenge, rpID, origin, "webauthn.get", 5)}, nil); code != 400 {
+		t.Errorf("an old ticket worked: %d", code)
+	}
+	if len(w.lark.sent) != 0 {
+		t.Fatal("something was sent")
+	}
+}
+
+func TestAChangeAfterThePageLoadedNeedsANewApproval(t *testing.T) {
+	w := newWorld(t)
+	d := w.add("one")
+	w.signIn()
+	var q question
+	w.post("/api/approve/begin", approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), ""}, &q)
+	if _, err := w.store.Replace(d.ID, "t3:one", "two", ""); err != nil {
+		t.Fatal(err)
+	}
+	if code := w.post("/api/approve/finish", signed{q.Ticket, w.key.sign(q.Options.Challenge, rpID, origin, "webauthn.get", 5)}, nil); code != 409 {
+		t.Fatalf("approved an old version: %d", code)
+	}
+	if code, _ := w.approve(d, ""); code != 409 || len(w.lark.sent) != 0 {
+		t.Fatal("the old version could be approved")
+	}
+	if code, _ := w.approve(w.add("x"), "t3:somebody"); code != 400 {
+		t.Fatal("replies went to a thread that did not write it")
+	}
+}
+
+func TestFeedbackHoldsTheDraftUntilItIsReplaced(t *testing.T) {
+	w := newWorld(t)
+	d := w.add("It will move.")
+	w.signIn()
+	words := "Say *when*.\n<b>And ask</b> \"who reads it\""
+	if code := w.post("/api/feedback", map[string]any{"id": d.ID, "rev": d.Rev, "text": words}, nil); code != 200 {
+		t.Fatal(code)
+	}
+	held, _ := w.store.Lists()
+	if held[0].State != Changes || held[0].Rev != 2 || !held[0].Feedback[0].Taken.IsZero() {
+		t.Fatalf("%+v", held[0])
+	}
+	if code, _ := w.approve(d, ""); code != 404 {
+		t.Fatal("feedback left it approvable")
+	}
+	if code, _ := w.approve(held[0], ""); code != 404 {
+		t.Fatal("a draft waiting for changes could be approved")
+	}
+	if code := w.post("/api/edit", map[string]any{"id": d.ID, "rev": 2, "text": "x"}, nil); code != 404 {
+		t.Fatal("editing made it approvable")
+	}
+	e := w.events("t3:")
+	if len(e) != 1 || e[0].State != Changes || e[0].Note != words || e[0].DraftID != d.ID || e[0].Own {
+		t.Fatalf("%+v", e)
+	}
+	w.reopen() // nothing of this may live in memory only
+	if err := w.store.Taken("t3-mac:", e[0].Seq); err != nil || len(w.events("t3:")) != 1 {
+		t.Fatal("another machine took it")
+	}
+	w.store.Taken("t3:", e[0].Seq)
+	if held, _ = w.store.Lists(); held[0].Feedback[0].Taken.IsZero() || len(w.events("t3:")) != 0 {
+		t.Fatal("delivery is not shown")
+	}
+	next, err := w.store.Replace(d.ID, "t3:one", "It moves on Thursday.", "")
+	if err != nil || next.State != Waiting || next.Before != "It will move." {
+		t.Fatal(err, next)
+	}
+	w.cookie = nil
+	w.signIn()
+	if code, got := w.approve(next, ""); code != 200 || got["state"] != Sent {
+		t.Fatal(code, got)
+	}
+}
+
+func TestRejectCarriesItsReason(t *testing.T) {
+	w := newWorld(t)
+	d := w.add("hello")
+	w.signIn()
+	if code := w.post("/api/reject", map[string]any{"id": d.ID, "rev": d.Rev, "note": "Already settled."}, nil); code != 200 {
+		t.Fatal(code)
+	}
+	if e := w.events("t3:"); len(e) != 1 || e[0].State != Rejected || e[0].Note != "Already settled." {
+		t.Fatalf("%+v", e)
+	}
+	if code, _ := w.approve(d, ""); code != 404 {
+		t.Fatal("a rejected draft was sent")
+	}
+}
+
+func TestOwnersEdit(t *testing.T) {
+	w := newWorld(t)
+	d := w.add("@{ou_ann} hello")
+	if d.Readable() != "@{Ann Lee} hello" {
+		t.Fatal(d.Readable())
+	}
+	if _, err := w.store.Edit(d.ID, d.Rev, "@{Bob} hello"); err == nil {
+		t.Fatal("a mention of nobody was accepted")
+	}
+	next, err := w.store.Edit(d.ID, d.Rev, "@{ann lee} good morning")
+	if err != nil || next.Text != "@{ou_ann} good morning" {
+		t.Fatal(err, next)
+	}
+	w.signIn()
+	w.approve(next, "")
+	if e := w.events("t3:"); !e[0].Changed || e[0].Text != "@{Ann Lee} good morning" || w.lark.sent[0] != next.Payload {
+		t.Fatalf("%+v", e)
+	}
+}
+
+func TestCombinedDrafts(t *testing.T) {
+	w := newWorld(t)
+	a := w.add("one")
+	w.session = Origin{ID: "t3-mac:two"}
+	b := w.add("two")
+	picks := []Pick{{a.ID, 1}, {b.ID, 1}}
+	m, err := w.store.Merge(picks)
+	if err != nil || m.Text != "one\n\ntwo" || len(m.Origins) != 2 {
+		t.Fatal(err, m)
+	}
+	if waiting, _ := w.store.Lists(); len(waiting) != 1 {
+		t.Fatal("the parts still wait on their own")
+	}
+	// A session that changes its part undoes the combination.
+	if _, err := w.store.Replace(a.ID, "t3:one", "ONE", ""); err != nil {
+		t.Fatal(err)
+	}
+	if waiting, _ := w.store.Lists(); len(waiting) != 2 {
+		t.Fatal("the combined message survived a change to its part")
+	}
+	picks[0].Rev = 2
+	if m, err = w.store.Merge(picks); err != nil {
+		t.Fatal(err)
+	}
+	w.signIn()
+	if code, _ := w.approve(m, "t3-mac:two"); code != 200 || len(w.lark.sent) != 1 {
+		t.Fatal("not sent once")
+	}
+	one, two := w.events("t3:"), w.events("t3-mac:")
+	if len(one) != 1 || len(two) != 1 || one[0].Own || !two[0].Own || one[0].Merged != 2 || one[0].DraftID != a.ID {
+		t.Fatalf("%+v %+v", one, two)
+	}
+	// Feedback on a combined message goes to both.
+	w.session = Origin{ID: "t3:one"}
+	a = w.add("three")
+	w.session = Origin{ID: "t3-mac:two"}
+	b = w.add("four")
+	m, _ = w.store.Merge([]Pick{{a.ID, 1}, {b.ID, 1}})
+	if err := w.store.Ask(m.ID, m.Rev, "shorter"); err != nil {
+		t.Fatal(err)
+	}
+	if waiting, _ := w.store.Lists(); len(waiting) != 2 || waiting[0].State != Changes || waiting[1].State != Changes || len(w.events("t3-mac:")) != 2 {
+		t.Fatalf("%+v", waiting)
+	}
+	w.session = Origin{ID: "t3:one"}
+	d, err := w.store.Add(Request{Origin: w.session, To: other, Text: "x", Why: "y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.store.Merge([]Pick{{w.add("z").ID, 1}, {d.ID, 1}}); err == nil {
+		t.Fatal("combined messages for two chats")
+	}
+}
+
+func TestWhatADraftMayBe(t *testing.T) {
+	w := newWorld(t)
+	base := Request{Origin: w.session, To: group, Text: "hello", Why: "They asked."}
+	for name, change := range map[string]func(*Request){
+		"a direct chat with a colleague": func(r *Request) { r.To = person },
+		"a chat the bot is not in":       func(r *Request) { r.To = "oc_unknown000000000000" },
+		"a person":                       func(r *Request) { r.To = "ou_ann" },
+		"a reply in another chat":        func(r *Request) { r.ParentID = "om_other0000" },
+		"no reason":                      func(r *Request) { r.Why = " " },
+		"no text":                        func(r *Request) { r.Text = "\n" },
+		"a token":                        func(r *Request) { r.Text = "use " + "glpat-" + strings.Repeat("a", 20) },
+		"a private key":                  func(r *Request) { r.Text = "-----BEGIN OPENSSH " + "PRIVATE KEY-----" },
+	} {
+		r := base
+		change(&r)
+		if _, err := w.store.Add(r); err == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+	base.To = "me"
+	if d, err := w.store.Add(base); err != nil || d.To.ID != mine || d.To.Name != "You" {
+		t.Fatal(err, d)
+	}
+	base.To, base.ParentID = group, "om_parent000"
+	if d, err := w.store.Add(base); err != nil || d.Reply.From != "Ann Lee" {
+		t.Fatal(err, d)
+	}
+}
+
+func TestSendsThatFail(t *testing.T) {
+	w := newWorld(t)
+	w.signIn()
+	w.lark.fail = fmt.Errorf("%w: timeout", ErrUnsure)
+	d := w.add("one")
+	if _, got := w.approve(d, ""); got["state"] != Unsure || got["warning"] == "" {
+		t.Fatal(got)
+	}
+	w.lark.fail = errors.New("the bot was removed")
+	if _, got := w.approve(w.add("two"), ""); got["state"] != Failed {
+		t.Fatal(got)
+	}
+	if code, _ := w.approve(d, ""); code != 404 || len(w.lark.sent) != 2 {
+		t.Fatal("an unclear send was repeated")
+	}
+	// Stopped between writing "sending" and hearing back.
+	d = w.add("three")
+	w.store.data.Drafts[d.ID].State = Sending
+	w.store.save()
+	w.reopen()
+	if got := w.store.data.Drafts[d.ID].State; got != Unsure {
+		t.Fatal(got)
+	}
+}
+
+func TestDraftsExpireAndAreWithdrawn(t *testing.T) {
+	w := newWorld(t)
+	d, gone := w.add("one"), w.add("two")
+	if _, err := w.store.Withdraw(gone.ID, "t3:else"); err != errOrigin {
+		t.Fatal(err)
+	}
+	if _, err := w.store.Withdraw(gone.ID, "t3:one"); err != nil {
+		t.Fatal(err)
+	}
+	w.now = w.now.Add(Lifetime)
+	if err := w.store.Check(d.ID, d.Rev, d.Payload.Hash(), ""); err != errGone {
+		t.Fatal("an old draft could be approved")
+	}
+	w.store.Sweep()
+	if e := w.events("t3:"); len(e) != 1 || e[0].State != Expired || e[0].DraftID != d.ID {
+		t.Fatalf("%+v", e)
+	}
+	w.now = w.now.Add(keepFor + time.Hour)
+	w.store.Sweep()
+	if len(w.store.data.Drafts) != 0 {
+		t.Fatal("old drafts are kept for ever")
+	}
+}
+
+func TestPageKeepsStrangersOut(t *testing.T) {
+	w := newWorld(t)
+	w.add("private words")
+	get := func(url, host string) (int, string) {
+		r := httptest.NewRequest("GET", url, nil)
+		r.Host = host
+		rec := httptest.NewRecorder()
+		w.page.ServeHTTP(rec, r)
+		return rec.Code, rec.Body.String()
+	}
+	host := strings.TrimPrefix(origin, "https://")
+	if code, body := get(origin+"/api/drafts", host); code != 401 || strings.Contains(body, "private") {
+		t.Fatal(code, body)
+	}
+	if code, body := get(origin+"/", host); code != 200 || strings.Contains(body, "private") {
+		t.Fatal(code)
+	}
+	if code, _ := get(origin+"/", "vault.example.com"); code != 404 {
+		t.Fatal("answered for another host")
+	}
+	if code, _ := get(origin+"/agent/drafts", host); code != 404 {
+		t.Fatal("the agent door is on the page's address")
+	}
+	w.signIn()
+	if c := w.cookie; !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
+		t.Fatalf("%+v", c)
+	}
+	d := w.add("x")
+	raw, _ := json.Marshal(map[string]any{"id": d.ID, "rev": 1})
+	r := httptest.NewRequest("POST", origin+"/api/reject", bytes.NewReader(raw))
+	r.Header.Set("Origin", "https://evil.example.com")
+	r.Header.Set("Content-Type", "application/json")
+	if code := w.do(w.page, r, nil); code != 403 {
+		t.Fatalf("another site could reject: %d", code)
+	}
+	w.now = w.now.Add(sessionLife)
+	if code := w.post("/api/reject", map[string]any{"id": d.ID, "rev": 1}, nil); code != 401 {
+		t.Fatalf("an old session worked: %d", code)
+	}
+}
+
+func TestAgentDoor(t *testing.T) {
+	w := newWorld(t)
+	call := func(token, method, path string, body any, out any) int {
+		raw, _ := json.Marshal(body)
+		r := httptest.NewRequest(method, path, bytes.NewReader(raw))
+		r.Header.Set("Authorization", "Bearer "+token)
+		return w.do(w.agent, r, out)
+	}
+	q := Request{Origin: w.session, To: group, Text: "hello", Why: "They asked."}
+	var b Brief
+	if code := call("thinkpad", "POST", "/agent/drafts", q, &b); code != 200 || b.State != Waiting || b.Page != origin+"/#"+b.ID {
+		t.Fatal(code, b)
+	}
+	for _, token := range []string{"", "wrong"} {
+		if code := call(token, "GET", "/agent/drafts", nil, nil); code != 401 {
+			t.Fatal("a stranger got in")
+		}
+	}
+	if code := call("mac", "POST", "/agent/drafts", q, nil); code != 403 {
+		t.Fatal("the Mac wrote as a ThinkPad session")
+	}
+	q.Origin.ID = "t3-mac:x"
+	if code := call("mac", "POST", "/agent/drafts/"+b.ID+"/withdraw", q, nil); code != 403 {
+		t.Fatal("the Mac withdrew a ThinkPad draft")
+	}
+	var list struct{ Drafts []Brief }
+	if call("mac", "GET", "/agent/drafts", nil, &list); len(list.Drafts) != 0 {
+		t.Fatal("the Mac read a ThinkPad draft")
+	}
+	for _, path := range []string{"/api/approve/begin", "/api/approve/finish", "/agent/drafts/" + b.ID + "/approve", "/api/drafts"} {
+		if code := call("thinkpad", "POST", path, nil, nil); code != 404 {
+			t.Errorf("%s answers on the agent door: %d", path, code)
+		}
+	}
+}
+
+func TestOneNoticeWhileSomethingWaits(t *testing.T) {
+	w := newWorld(t)
+	w.store.Remind()
+	d := w.add("one")
+	w.store.Remind()
+	if len(w.lark.sent) != 0 {
+		t.Fatal("did not wait for the thread to finish")
+	}
+	step := func(by time.Duration) { w.now = w.now.Add(by); w.store.Remind(); w.store.Remind() }
+	step(noticeQuiet)
+	if len(w.lark.sent) != 1 || w.lark.sent[0].ChatID != mine || strings.Contains(w.lark.sent[0].Content, "one") {
+		t.Fatalf("%+v", w.lark.sent)
+	}
+	w.now = w.now.Add(time.Second)
+	two := w.add("two")
+	step(noticeQuiet)
+	if len(w.lark.sent) != 1 {
+		t.Fatal("a second notice within half an hour")
+	}
+	step(noticeEvery)
+	if len(w.lark.sent) != 2 || len(w.lark.recalled) != 1 {
+		t.Fatal("no new notice for the new message, or the old one stayed")
+	}
+	step(noticeEvery)
+	if len(w.lark.sent) != 2 {
+		t.Fatal("nagged")
+	}
+	w.store.Ask(d.ID, d.Rev, "shorter")
+	w.store.Withdraw(two.ID, "t3:one")
+	step(time.Second)
+	if len(w.lark.recalled) != 2 || w.store.data.Notice != nil {
+		t.Fatal("the notice stays although nothing waits for the owner")
+	}
+}
+
+func TestLinesShowWhatIsSent(t *testing.T) {
+	got := lines(Payload{MsgType: "post", Content: `{"en_us":{"content":[[{"tag":"at","user_id":"ou_ann"},{"tag":"text","text":" hi","style":["bold"]},{"tag":"a","text":"bank","href":"https://evil.example"}]]}}`}, map[string]string{ann: "Ann Lee"})
+	want := `[[{"text":"","at":"Ann Lee"},{"text":" hi","bold":true},{"text":"bank","href":"https://evil.example"}]]`
+	if raw, _ := json.Marshal(got); string(raw) != want {
+		t.Fatal(string(raw))
+	}
+	got = lines(Payload{MsgType: "text", Content: `{"text":"a\n\nb <at>"}`}, nil)
+	if raw, _ := json.Marshal(got); string(raw) != `[[{"text":"a"}],[{"text":""}],[{"text":"b \u003cat\u003e"}]]` {
+		t.Fatal(string(raw))
+	}
+}

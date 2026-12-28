@@ -103,6 +103,7 @@ func init() {
 	rootCmd.AddCommand(contactCmd)
 	rootCmd.AddCommand(dmCmd)
 	rootCmd.AddCommand(docCmd)
+	rootCmd.AddCommand(draftCmd)
 	rootCmd.AddCommand(eventsCmd)
 	rootCmd.AddCommand(findCmd)
 	rootCmd.AddCommand(mailCmd)
