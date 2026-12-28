@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -419,6 +420,7 @@ func (l larkMessenger) Talk(chatID, parentID string) ([]drafts.Said, error) {
 			continue
 		}
 		one := told(m, l.sender(m.Sender))
+		one.Began = parentID != "" && m.MessageID == root.MessageID
 		if m.ThreadID != "" {
 			one.Link = threadLink(m.ChatID, m.ThreadID, m.ThreadMessagePosition)
 		} else if position, err := strconv.ParseInt(m.MessagePosition, 10, 64); err == nil {
@@ -589,6 +591,21 @@ func (l larkMessenger) Person(openID string) (string, error) {
 		return "", errors.New("Lark gives no name for them")
 	}
 	return resp.Data.User.Name, nil
+}
+
+func (l larkMessenger) Detail(openID string) string {
+	var resp struct {
+		Data struct {
+			User struct {
+				Email string `json:"enterprise_email"`
+				Title string `json:"job_title"`
+			}
+		}
+	}
+	if l.client.GetWithTenantToken("/contact/v3/users/"+openID+"?user_id_type=open_id", &resp) != nil {
+		return ""
+	}
+	return cmp.Or(resp.Data.User.Email, resp.Data.User.Title)
 }
 
 func (l larkMessenger) Groups(name string) ([]string, error) {

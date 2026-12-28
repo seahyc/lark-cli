@@ -3,6 +3,7 @@ package drafts
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -286,6 +287,7 @@ func (s *Store) destination(d *Draft) (Place, map[string]string, error) {
 		if err != nil {
 			return Place{}, nil, problem(502, "Lark could not be asked for the private group: %v", err)
 		}
+		d.Payload.Members = nil
 		if d.Payload.ChatID == "" {
 			d.Payload.Group = &group
 			return Place{
@@ -297,9 +299,9 @@ func (s *Store) destination(d *Draft) (Place, map[string]string, error) {
 				},
 				names, nil
 		}
-		d.Payload.Group = nil
+		d.Payload.Group, d.Payload.Members = nil, group.People
 	}
-	place, names, err := s.lark.Place(d.Payload.ChatID)
+	place, names, err := s.place(d.Payload.ChatID)
 	if err != nil {
 		return place, nil, problem(400, "%s cannot open that chat: %v", s.cfg.SenderName, err)
 	}
@@ -340,6 +342,20 @@ func (s *Store) privateGroup(g Group) (string, error) {
 	return "", nil
 }
 
+// readers are the only people who may be in the group a draft goes to; none when it was
+// addressed to a chat, or to a group that is still to be made. A draft from before
+// Payload.Members existed names them by who it was written to.
+func (s *Store) readers(d *Draft) []string {
+	if to := d.recipients(); len(d.Payload.Members) == 0 && d.Payload.Group == nil && d.Payload.Outside == nil && len(to) > 0 {
+		return append([]string{s.cfg.OwnerID}, to...)
+	}
+	return d.Payload.Members
+}
+
+func onlyThese(names map[string]string, people []string) bool {
+	return len(names) == len(people) && !slices.ContainsFunc(people, func(id string) bool { return names[id] == "" })
+}
+
 // deliver does what was approved: uploads the pictures, makes the group if it is
 // still missing, and posts the message. Before the post, any error means that
 // nothing was sent.
@@ -376,6 +392,15 @@ func (s *Store) deliver(d *Draft) (chat string, sent SentMessage, err error) {
 		}
 		if err != nil {
 			return "", sent, fmt.Errorf("the private group could not be created: %v", err)
+		}
+	}
+	if only := s.readers(d); len(only) > 0 { // he approved these readers and nobody else
+		_, names, err := s.lark.Place(p.ChatID)
+		if err != nil {
+			return "", sent, fmt.Errorf("who is in the group could not be checked: %v", err)
+		}
+		if !onlyThese(names, only) {
+			return "", sent, errors.New("the people in the group are not the ones you approved any more")
 		}
 	}
 	sent, err = s.lark.Send(p, d.ID)

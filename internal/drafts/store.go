@@ -91,6 +91,7 @@ type Payload struct {
 	MsgType  string   `json:"msg_type"`
 	Content  string   `json:"content"`             // pictures by the SHA-256 of their bytes
 	Group    *Group   `json:"new_group,omitempty"` // to make first, when ChatID is empty
+	Members  []string `json:"members,omitempty"`   // open_ids of everybody in the private group, when it exists already
 	Outside  *Outside `json:"outside,omitempty"`   // another app; then MsgType is text
 }
 
@@ -129,6 +130,8 @@ type Draft struct {
 	Names    map[string]string `json:"names,omitempty"`  // open_id to name, for the mentions
 	Person   string            `json:"person,omitempty"` // open_id, when it goes to the private group with one person (old drafts)
 	People   []string          `json:"people,omitempty"` // open_ids, when it goes to a private group with several people
+	Away     []string          `json:"away,omitempty"`   // open_ids of the tagged who were not in the chat when it was written
+	Plain    []string          `json:"plain,omitempty"`  // names written with an @ that the owner wants as plain text
 	Images   []Image           `json:"images,omitempty"` // in the order of the {{image}} marks in Text
 	To       Place             `json:"to"`
 	Reply    *Quote            `json:"reply,omitempty"`
@@ -230,6 +233,8 @@ type Messenger interface {
 	Picture(messageID, key string) ([]byte, error)
 	// Person is a colleague's full name.
 	Person(openID string) (string, error)
+	// Detail is a word that tells a person from another one with the same name, or "".
+	Detail(openID string) string
 	// Groups finds the bot's chats with exactly this name.
 	Groups(name string) ([]string, error)
 	// CreateGroup makes a private group. The key makes a repeat harmless.
@@ -261,12 +266,13 @@ type Store struct {
 	version  int64         // of what the page shows, since the start
 	moved    chan struct{} // closed and replaced when version changes
 	talks    map[string]*talk
+	wheres   map[string]*around   // the chat of each draft
 	heard    map[string]*talk     // what couriers read, by draft
 	couriers map[string]time.Time // when each machine's was last there, by client prefix
 }
 
 func Open(path string, cfg *Config, lark Messenger) (*Store, error) {
-	s := &Store{path: path, cfg: cfg, lark: lark, now: time.Now, fresh: make(chan struct{}), moved: make(chan struct{}), talks: map[string]*talk{}, heard: map[string]*talk{}, couriers: map[string]time.Time{}}
+	s := &Store{path: path, cfg: cfg, lark: lark, now: time.Now, fresh: make(chan struct{}), moved: make(chan struct{}), talks: map[string]*talk{}, wheres: map[string]*around{}, heard: map[string]*talk{}, couriers: map[string]time.Time{}}
 	raw, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -455,10 +461,9 @@ func (s *Store) compose(d *Draft, text string) error {
 		if place.ID != s.cfg.OwnerChat {
 			return problem(400, "Chris does not write to people one to one. Use the private group of three with them.")
 		}
-		place.Name = "You"
 	}
 	place.Avatar = s.avatar(d, place, names)
-	d.To, d.Warnings, d.Names, d.Reply = place, nil, map[string]string{}, nil
+	d.To, d.Warnings, d.Names, d.Away, d.Reply = place, nil, map[string]string{}, nil, nil
 	if place.External {
 		d.Warnings = append(d.Warnings, "People outside the company are in this chat.")
 	}
@@ -492,8 +497,12 @@ func (s *Store) compose(d *Draft, text string) error {
 		if strings.HasPrefix(who, "ou_") {
 			name := names[who]
 			if name == "" {
-				name = who
-				d.Warnings = append(d.Warnings, who+" is not in this chat and will not be notified.")
+				if !slices.Contains(d.Away, who) {
+					d.Away = append(d.Away, who)
+				}
+				if name, _ = s.lark.Person(who); name == "" {
+					name = who
+				}
 			}
 			d.Names[who] = name
 			return m
@@ -705,7 +714,7 @@ func (s *Store) Replace(id string, r Request) (*Draft, error) {
 		if !r.SendAt.IsZero() {
 			d.SendAt = r.SendAt
 		}
-		d.Stopped = ""
+		d.Stopped, d.Plain = "", nil // both were about the text before
 		d.Changed, d.Edited, d.Updated = changed, false, s.now()
 		if (d.Payload.Outside == nil) != (r.Outside == nil) {
 			return problem(400, "A new version goes to the same app.")
@@ -1029,6 +1038,9 @@ func (s *Store) check(id string, rev int, hash, own string) (*Draft, error) {
 	}
 	if own != "" && !slices.ContainsFunc(d.Origins, func(o Origin) bool { return o.ID == own }) {
 		return nil, problem(400, "That thread did not write this message.")
+	}
+	if err := s.settled(d); err != nil {
+		return nil, err
 	}
 	return d, nil
 }

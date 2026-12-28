@@ -19,7 +19,8 @@ type Said struct {
 	Link      string     `json:"link,omitempty"`     // opens it in Lark
 	Pictures  []string   `json:"pictures,omitempty"` // Lark's keys
 	Reactions []Reaction `json:"reactions,omitempty"`
-	Left      int        `json:"left,omitempty"` // messages between the one before and this that are not here
+	Began     bool       `json:"began,omitempty"` // the thread hangs under this one
+	Left      int        `json:"left,omitempty"`  // messages between the one before and this that are not here
 }
 
 // Reaction is an emoji under a message, by Lark's name for it, and how many gave it.
@@ -140,6 +141,11 @@ func (s *Store) Listen() {
 			delete(s.talks, id)
 		}
 	}
+	for id := range s.wheres {
+		if d := s.data.Drafts[id]; d == nil || !d.open() {
+			delete(s.wheres, id)
+		}
+	}
 	s.mu.Unlock()
 	for _, id := range ids {
 		s.mu.Lock()
@@ -148,6 +154,7 @@ func (s *Store) Listen() {
 			most = 0 // already read, by its machine
 		}
 		s.mu.Unlock()
+		await(s.locate(id, talkEvery))
 		said := s.listen(id, most)
 		s.mu.Lock()
 		if d := s.data.Drafts[id]; d != nil && d.State == Scheduled && !d.atOnce() {
