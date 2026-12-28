@@ -496,6 +496,7 @@ type view struct {
 	Linked   []Said        `json:"linked,omitempty"`
 	Edited   bool          `json:"edited,omitempty"`
 	Merged   bool          `json:"merged,omitempty"`
+	Parts    []string      `json:"parts,omitempty"`   // the drafts in a combined one
 	Changes  bool          `json:"changes,omitempty"` // waits for the thread, not for the owner
 	Feedback []Feedback    `json:"feedback,omitempty"`
 	Before   string        `json:"before,omitempty"`
@@ -579,7 +580,7 @@ func (p *Page) stamp() string { return fmt.Sprintf("%s-%d", p.boot, p.store.vers
 func (p *Page) view(d *Draft, around *talk) view {
 	v := view{ID: d.ID, Rev: d.Rev, Hash: d.Payload.Hash(), To: d.To, Reply: d.Reply, Why: d.Why,
 		Lines: lines(d.Payload, d.Names), Text: d.Readable(), Images: d.Images, Sender: p.cfg.SenderName, Threads: d.Origins,
-		Expires: d.Expires, Warnings: d.Warnings, Edited: d.Edited, Merged: len(d.Sources) > 0,
+		Expires: d.Expires, Warnings: d.Warnings, Edited: d.Edited, Merged: len(d.Sources) > 0, Parts: d.Sources,
 		Changes: d.State == Changes, Held: d.State == Held, Feedback: d.Feedback, Before: d.Before, Changed: d.Changed,
 		Due: d.Due, Updated: d.Updated, Decided: d.Decided, Note: d.Note, App: d.app(), Outside: d.Payload.Outside, Offline: p.store.offline(d), Kind: d.kind(), Until: d.Until,
 		SendAt: d.SendAt, Stopped: d.Stopped, Later: d.State == Scheduled}
@@ -628,7 +629,7 @@ func (p *Page) view(d *Draft, around *talk) view {
 	if !d.To.New && d.Question == nil && d.Payload.Outside == nil {
 		v.Chat = "https://applink.larksuite.com/client/chat/open?openChatId=" + url.QueryEscape(d.To.ID)
 	}
-	if !d.Decided.IsZero() {
+	if !d.Decided.IsZero() || d.State == Sending {
 		v.State = d.State
 	}
 	return v

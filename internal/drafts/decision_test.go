@@ -272,3 +272,21 @@ func TestTheRecordSaysWhatItIsFor(t *testing.T) {
 		t.Fatalf("the record is %+v", got)
 	}
 }
+
+func TestADraftOnItsWayIsNotCalledUnsent(t *testing.T) {
+	w := newWorld(t)
+	d := w.add("news")
+	w.store.data.Drafts[d.ID].State = Sending
+	if v := NewPage(w.store).view(w.store.data.Drafts[d.ID], nil); v.State != Sending {
+		t.Fatalf("%q", v.State)
+	}
+}
+
+func TestACommentOnEarlierText(t *testing.T) {
+	d := &Draft{}
+	got, err := d.annotated("", []Note{{Quote: "at 10:00", Comment: "which zone?", Earlier: true}, {Image: "gone", Comment: "blur it", Earlier: true}, {Comment: "shorter"}})
+	want := "On “at 10:00” (in the earlier version):\nwhich zone?\n\nOn a picture of the earlier version:\nblur it\n\nshorter"
+	if err != nil || got != want {
+		t.Fatalf("%q %v", got, err)
+	}
+}

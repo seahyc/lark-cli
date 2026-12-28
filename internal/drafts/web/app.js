@@ -136,13 +136,14 @@ function age(iso) {
 }
 const plain = (text) => text.replace(/@\{([^}]*)\}/g, "@$1").replace(/\*\*(.+?)\*\*/g, "$1").replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, "$1 ($2)");
 const title = (t) => t.title || "Untitled thread";
-const ended = { sent: "Sent", rejected: "Rejected", withdrawn: "Withdrawn", expired: "Expired", failed: "Lark refused it", unsure: "Unclear. Check the chat", answered: "Answered" };
+const ended = { sent: "Sent", rejected: "Rejected", withdrawn: "Withdrawn", expired: "Expired", sending: "Being sent, not confirmed yet", failed: "Lark refused it", unsure: "Unclear. Check the chat", answered: "Answered" };
 // How it ended, or who works on it now: a mark, words and a colour, and the message itself fades.
 function outcome(d) {
   const say = (mark, text, kind) => ({ mark, text, kind });
   if (d.group === "sent") return say("✓", `Sent ${clock(d.decided)}`, "good");
   if (d.group === "changing") return say("↻", "Feedback sent, being reworked", "work");
   if (d.group !== "closed") return null;
+  if (d.state === "sending") return say("…", ended.sending, "wait");
   if (d.state === "answered") return say("✓", "Answered" + (d.answer?.label ? ": " + d.answer.label : ""), "good");
   if (d.state === "failed") return say("!", `Not sent. ${d.app} refused it`, "bad");
   if (d.state === "unsure") return say("!", "Unclear if it was sent. Check the chat", "bad");
@@ -228,25 +229,36 @@ function dialog(box, close) {
 const SAVED = "feedback";
 function save() {
   const all = {}, at = Date.now();
-  for (const id of new Set([...typed.keys(), ...notes.keys()])) all[id] = { text: typed.get(id), notes: notes.get(id), at: ages.get(id) || at };
+  for (const id of new Set([...typed.keys(), ...notes.keys()])) {
+    if (find(id)?.parts) parts.set(id, find(id).parts);
+    all[id] = { text: typed.get(id), notes: notes.get(id), at: ages.get(id) || at, parts: parts.get(id) };
+  }
   try { localStorage.setItem(SAVED, JSON.stringify(all)); } catch { say("This browser can’t keep your comments. Share them before you close the page."); }
 }
 const ages = new Map(); // draft id -> when what he wrote there was first saved
+const parts = new Map(); // id of a combined draft -> the drafts in it
 function load() {
   let all = {};
   try { all = JSON.parse(localStorage.getItem(SAVED)) || {}; } catch { /* nothing readable is kept */ }
-  typed.clear(); notes.clear(); ages.clear();
+  typed.clear(); notes.clear(); ages.clear(); parts.clear();
   for (const [id, kept] of Object.entries(all)) {
     if (Date.now() - kept.at > 30 * 864e5) continue; // the draft is long gone
     ages.set(id, kept.at);
     if (kept.text) typed.set(id, kept.text);
-    if (kept.notes?.length) notes.set(id, kept.notes);
+    if (kept.parts) parts.set(id, kept.parts);
+    const list = kept.notes?.filter((n) => n?.id && n.comment);
+    if (list?.length) notes.set(id, list);
   }
 }
-load();
 addEventListener("storage", (e) => { if (e.key !== SAVED) return; load(); if (!typing()) render(true); }); // another tab
 function write(id, text) { if (text?.trim()) typed.set(id, text); else typed.delete(id); save(); }
 function pin(id, list) { if (list?.length) notes.set(id, list); else notes.delete(id); save(); }
+// Takes out what a request carried. What he wrote while it was on its way stays.
+const carry = (d) => ({ text: typed.get(d.id) || "", list: [...of(d)] });
+function sent(id, { text, list }) {
+  if ((typed.get(id) || "") === text) typed.delete(id);
+  pin(id, (notes.get(id) || []).filter((n) => !list.some((o) => o.id === n.id && o.comment === n.comment)));
+}
 
 const notable = (d) => !!d && !d.vault && (d.group === "needs" || d.group === "changing");
 const of = (d) => notes.get(d.id) || [];
@@ -254,40 +266,49 @@ const said = (d) => typed.has(d.id) || of(d).length > 0;
 const outgoing = (d) => of(d).map((n) => ({ quote: n.quote, image: n.image, area: n.area, comment: n.comment, earlier: earlier(d, n) }));
 const count = (n) => `${n} ${n === 1 ? "comment" : "comments"}`;
 // A comment stays with the text it is about. This says when a newer version does not have that text.
-const bare = (text) => text.replace(/@\{[^}]*\}|@[^\s,.:]+|[\s*_~`]+/g, "");
+const bare = (text) => text.replace(/\]\([^)\s]*\)|[\s*_~`[\]]+/g, "");
 function earlier(d, n) {
   if (!n.rev || n.rev === d.rev) return false;
-  return n.image ? !d.images?.some((i) => i.sha256 === n.image) : !!n.quote && !bare([d.text, d.question?.title, d.question?.context].filter(Boolean).join(" ")).includes(bare(n.quote));
+  const q = d.question, text = q ? [q.context, q.risks, q.effects, q.trade_offs, q.because, ...q.choices.flatMap((c) => [c.label, c.detail])].join(" ") : d.lines.flat().map((s) => s.text || "").join(" ");
+  return n.image ? !d.images?.some((i) => i.sha256 === n.image) : !!n.quote && !bare(text).includes(bare(n.quote));
 }
-// After drafts are combined or separated, each comment goes to the one that has its text.
-function rehome(from, to) {
-  const all = from.flatMap((id) => notes.get(id) || []), words = from.map((id) => typed.get(id)).filter(Boolean).join("\n\n");
-  if (!to.length || !all.length && !words) return;
-  for (const id of from) { notes.delete(id); typed.delete(id); }
-  for (const n of all) { const d = to.find((o) => !earlier(o, { ...n, rev: -1 })) || to[0]; notes.set(d.id, [...of(d), n]); }
-  if (words) typed.set(to[0].id, words);
-  save();
+// When drafts are combined or separated, here or by a thread, what he wrote goes along: to
+// the combined one, or to every part of it, as shared feedback does.
+function goAlong() {
+  let moved = false;
+  for (const id of new Set([...typed.keys(), ...notes.keys()])) {
+    if (find(id)) continue;
+    const open = OPEN.flatMap((k) => items.get(k)), whole = open.find((d) => d.parts?.includes(id));
+    const to = whole ? [whole] : open.filter((d) => parts.get(id)?.includes(d.id));
+    if (!to.length) continue;
+    for (const d of to) {
+      notes.set(d.id, [...of(d), ...(notes.get(id) || [])]);
+      if (typed.has(id)) typed.set(d.id, [typed.get(d.id), typed.get(id)].filter(Boolean).join("\n\n"));
+      if (!of(d).length) notes.delete(d.id);
+    }
+    typed.delete(id); notes.delete(id); moved = true;
+  }
+  if (moved) save();
 }
 
 // Enter saves a comment, and Shift+Enter begins a new line. A phone's keyboard has no
 // Shift+Enter, so there it begins a line and the button saves.
-const enters = (e) => e.key === "Enter" && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && !e.isComposing && !e.repeat && !finger.matches;
+const enters = (e) => e.key === "Enter" && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && !e.isComposing && e.keyCode !== 229 && !e.repeat && !finger.matches; // 229: Safari, while a word is composed
 
-// Asks for the comment. `at` is an existing one to change.
-function comment(d, about, done, at) {
+// Asks for the comment. One with an id is changed.
+function comment(d, about, done) {
   const area = make("textarea", { rows: 3, value: about.comment || "", placeholder: "Your comment", ariaLabel: "Your comment" });
   const add = make("button", { type: "button", className: "primary" }, "Save comment", cap("↵")), close = make("button", { type: "button", className: "quiet", textContent: "Cancel" });
   const box = make("dialog", { className: "note" }, about.quote || about.image ? make("blockquote", { textContent: about.quote || `${about.name}, the area you marked` }) : "", area, make("div", { className: "does" }, close, add));
   add.onclick = () => {
     if (!area.value.trim()) return area.focus();
-    const list = [...of(d)], note = { rev: d.rev, ...about, comment: area.value.trim() };
-    if (at === undefined) list.push(note); else list[at] = note;
-    pin(d.id, list);
+    const note = { id: crypto.randomUUID(), rev: d.rev, ...about, comment: area.value.trim() }, list = of(d);
+    pin(d.id, list.some((n) => n.id === note.id) ? list.map((n) => (n.id === note.id ? note : n)) : [...list, note]);
     box.close();
     render(true);
     done?.();
   };
-  area.onkeydown = (e) => { if (enters(e) || e.key === "Enter" && held(e) && !e.repeat) { e.preventDefault(); add.click(); } };
+  area.onkeydown = (e) => { if (enters(e) || e.key === "Enter" && held(e) && !e.repeat) { e.preventDefault(); e.stopPropagation(); add.click(); } }; // the page must not take it for "send"
   dialog(box, close);
   area.focus();
 }
@@ -295,11 +316,11 @@ function comment(d, about, done, at) {
 // The comments so far, above the box they are sent with.
 function pinned(d) {
   if (!of(d).length) return "";
-  return make("ul", { className: "pins" }, ...of(d).map((n, i) => {
+  return make("ul", { className: "pins" }, ...of(d).map((n) => {
     const open = make("button", { type: "button", title: "Change this comment" }, n.quote || n.image ? make("em", { textContent: (earlier(d, n) ? "Earlier version: " : "") + (n.quote ? `“${n.quote}”` : n.name) }) : "", make("span", { textContent: n.comment }));
     const drop = make("button", { type: "button", className: "drop", textContent: "×", ariaLabel: "Remove this comment" });
-    open.onclick = () => comment(d, n, null, i);
-    drop.onclick = () => { pin(d.id, of(d).filter((o) => o !== n)); render(true); };
+    open.onclick = () => comment(d, n);
+    drop.onclick = () => { pin(d.id, of(d).filter((o) => o.id !== n.id)); render(true); };
     return make("li", {}, open, drop);
   }));
 }
@@ -542,7 +563,7 @@ function box(d, { value, label, hint, first, second, now }) {
   const keep = action("Save comment", () => {
     if (!area.value.trim()) return;
     typed.delete(d.id);
-    pin(d.id, [...of(d), { rev: d.rev, comment: area.value.trim() }]);
+    pin(d.id, [...of(d), { id: crypto.randomUUID(), rev: d.rev, comment: area.value.trim() }]);
     render(true);
     $("box")?.focus({ preventScroll: true });
   }, "text keep");
@@ -576,6 +597,7 @@ async function approve(d, button, at) {
   await during(button, "Waiting for passkey…", async () => {
     const asking = await call("/api/approve/begin", { id: d.id, rev: d.rev, hash: d.hash, own: d.replies || "", seen: d.said?.at(-1)?.id || "", ...(at ? { send_at: at } : {}) });
     const credential = await passkey(asking.options);
+    if (said(d)) throw new Error("You wrote a comment meanwhile, so nothing was sent. Share or remove it first.");
     button.textContent = at ? "Scheduling…" : "Sending…";
     let sent;
     try { sent = await call("/api/approve/finish", { ticket: asking.ticket, credential }); } finally { stays(d); await refresh(true); }
@@ -659,13 +681,14 @@ function answering(d) {
   const answer = action("", (b) => {
     if (!picked(d) && !said(d)) return $("box").focus();
     return during(b, "Answering…", async () => {
-      await call("/api/answer", { id: d.id, rev: d.rev, choice: picked(d), words: words(), notes: outgoing(d) });
-      sent(d.id);
+      const all = carry(d);
+      await call("/api/answer", { id: d.id, rev: d.rev, choice: picked(d), words: all.text, notes: outgoing(d) });
+      sent(d.id, all);
       stays(d);
       await refresh(true);
     });
   });
-  const ask = action("Ask the thread", (b) => during(b, "Asking…", () => back(d, words())));
+  const ask = action("Ask the thread", (b) => during(b, "Asking…", () => back(d)));
   const yes = make("span");
   answer.replaceChildren(yes);
   const b = box(d, { value: words(), label: "Note", hint: "", first: ask, second: answer, now: () => {
@@ -729,10 +752,8 @@ function message(d) {
       const made = await call("/api/merge", { drafts: alike.map((o) => ({ id: o.id, rev: o.rev })) });
       choose(made.id);
       await refresh(true);
-      const one = find(made.id);
-      if (one) { rehome(alike.map((o) => o.id), [one]); render(true); }
     }), "text"));
-    if (d.merged) links.append(action("Separate them again", (b) => during(b, "Separating…", async () => { await call("/api/split", { id: d.id, rev: d.rev }); await refresh(true); rehome([d.id], items.get("pending").filter((o) => o.to.id === d.to.id && o.id !== d.id)); render(true); }), "text"));
+    if (d.merged) links.append(action("Separate them again", (b) => during(b, "Separating…", async () => { await call("/api/split", { id: d.id, rev: d.rev }); await refresh(true); }), "text"));
   }
   links.append(make("small", { textContent: [`Written ${age(d.updated) === "now" ? "just now" : age(d.updated) + " ago"}`, d.threads[0].machine && `on ${d.threads[0].machine}`, d.edited && "edited by you", d.group === "needs" && `expires ${clock(d.expires)}`].filter(Boolean).join(", ") }));
   node.append(links);
@@ -770,10 +791,10 @@ function settled(d) {
 // and never sends anything.
 function dock(d) {
   if (d.vault) return d.group === "needs" && /^https:/.test(d.vault.link || "") ? make("div", { className: "dock" }, make("a", { className: "primary wide", href: d.vault.link, target: "_blank", rel: "noreferrer" }, "Open in agent-vault", cap(chord("go")))) : "";
-  if (d.decided) return make("div", { className: "dock" }, settled(d), of(d).length ? make("div", { className: "box" }, make("label", {}, "Never sent", make("em", { textContent: "This was settled before you shared these." })), pinned(d)) : "");
+  if (d.decided || d.state === "sending") return make("div", { className: "dock" }, settled(d), said(d) ? make("div", { className: "box" }, make("label", {}, "Never shared", make("em", { textContent: "This was settled before you shared what you wrote." })), pinned(d), typed.has(d.id) ? make("p", { className: "left", textContent: typed.get(d.id) }) : "") : "");
   if (d.question && d.group === "needs") return make("div", { className: "dock" }, answering(d));
   if (d.group === "scheduled") return scheduled(d);
-  const share = action("Share feedback", (b) => during(b, "Sharing…", () => back(d, typed.get(d.id) || "")));
+  const share = action("Share feedback", (b) => during(b, "Sharing…", () => back(d)));
   const go = d.group === "needs" ? action(coming(d) ? `Send ${when(d.send_at)}` : "Send message", (b) => approve(d, b, coming(d) ? d.send_at : "")) : d.group === "held" ? action("Take off hold", (b) => release(d, b)) : null;
   const more = d.group === "needs" ? action(arrow("m5 7 4 4 4-4"), () => later(d, go)) : null;
   if (more) more.title = more.ariaLabel = "Send later";
@@ -790,22 +811,12 @@ function dock(d) {
   return make("div", { className: "dock" }, why || "", d.group === "changing" ? settled(d) : "", settle(d), b.node);
 }
 // Feedback with its comments. What he wrote is kept until it has arrived.
-async function back(d, text) {
-  await call("/api/feedback", { id: d.id, rev: d.rev, text, notes: outgoing(d) });
-  sent(d.id);
+async function back(d) {
+  const all = carry(d);
+  await call("/api/feedback", { id: d.id, rev: d.rev, text: all.text, notes: outgoing(d) });
+  sent(d.id, all);
   stays(d);
   await refresh(true);
-}
-const sent = (id) => { typed.delete(id); notes.delete(id); save(); };
-// All he wrote, on every draft: each thread gets its own in one message.
-const written = () => OPEN.flatMap((k) => items.get(k)).filter((d) => notable(d) && said(d));
-async function shareAll() {
-  const all = written(), failed = [];
-  for (const d of all) {
-    try { await call("/api/feedback", { id: d.id, rev: d.rev, text: typed.get(d.id) || "", notes: outgoing(d) }); sent(d.id); } catch (e) { failed.push(`${d.to.name}: ${e.message}`); }
-  }
-  await refresh(true);
-  if (failed.length) say("Not shared, and still saved here. " + failed.join(" ")); else say(`Feedback on ${all.length} messages sent.`, true);
 }
 async function decide(d, path, more, done) {
   await call(path, { id: d.id, rev: d.rev, ...more });
@@ -926,8 +937,6 @@ function sidebar() {
     };
     return chip;
   }))] : [];
-  const mine = written().length;
-  if (mine > 1) filter.push(make("div", { className: "shareall" }, action(`Share your feedback on ${mine} messages`, (b) => during(b, "Sharing…", shareAll))));
   $("side").replaceChildren(...filter, ...LISTS.map((l) => {
     const list = listed(l.key), many = l.key !== "settled" && new Set(list.map((d) => d.app)).size > 1;
     const rows = list.length ? list.flatMap((d, i) => [many && d.app !== list[i - 1]?.app ? make("h3", { textContent: d.app }) : "", row(d)]).filter(Boolean) : [make("p", { className: "none", textContent: l.empty })];
@@ -1083,6 +1092,11 @@ function take(answer, force) {
   for (const d of answer.decided) { d.group = d.state === "sent" ? "sent" : "closed"; items.get("settled").push(d); }
   for (const k of OPEN) items.set(k, arrange(items.get(k)));
   if (app && !answer.drafts.some((d) => d.app === app)) app = "";
+  goAlong();
+  if (chosen && !find(chosen)) { // a combined one was separated: he stays with its first part
+    const part = OPEN.flatMap((k) => items.get(k)).find((d) => before?.parts?.includes(d.id));
+    if (part) { if (stay?.id === chosen) stay.id = part.id; choose(part.id); }
+  }
   if (chosen && !find(chosen)) {
     if (!before) say("That link is not here any more. Items are kept for a month after they are settled, and answers for a year.");
     choose("");
@@ -1112,4 +1126,5 @@ async function follow() {
 }
 document.addEventListener("visibilitychange", () => { if (document.hidden) line?.abort(); });
 setInterval(() => { if (!document.hidden && !$("app").hidden) sidebar(); }, 60000); // the ages
+load();
 refresh(true).catch((error) => { if ($("gate").hidden) say(error.message); }).finally(follow);
