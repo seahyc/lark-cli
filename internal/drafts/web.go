@@ -141,6 +141,12 @@ func (p *Page) Handler() http.Handler {
 		}
 		return ok, p.store.Answer(q.ID, q.Rev, q.Choice, words)
 	})
+	handle(p, mux, "POST /api/replies", func(q struct {
+		Pick
+		Own string `json:"own"`
+	}) (any, error) {
+		return ok, p.store.Choose(q.ID, q.Own)
+	})
 	handle(p, mux, "POST /api/merge", func(q struct {
 		Drafts []Pick `json:"drafts"`
 	}) (any, error) {
@@ -433,6 +439,7 @@ type view struct {
 	App      string      `json:"app"`
 	Kind     string      `json:"kind"`
 	Until    string      `json:"until,omitempty"`
+	Replies  string      `json:"replies"`         // who answers them; "" for the bot
 	Said     []Said      `json:"said,omitempty"`  // the conversation it joins
 	Newer    int         `json:"newer,omitempty"` // how many of those came after it was written
 	Stale    string      `json:"stale,omitempty"` // why it may no longer fit
@@ -500,6 +507,9 @@ func (p *Page) view(d *Draft, said []Said) view {
 				v.Stale = "Written more than a day ago"
 			}
 		}
+	}
+	if d.pending() && d.Question == nil {
+		v.Replies = d.replier()
 	}
 	if !d.To.New && d.Question == nil {
 		v.Chat = "https://applink.larksuite.com/client/chat/open?openChatId=" + url.QueryEscape(d.To.ID)

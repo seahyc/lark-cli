@@ -1119,3 +1119,43 @@ func TestAnApprovalWaitsForWhatWasSaidSince(t *testing.T) {
 		t.Fatal(code, out)
 	}
 }
+
+func TestTheThreadAnswersTheRepliesUnlessTheOwnerSaysNo(t *testing.T) {
+	w := newWorld(t)
+	w.signIn()
+	shown := func(id string) string {
+		var got struct{ Drafts []view }
+		r := httptest.NewRequest("GET", origin+"/api/drafts", nil)
+		r.Header.Set("X-Page", pageVersion())
+		w.do(w.page, r, &got)
+		for _, v := range got.Drafts {
+			if v.ID == id {
+				return v.Replies
+			}
+		}
+		t.Fatal("not on the page")
+		return ""
+	}
+	d := w.add("one")
+	if shown(d.ID) != "t3:one" {
+		t.Fatal("not ticked from the start")
+	}
+	if code := w.post("/api/replies", map[string]any{"id": d.ID, "own": "t3:other"}, nil); code != 400 {
+		t.Fatalf("a thread that did not write it got %d", code)
+	}
+	if code := w.post("/api/replies", map[string]any{"id": d.ID, "own": ""}, nil); code != 200 {
+		t.Fatal(code)
+	}
+	if _, err := w.store.Replace(d.ID, Request{Origin: w.session, Text: "two"}); err != nil {
+		t.Fatal(err)
+	}
+	w.reopen()
+	if shown(d.ID) != "" {
+		t.Fatal("his no was forgotten")
+	}
+	a, b := w.add("a"), w.add("b")
+	m, err := w.store.Merge([]Pick{{a.ID, 1}, {b.ID, 1}})
+	if err != nil || shown(m.ID) != "t3:one" {
+		t.Fatal(err)
+	}
+}

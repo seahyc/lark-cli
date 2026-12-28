@@ -141,7 +141,8 @@ type Draft struct {
 	Updated  time.Time         `json:"updated"` // when its session last wrote it
 	Expires  time.Time         `json:"expires"`
 
-	Own       string    `json:"own,omitempty"` // origin that may handle the replies
+	Own       string    `json:"own,omitempty"`     // origin that may handle the replies, once approved
+	Replies   *string   `json:"replies,omitempty"` // who the owner chose for them so far: an origin, or "" for the bot
 	Proof     *Proof    `json:"proof,omitempty"`
 	Decided   time.Time `json:"decided,omitzero"`
 	Note      string    `json:"note,omitempty"`
@@ -154,19 +155,20 @@ type Draft struct {
 
 // Event tells one origin what became of its draft.
 type Event struct {
-	Seq       int64  `json:"seq"`
-	DraftID   string `json:"draft_id"`
-	Origin    string `json:"origin"`
-	State     string `json:"state"` // the draft's; "changes wanted" carries feedback in Note
-	To        Place  `json:"to"`
-	MessageID string `json:"message_id,omitempty"`
-	RootID    string `json:"root_id,omitempty"`
-	Own       bool   `json:"own"`
-	Note      string `json:"note,omitempty"`
-	Why       string `json:"why,omitempty"`
-	Text      string `json:"text"`             // the final text, mentions by name
-	Changed   bool   `json:"changed"`          // the owner edited or merged it
-	Merged    int    `json:"merged,omitempty"` // how many drafts went into it
+	Seq        int64  `json:"seq"`
+	DraftID    string `json:"draft_id"`
+	Origin     string `json:"origin"`
+	State      string `json:"state"` // the draft's; "changes wanted" carries feedback in Note
+	To         Place  `json:"to"`
+	MessageID  string `json:"message_id,omitempty"`
+	RootID     string `json:"root_id,omitempty"`
+	Own        bool   `json:"own"`
+	OwnDefault bool   `json:"own_default,omitempty"` // it was on from the start and approved so, not chosen by hand
+	Note       string `json:"note,omitempty"`
+	Why        string `json:"why,omitempty"`
+	Text       string `json:"text"`             // the final text, mentions by name
+	Changed    bool   `json:"changed"`          // the owner edited or merged it
+	Merged     int    `json:"merged,omitempty"` // how many drafts went into it
 
 	Answer *Answer `json:"answer,omitempty"` // to a question
 }
@@ -705,6 +707,9 @@ func (s *Store) Merge(picks []Pick) (*Draft, error) {
 		}
 	}
 	m.Why = strings.Join(whys, " ")
+	if !slices.ContainsFunc(from, func(d *Draft) bool { return d.replier() != "" }) {
+		m.Replies = new(string) // he had said no for each of them
+	}
 	s.mu.Unlock()
 	if err := s.compose(m, strings.Join(texts, "\n\n")); err != nil {
 		return nil, err
@@ -773,6 +778,30 @@ func (s *Store) restore(m *Draft) {
 		}
 	}
 	delete(s.data.Drafts, m.ID)
+}
+
+// replier is who handles the replies unless the owner says otherwise: the session
+// that wrote the draft, or the first of several.
+func (d *Draft) replier() string {
+	if d.Replies != nil && (*d.Replies == "" || slices.ContainsFunc(d.Origins, func(o Origin) bool { return o.ID == *d.Replies })) {
+		return *d.Replies
+	}
+	return d.Origins[0].ID
+}
+
+// Choose keeps who the owner wants to handle the replies, also for later versions.
+func (s *Store) Choose(id, own string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.data.Drafts[id]
+	if d == nil || !d.pending() || d.Question != nil {
+		return errGone
+	}
+	if own != "" && !slices.ContainsFunc(d.Origins, func(o Origin) bool { return o.ID == own }) {
+		return problem(400, "That thread did not write this message.")
+	}
+	d.Replies = &own
+	return s.save()
 }
 
 // Hold puts a draft aside, or takes it back.
@@ -962,7 +991,7 @@ func (s *Store) finish(d *Draft, state, note string) {
 		}
 	}
 	for _, t := range tell {
-		s.tell(t, Event{State: state, To: d.To, MessageID: d.MessageID, RootID: d.RootID, Own: d.Own == t.Origins[0].ID,
+		s.tell(t, Event{State: state, To: d.To, MessageID: d.MessageID, RootID: d.RootID, Own: d.Own == t.Origins[0].ID, OwnDefault: d.Own == t.Origins[0].ID && d.Replies == nil,
 			Note: note, Text: d.Readable(), Changed: d.Edited || t.Edited || len(d.Sources) > 0, Merged: len(d.Sources)})
 	}
 }
