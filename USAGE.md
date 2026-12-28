@@ -55,6 +55,42 @@ command (`msg send`, `dm`, `api`). It reads one JSON object on stdin:
 
 Any other failure, or a hook slower than 15 seconds, only prints a warning. Messages sent as the user run no hook.
 
+#### Message drafts (optional)
+
+`lark draft` leaves a message for its owner to approve on a web page instead of sending it. `lark draft serve` runs
+the page and the service behind it on one always-on machine; other machines write to it.
+
+A machine that writes drafts needs three settings (`lark config set`):
+
+- `drafts.url`: the service's agent address, such as `http://127.0.0.1:18741`. Reach it through a tunnel; it has no TLS.
+- `drafts.token_file`: a file with this machine's token.
+- `drafts.origin_command`: a command that prints the session writing the draft: `{"id", "title", "url"}`.
+
+The service reads a JSON configuration that only its administrator should be able to write:
+
+```json
+{"origin": "https://messages.example.com", "rp_id": "example.com", "owner_chat": "oc_…", "sender_name": "Bot",
+ "web": "127.0.0.1:8741", "agent": "127.0.0.1:8742",
+ "keys": [{"id": "…", "x": "…", "y": "…"}],
+ "clients": [{"name": "Laptop", "prefix": "laptop:", "token_sha256": "…"}]}
+```
+
+`keys` are the public halves of the owner's passkeys (ES256, base64url). `rp_id` is the host name they were made for:
+the page's own, or a parent of it. There is no way to add one from the page. `owner_chat` is the owner's direct chat
+with the bot; no other direct chat is accepted. Put a TLS proxy that keeps the `Host` header in front of `web`, and
+never expose `agent`. A client's sessions must have ids that start with its `prefix`, and it sees only those.
+
+How it stays honest:
+
+- The service asks Lark for the chat's name, its members and the message replied to. The page draws the message from
+  the content that will be sent.
+- Each approval is a passkey signature over a digest of the content's hash, the draft's revision and who may answer the
+  replies. The signature is kept with the draft.
+- `sending` is written down before the send. If Lark gives no clear answer the draft ends as `unsure` and is not sent
+  again.
+- `GET /agent/events?wait=25` gives a machine the outcomes and the owner's feedback for its sessions;
+  `POST /agent/events/<seq>/taken` confirms one. The page shows feedback as not delivered until then.
+
 ### 3. Authenticate
 
 ```bash
@@ -668,6 +704,21 @@ Output:
 ```
 
 **Note:** Messages can be recalled within 24 hours of sending. Group owners and administrators can recall member messages within 1 year. The bot must have permission to recall the target message.
+
+#### Drafts for approval
+
+```bash
+./lark draft add --to oc_xxx --why "They asked when the job moves." --text "It moves on **Thursday**."
+./lark draft add --to oc_xxx --parent-id om_xxx --why "Answers their question." --text - < reply.md
+./lark draft list [--all]      # this session's drafts, or this machine's
+./lark draft show d-xxx        # state, text, feedback, message id
+./lark draft replace d-xxx --text "…" [--why "…"]
+./lark draft withdraw d-xxx
+```
+
+`--to` is a group the bot is in, or `me` for the owner's own chat with it. States: `waiting`, `changes wanted` (the
+owner left feedback; `replace` brings it back to him), `merged`, `sent`, `failed` (Lark refused it), `unsure`,
+`rejected`, `withdrawn`, `expired` (after three days). Text only: no images or files.
 
 ### Documents
 

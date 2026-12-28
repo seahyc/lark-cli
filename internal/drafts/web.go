@@ -1,0 +1,374 @@
+package drafts
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"embed"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed web
+var assets embed.FS
+
+const (
+	cookieName  = "__Host-drafts"
+	sessionLife = 7 * 24 * time.Hour
+	ticketLife  = 3 * time.Minute
+	maxTickets  = 64
+)
+
+// approvalTicket is one passkey question that was asked. It is used at most once.
+type approvalTicket struct {
+	challenge []byte
+	statement string // what an approval signs; empty for a sign-in
+	id        string
+	rev       int
+	hash, own string
+	expires   time.Time
+}
+
+// Page is the owner's door.
+type Page struct {
+	store     *Store
+	cfg       *Config
+	host      string
+	mu        sync.Mutex
+	sessions  map[[32]byte]time.Time
+	logins    map[string]approvalTicket // anyone may ask to sign in, so these are apart
+	approvals map[string]approvalTicket
+}
+
+func NewPage(s *Store) *Page {
+	u, _ := url.Parse(s.cfg.Origin)
+	return &Page{store: s, cfg: s.cfg, host: u.Host, sessions: map[[32]byte]time.Time{},
+		logins: map[string]approvalTicket{}, approvals: map[string]approvalTicket{}}
+}
+
+func (p *Page) Handler() http.Handler {
+	mux := http.NewServeMux()
+	for path, name := range map[string]string{"/{$}": "index.html", "/app.js": "app.js", "/app.css": "app.css", "/icon.svg": "icon.svg"} {
+		kind := map[string]string{"html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml"}[name[strings.LastIndex(name, ".")+1:]]
+		body, err := assets.ReadFile("web/" + name)
+		if err != nil {
+			panic(err)
+		}
+		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", kind+"; charset=utf-8")
+			w.Write(body)
+		})
+	}
+	mux.HandleFunc("POST /api/login/begin", func(w http.ResponseWriter, r *http.Request) {
+		challenge := make([]byte, 32)
+		rand.Read(challenge)
+		p.ask(w, p.logins, approvalTicket{challenge: challenge})
+	})
+	mux.HandleFunc("POST /api/login/finish", p.signIn)
+	handle(p, mux, "GET /api/drafts", func(struct{}) (any, error) { return p.list(), nil })
+	handle(p, mux, "POST /api/edit", func(q struct {
+		Pick
+		Text string `json:"text"`
+	}) (any, error) {
+		_, err := p.store.Edit(q.ID, q.Rev, q.Text)
+		return ok, err
+	})
+	handle(p, mux, "POST /api/reject", func(q struct {
+		Pick
+		Note string `json:"note"`
+	}) (any, error) {
+		return ok, p.store.Reject(q.ID, q.Rev, q.Note)
+	})
+	handle(p, mux, "POST /api/feedback", func(q struct {
+		Pick
+		Text string `json:"text"`
+	}) (any, error) {
+		return ok, p.store.Ask(q.ID, q.Rev, q.Text)
+	})
+	handle(p, mux, "POST /api/merge", func(q struct {
+		Drafts []Pick `json:"drafts"`
+	}) (any, error) {
+		d, err := p.store.Merge(q.Drafts)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"id": d.ID}, nil
+	})
+	handle(p, mux, "POST /api/split", func(q Pick) (any, error) { return ok, p.store.Split(q.ID, q.Rev) })
+	mux.HandleFunc("POST /api/approve/begin", p.beginApproval)
+	handle(p, mux, "POST /api/approve/finish", p.finishApproval)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		h.Set("Cache-Control", "no-store")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Robots-Tag", "noindex")
+		h.Set("Strict-Transport-Security", "max-age=31536000")
+		if r.Host != p.host {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		if r.Method == http.MethodPost && (r.Header.Get("Origin") != p.cfg.Origin || r.Header.Get("Content-Type") != "application/json") {
+			answer(w, nil, problem(403, "That request did not come from this page."))
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
+		mux.ServeHTTP(w, r)
+	})
+}
+
+var ok = map[string]bool{"ok": true}
+
+// handle adds a call that only a signed-in owner may make.
+func handle[Q any](p *Page, mux *http.ServeMux, pattern string, do func(Q) (any, error)) {
+	mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		var q Q
+		if !p.admit(w, r, &q) {
+			return
+		}
+		v, err := do(q)
+		answer(w, v, err)
+	})
+}
+
+func (p *Page) admit(w http.ResponseWriter, r *http.Request, q any) bool {
+	if !p.signedIn(r) {
+		answer(w, nil, problem(401, "Sign in to continue."))
+		return false
+	}
+	if r.Method == http.MethodPost && json.NewDecoder(r.Body).Decode(q) != nil {
+		answer(w, nil, problem(400, "The page sent something unreadable. Reload it."))
+		return false
+	}
+	return true
+}
+
+func (p *Page) signedIn(r *http.Request) bool {
+	c, err := r.Cookie(cookieName)
+	if err != nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	until, found := p.sessions[sha256.Sum256([]byte(c.Value))]
+	return found && p.store.now().Before(until)
+}
+
+// ask keeps a ticket and answers with what the browser's passkey needs.
+func (p *Page) ask(w http.ResponseWriter, in map[string]approvalTicket, t approvalTicket) {
+	name := rand.Text()
+	t.expires = p.store.now().Add(ticketLife)
+	p.mu.Lock()
+	oldest := ""
+	for id, have := range in {
+		if !p.store.now().Before(have.expires) {
+			delete(in, id)
+		} else if oldest == "" || have.expires.Before(in[oldest].expires) {
+			oldest = id
+		}
+	}
+	if len(in) >= maxTickets {
+		delete(in, oldest)
+	}
+	in[name] = t
+	p.mu.Unlock()
+	keys := []map[string]string{}
+	for _, k := range p.cfg.Keys {
+		keys = append(keys, map[string]string{"type": "public-key", "id": k.ID})
+	}
+	answer(w, map[string]any{"ticket": name, "options": map[string]any{
+		"challenge": b64.EncodeToString(t.challenge), "rpId": p.cfg.RPID, "allowCredentials": keys,
+		"userVerification": "required", "timeout": ticketLife.Milliseconds(),
+	}}, nil)
+}
+
+type signed struct {
+	Ticket     string    `json:"ticket"`
+	Credential Assertion `json:"credential"`
+}
+
+// redeem uses a ticket up and checks the passkey's answer to it.
+func (p *Page) redeem(in map[string]approvalTicket, q signed) (approvalTicket, error) {
+	p.mu.Lock()
+	t, found := in[q.Ticket]
+	delete(in, q.Ticket)
+	p.mu.Unlock()
+	if !found || !p.store.now().Before(t.expires) {
+		return t, problem(400, "That took too long. Try again.")
+	}
+	if err := verifyAssertion(q.Credential, p.cfg.Keys, p.cfg.RPID, p.cfg.Origin, t.challenge); err != nil {
+		return t, problem(403, "The passkey could not be verified. Nothing was sent.")
+	}
+	return t, nil
+}
+
+func (p *Page) signIn(w http.ResponseWriter, r *http.Request) {
+	var q signed
+	if json.NewDecoder(r.Body).Decode(&q) != nil {
+		answer(w, nil, problem(400, "The page sent something unreadable. Reload it."))
+		return
+	}
+	if _, err := p.redeem(p.logins, q); err != nil {
+		answer(w, nil, err)
+		return
+	}
+	token := rand.Text() + rand.Text()
+	now := p.store.now()
+	p.mu.Lock()
+	for id, until := range p.sessions {
+		if !now.Before(until) {
+			delete(p.sessions, id)
+		}
+	}
+	p.sessions[sha256.Sum256([]byte(token))] = now.Add(sessionLife)
+	p.mu.Unlock()
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: "/", Secure: true, HttpOnly: true,
+		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionLife.Seconds())})
+	answer(w, ok, nil)
+}
+
+type approval struct {
+	Pick
+	Hash string `json:"hash"`
+	Own  string `json:"own"`
+}
+
+func (p *Page) beginApproval(w http.ResponseWriter, r *http.Request) {
+	var q approval
+	if !p.admit(w, r, &q) {
+		return
+	}
+	if err := p.store.Check(q.ID, q.Rev, q.Hash, q.Own); err != nil {
+		answer(w, nil, err)
+		return
+	}
+	// The passkey signs a digest of exactly what is approved.
+	statement, _ := json.Marshal(map[string]any{"approve": q.ID, "rev": q.Rev, "message_sha256": q.Hash, "replies": q.Own, "nonce": rand.Text()})
+	digest := sha256.Sum256(statement)
+	p.ask(w, p.approvals, approvalTicket{challenge: digest[:], statement: string(statement), id: q.ID, rev: q.Rev, hash: q.Hash, own: q.Own})
+}
+
+func (p *Page) finishApproval(q signed) (any, error) {
+	t, err := p.redeem(p.approvals, q)
+	if err != nil {
+		return nil, err
+	}
+	d, err := p.store.Send(t.id, t.rev, t.hash, t.own, Proof{Statement: t.statement, Assertion: q.Credential, At: p.store.now()})
+	if err != nil {
+		return nil, err
+	}
+	warning := ""
+	switch d.State {
+	case Failed:
+		warning = "Lark refused the message, so it was not sent. The thread knows. Lark said: " + d.Note
+	case Unsure:
+		warning = "It is not clear whether the message to " + d.To.Name + " was sent. Check the chat. It will not be sent again."
+	}
+	return map[string]string{"state": d.State, "warning": warning}, nil
+}
+
+// ---- what the page shows ----
+
+// Segment is a piece of a line, taken from the content that will be sent.
+type Segment struct {
+	Text   string `json:"text"`
+	Href   string `json:"href,omitempty"`
+	At     string `json:"at,omitempty"`
+	Bold   bool   `json:"bold,omitempty"`
+	Italic bool   `json:"italic,omitempty"`
+}
+
+// lines reads back Lark content, so the page shows what goes out and not what
+// somebody meant to write.
+func lines(p Payload, names map[string]string) [][]Segment {
+	out := [][]Segment{}
+	if p.MsgType == "text" {
+		var c struct{ Text string }
+		json.Unmarshal([]byte(p.Content), &c)
+		for _, line := range strings.Split(c.Text, "\n") {
+			out = append(out, []Segment{{Text: line}})
+		}
+		return out
+	}
+	var post map[string]struct {
+		Content [][]struct {
+			Tag, Text, Href string
+			UserID          string `json:"user_id"`
+			Style           []string
+		}
+	}
+	json.Unmarshal([]byte(p.Content), &post)
+	for _, line := range post["en_us"].Content {
+		segments := []Segment{}
+		for _, e := range line {
+			switch s := (Segment{Text: e.Text}); e.Tag {
+			case "at":
+				name := names[e.UserID]
+				if name == "" {
+					name = e.UserID
+				}
+				segments = append(segments, Segment{At: name})
+			case "a":
+				s.Href = e.Href
+				segments = append(segments, s)
+			default:
+				for _, style := range e.Style {
+					s.Bold, s.Italic = s.Bold || style == "bold", s.Italic || style == "italic"
+				}
+				segments = append(segments, s)
+			}
+		}
+		out = append(out, segments)
+	}
+	return out
+}
+
+type view struct {
+	ID       string      `json:"id"`
+	Rev      int         `json:"rev"`
+	Hash     string      `json:"hash"`
+	To       Place       `json:"to"`
+	Reply    *Quote      `json:"reply,omitempty"`
+	Why      string      `json:"why"`
+	Lines    [][]Segment `json:"lines"`
+	Text     string      `json:"text"`
+	Sender   string      `json:"sender"`
+	Threads  []Origin    `json:"threads"`
+	Expires  time.Time   `json:"expires"`
+	Warnings []string    `json:"warnings,omitempty"`
+	Edited   bool        `json:"edited,omitempty"`
+	Merged   bool        `json:"merged,omitempty"`
+	Changes  bool        `json:"changes,omitempty"` // waits for the thread, not for the owner
+	Feedback []Feedback  `json:"feedback,omitempty"`
+	Before   string      `json:"before,omitempty"`
+}
+
+type decidedView struct {
+	State  string    `json:"state"`
+	To     string    `json:"to"`
+	At     time.Time `json:"at"`
+	Detail string    `json:"detail,omitempty"`
+}
+
+func (p *Page) list() any {
+	waiting, decided := p.store.Lists()
+	drafts, past := []view{}, []decidedView{}
+	for _, d := range waiting {
+		drafts = append(drafts, view{ID: d.ID, Rev: d.Rev, Hash: d.Payload.Hash(), To: d.To, Reply: d.Reply, Why: d.Why,
+			Lines: lines(d.Payload, d.Names), Text: d.Readable(), Sender: p.cfg.SenderName, Threads: d.Origins, Expires: d.Expires,
+			Warnings: d.Warnings, Edited: d.Edited, Merged: len(d.Sources) > 0,
+			Changes: d.State == Changes, Feedback: d.Feedback, Before: d.Before})
+	}
+	said := map[string]string{Sent: "Sent", Failed: "Not sent", Unsure: "Unclear, check the chat", Rejected: "Rejected", Expired: "Expired"}
+	for _, d := range decided {
+		if said[d.State] != "" && len(past) < 10 {
+			past = append(past, decidedView{said[d.State], d.To.Name, d.Decided, d.Note})
+		}
+	}
+	return map[string]any{"drafts": drafts, "decided": past}
+}

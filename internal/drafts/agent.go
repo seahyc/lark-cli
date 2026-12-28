@@ -1,0 +1,162 @@
+package drafts
+
+import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// AgentHandler is the door for programs that write drafts. A credential covers
+// one machine's sessions. There is deliberately no call here that approves,
+// edits as the owner, or sends.
+func (s *Store) AgentHandler() http.Handler {
+	mux := http.NewServeMux()
+	handle := func(pattern string, do func(c Client, r *http.Request) (any, error)) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			c, ok := s.client(r)
+			if !ok {
+				answer(w, nil, problem(401, "This machine's credential is not accepted."))
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
+			got, err := do(c, r)
+			answer(w, got, err)
+		})
+	}
+	// read decodes a request and checks that its session is this machine's.
+	read := func(c Client, r *http.Request) (Request, error) {
+		var q Request
+		if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+			return q, problem(400, "The request is not valid JSON.")
+		}
+		if !strings.HasPrefix(q.Origin.ID, c.Prefix) || len(q.Origin.ID) == len(c.Prefix) {
+			return q, problem(403, "A draft must come from a session on this machine.")
+		}
+		q.Origin.Machine = c.Name
+		q.Origin.Title = shorten(q.Origin.Title, 200)
+		if !strings.HasPrefix(q.Origin.URL, "https://") {
+			q.Origin.URL = ""
+		}
+		return q, nil
+	}
+	handle("POST /agent/drafts", func(c Client, r *http.Request) (any, error) {
+		q, err := read(c, r)
+		if err != nil {
+			return nil, err
+		}
+		return s.brief(s.Add(q))
+	})
+	handle("POST /agent/drafts/{id}/replace", func(c Client, r *http.Request) (any, error) {
+		q, err := read(c, r)
+		if err != nil {
+			return nil, err
+		}
+		return s.brief(s.Replace(r.PathValue("id"), q.Origin.ID, q.Text, strings.TrimSpace(q.Why)))
+	})
+	handle("POST /agent/drafts/{id}/withdraw", func(c Client, r *http.Request) (any, error) {
+		q, err := read(c, r)
+		if err != nil {
+			return nil, err
+		}
+		return s.brief(s.Withdraw(r.PathValue("id"), q.Origin.ID))
+	})
+	handle("GET /agent/drafts", func(c Client, r *http.Request) (any, error) {
+		out := []Brief{}
+		for _, d := range s.Mine(c.Prefix) {
+			b, _ := s.brief(d, nil)
+			out = append(out, *b.(*Brief))
+		}
+		return map[string]any{"drafts": out, "page": s.cfg.Origin}, nil
+	})
+	handle("GET /agent/events", func(c Client, r *http.Request) (any, error) {
+		seconds, _ := strconv.Atoi(r.URL.Query().Get("wait"))
+		deadline := time.After(time.Duration(min(max(seconds, 0), 50)) * time.Second)
+		for {
+			events, more := s.Events(c.Prefix)
+			if len(events) > 0 {
+				return map[string]any{"events": events}, nil
+			}
+			select {
+			case <-more:
+			case <-deadline:
+				return map[string]any{"events": events}, nil
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			}
+		}
+	})
+	handle("POST /agent/events/{seq}/taken", func(c Client, r *http.Request) (any, error) {
+		seq, err := strconv.ParseInt(r.PathValue("seq"), 10, 64)
+		if err != nil {
+			return nil, problem(400, "Not an event number.")
+		}
+		return map[string]any{"ok": true}, s.Taken(c.Prefix, seq)
+	})
+	return mux
+}
+
+// Brief is a draft as its author sees it.
+type Brief struct {
+	ID        string    `json:"id"`
+	State     string    `json:"state"`
+	Origin    string    `json:"origin"`
+	Title     string    `json:"title,omitempty"`
+	To        Place     `json:"to"`
+	Reply     *Quote    `json:"reply,omitempty"`
+	Why       string    `json:"why"`
+	Text      string    `json:"text"`
+	Warnings  []string  `json:"warnings,omitempty"`
+	Note      string    `json:"note,omitempty"`
+	Feedback  []string  `json:"feedback,omitempty"`
+	MessageID string    `json:"message_id,omitempty"`
+	Expires   time.Time `json:"expires"`
+	Page      string    `json:"page"`
+}
+
+func (s *Store) brief(d *Draft, err error) (any, error) {
+	if err != nil {
+		return nil, err
+	}
+	var feedback []string
+	for _, f := range d.Feedback {
+		feedback = append(feedback, f.Text)
+	}
+	return &Brief{Feedback: feedback, ID: d.ID, State: d.State, Origin: d.Origins[0].ID, Title: d.Origins[0].Title, To: d.To, Reply: d.Reply, Why: d.Why,
+		Text: d.Readable(), Warnings: d.Warnings, Note: d.Note, MessageID: d.MessageID, Expires: d.Expires,
+		Page: s.cfg.Origin + "/#" + d.ID}, nil
+}
+
+func (s *Store) client(r *http.Request) (Client, bool) {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	sum := sha256.Sum256([]byte(token))
+	got := hex.EncodeToString(sum[:])
+	for _, c := range s.cfg.Clients {
+		if ok && subtle.ConstantTimeCompare([]byte(got), []byte(strings.ToLower(c.TokenSHA256))) == 1 {
+			return c, true
+		}
+	}
+	return Client{}, false
+}
+
+func answer(w http.ResponseWriter, v any, err error) {
+	status := http.StatusOK
+	if err != nil {
+		var p *Problem
+		if !errors.As(err, &p) {
+			log.Printf("error: %v", err)
+			p = &Problem{500, "The service had a problem. Try again."}
+		}
+		status, v = p.Status, map[string]string{"error": p.Text}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}

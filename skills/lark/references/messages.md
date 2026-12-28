@@ -33,6 +33,20 @@ lark msg send --to oc_12345 --file ./demo.mp4                 # playable video (
 lark msg send --to oc_12345 --file ./demo.mp4 --cover ./poster.jpg
 ```
 
+**Leave a message for approval** (when `lark config get drafts.url` is set):
+```bash
+lark draft add --to oc_12345 --why "One or two sentences for the owner: why this, why now." --text "..."
+lark draft add --to oc_12345 --parent-id om_abcdef --why "..." --text - < reply.md   # reply in the thread
+lark draft show d-abc                                         # state, feedback, message id
+lark draft replace d-abc --text "..."                         # new version, for example after feedback
+lark draft withdraw d-abc                                     # no longer needed
+```
+The owner reads it on a page, then approves, edits, rejects or leaves feedback. The service sends exactly what was
+approved, so never send it yourself as well. The outcome comes to the session that wrote it: end the turn, don't poll.
+`changes wanted` means feedback: write a new version with `replace`; feedback is not an approval. `unsure` means
+Lark gave no clear answer: check the chat before writing it again. `--text` works as in `msg send`, without images or
+files. `--to me` is the owner's own chat with the bot.
+
 **Read / search / forward:**
 ```bash
 lark dm "Alice" --last 20
