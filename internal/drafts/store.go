@@ -122,6 +122,7 @@ type Draft struct {
 	Origins  []Origin          `json:"origins"`
 	Why      string            `json:"why"`
 	Text     string            `json:"text"` // mentions as @{ou_…}
+	Card     bool              `json:"card,omitempty"`
 	Payload  Payload           `json:"payload"`
 	Names    map[string]string `json:"names,omitempty"`  // open_id to name, for the mentions
 	Person   string            `json:"person,omitempty"` // open_id, when it goes to the private group with them
@@ -297,6 +298,7 @@ type Request struct {
 	To       string    `json:"to"`
 	ParentID string    `json:"parent_id,omitempty"`
 	Text     string    `json:"text"`
+	Card     bool      `json:"card,omitempty"`
 	Why      string    `json:"why"`
 	Images   []Image   `json:"images,omitempty"`
 	Changed  string    `json:"changed,omitempty"`
@@ -347,7 +349,7 @@ func (s *Store) Add(r Request) (*Draft, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &Draft{ID: newID(), Rev: 1, State: Waiting, Origins: []Origin{r.Origin}, Why: r.Why, Person: person, Images: images, Due: r.Due, Created: s.now(), Updated: s.now(), Expires: s.now().Add(Lifetime)}
+	d := &Draft{ID: newID(), Rev: 1, State: Waiting, Origins: []Origin{r.Origin}, Why: r.Why, Card: r.Card, Person: person, Images: images, Due: r.Due, Created: s.now(), Updated: s.now(), Expires: s.now().Add(Lifetime)}
 	d.Payload = Payload{AppID: s.lark.AppID(), ChatID: r.To, ParentID: r.ParentID}
 	if err := s.compose(d, withMarks(r.Text, len(images))); err != nil {
 		return nil, err
@@ -438,6 +440,14 @@ func (s *Store) compose(d *Draft, text string) error {
 		return bad
 	}
 	d.Text = text
+	if d.Card {
+		if len(d.Images) > 0 {
+			return problem(400, "A card cannot carry pictures.")
+		}
+		d.Payload.MsgType = "interactive"
+		d.Payload.Content, err = cardContent(text)
+		return err
+	}
 	if d.Payload.MsgType, d.Payload.Content, err = s.lark.Build(text, imageRefs(d.Images)); err != nil {
 		return problem(400, "%v", err)
 	}
@@ -682,6 +692,9 @@ func (s *Store) picked(picks []Pick) ([]*Draft, error) {
 		}
 		if d.To.ID != s.data.Drafts[picks[0].ID].To.ID {
 			return nil, problem(400, "Only messages for the same chat can be merged.")
+		}
+		if d.Card {
+			return nil, problem(400, "A card goes out on its own.")
 		}
 		from = append(from, d)
 	}

@@ -721,6 +721,7 @@ Output:
 ./lark draft show d-xxx        # state, text, feedback, message id
 ./lark draft replace d-xxx --text "…" [--why "…"] [--changed "Shorter, and asks one question"]
 ./lark draft add --to oc_xxx --by 16:00 --why "…" --text "…"   # a real deadline: the page lists the earliest first
+./lark draft add --to oc_xxx --card --why "…" --text "…"       # a card: the bot can change it for two weeks, a message for less than a day
 ./lark draft withdraw d-xxx
 ```
 

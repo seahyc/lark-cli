@@ -723,6 +723,40 @@ func TestOneNoticeWhileSomethingWaits(t *testing.T) {
 	}
 }
 
+func TestCard(t *testing.T) {
+	names := map[string]string{ann: "Ann Lee"}
+	content, err := cardContent("**On call**\n@{ou_ann}: [WhatsApp](https://wa.me/1) *now*")
+	if err != nil || !strings.Contains(content, "at id=ou_ann") {
+		t.Fatal(content, err)
+	}
+	want := `[[{"text":"On call","bold":true}],[{"text":"","at":"Ann Lee"},{"text":": "},{"text":"WhatsApp","href":"https://wa.me/1"},{"text":" *now*"}]]`
+	if raw, _ := json.Marshal(lines(Payload{MsgType: "interactive", Content: content}, names)); string(raw) != want {
+		t.Fatal(string(raw))
+	}
+	if _, err := cardContent("<at id=all></at> hi"); err == nil {
+		t.Fatal("markup the owner did not see as a mention")
+	}
+
+	w := newWorld(t)
+	d, err := w.store.Add(Request{Origin: w.session, To: group, Why: "w", Text: "one", Card: true})
+	if err != nil || d.Payload.MsgType != "interactive" {
+		t.Fatal(d, err)
+	}
+	if d, err = w.store.Replace(d.ID, Request{Origin: w.session, Text: "two"}); err != nil || d.Payload.MsgType != "interactive" {
+		t.Fatal("a replacement is no card", err)
+	}
+	if d, err = w.store.Edit(d.ID, d.Rev, "three"); err != nil || d.Payload.MsgType != "interactive" || !strings.Contains(d.Payload.Content, "three") {
+		t.Fatal("the owner's edit is no card", err)
+	}
+	other, err := w.store.Add(Request{Origin: w.session, To: group, Why: "w", Text: "four"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.store.Merge([]Pick{{ID: d.ID, Rev: d.Rev}, {ID: other.ID, Rev: other.Rev}}); err == nil {
+		t.Fatal("a card was combined")
+	}
+}
+
 func TestLinesShowWhatIsSent(t *testing.T) {
 	got := lines(Payload{MsgType: "post", Content: `{"en_us":{"content":[[{"tag":"at","user_id":"ou_ann"},{"tag":"text","text":" hi","style":["bold"]},{"tag":"a","text":"bank","href":"https://evil.example"}]]}}`}, map[string]string{ann: "Ann Lee"})
 	want := `[[{"text":"","at":"Ann Lee"},{"text":" hi","bold":true},{"text":"bank","href":"https://evil.example"}]]`
