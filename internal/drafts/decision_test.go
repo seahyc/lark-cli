@@ -180,3 +180,48 @@ func TestTheDoorRecordsOnlyForItsOwnMachine(t *testing.T) {
 		t.Fatal(c)
 	}
 }
+
+func TestALinkKeepsWorkingAfterItsItemIsSettled(t *testing.T) {
+	w := newWorld(t)
+	w.signIn()
+	var got struct {
+		Drafts, Decided []view
+		Instead         string
+	}
+	open := func(id string) bool {
+		got.Drafts, got.Decided, got.Instead = nil, nil, ""
+		r := httptest.NewRequest("GET", origin+"/api/drafts?item="+id, nil)
+		r.Header.Set("X-Page", pageVersion())
+		if code := w.do(w.page, r, &got); code != 200 {
+			t.Fatal(code)
+		}
+		for _, v := range append(got.Drafts, got.Decided...) {
+			if v.ID == id || v.ID == got.Instead {
+				return true
+			}
+		}
+		return false
+	}
+	d, a, b := w.add("one"), w.add("two"), w.add("three")
+	if code, _ := w.approve(d, ""); code != 200 {
+		t.Fatal(code)
+	}
+	m, err := w.store.Merge([]Pick{{a.ID, 1}, {b.ID, 1}})
+	if err != nil || !open(a.ID) || got.Instead != m.ID {
+		t.Fatalf("a combined draft's link leads to %q, %v", got.Instead, err)
+	}
+	if code, _ := w.approve(m, ""); code != 200 || !open(b.ID) || got.Instead != m.ID {
+		t.Fatal("its link is lost once the combined message is sent")
+	}
+	w.now = w.now.Add(20 * 24 * time.Hour)
+	w.signIn()
+	if open("d-other"); len(got.Decided) != 0 {
+		t.Fatalf("old ones fill the list: %d", len(got.Decided))
+	}
+	if !open(d.ID) || got.Decided[0].State != Sent {
+		t.Fatal("a settled message's link is lost")
+	}
+	if open("d-other") {
+		t.Fatal("something was found for an unknown link")
+	}
+}
