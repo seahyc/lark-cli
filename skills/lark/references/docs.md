@@ -360,6 +360,30 @@ Fields:
 - `is_solved`: whether the comment thread has been resolved
 - `quote`: the highlighted text from the document (for inline comments)
 
+### Add a Comment or Reply
+
+A comment notifies the people it mentions: run with `--dry-run` first and get the user's approval before posting, as for a message.
+
+```bash
+# Check, then post, a comment on the paragraph containing this text
+lark doc comment add <document-id|url> --at "Move streaming first" --text "@{Omar Abdul}, agreed. Details: https://..." --dry-run
+lark doc comment add <document-id|url> --at "Move streaming first" --text "@{Omar Abdul}, agreed. Details: https://..."
+
+# By block ID (from `doc find` / `doc blocks`), or on the whole document
+lark doc comment add <document-id> --block doxlgXYZ --text "..."
+lark doc comment add <document-id> --text "..."
+
+# Reply in a thread (IDs from `doc comments`)
+lark doc comment reply <document-id> <comment_id> --text "Done"
+```
+
+- `--at`: text within one paragraph (any case, spacing ignored). It must match exactly one block; otherwise the command returns `AMBIGUOUS_PARAGRAPH` with `candidates` (or `NOT_FOUND`) and posts nothing. The title and embedded sheets are not searched.
+- `--text`: plain text, `\n` for a new line, 10,000 characters at most. Mentions are `@{ou_xxx}`, `@{email}` or `@{Display Name}`, resolved as in `lark msg send`; an unresolved or ambiguous one stops the command. No `@{all}`.
+- URLs become links. In replies Lark accepts only Lark document links (docx, wiki, sheets, base); other URLs are posted as text.
+- `--as bot` (default) or `--as user`. That identity must have comment access to the document.
+- `--dry-run` shows the document title, matched paragraph (or the thread replied to), resolved people, identity and the exact content.
+- Lark takes no replies on whole-document or resolved comments (`REPLY_NOT_ALLOWED`); add a new comment instead.
+
 ### Create a New Document
 
 ```bash

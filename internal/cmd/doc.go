@@ -22,6 +22,9 @@ var docCmd = &cobra.Command{
 	Short: "Document commands",
 	Long:  "Query and retrieve Lark document content",
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
+		if as := cmd.Flags().Lookup("as"); as != nil && as.Value.String() == "bot" {
+			return // the bot has its own permissions; no user sign-in is needed
+		}
 		validateScopeGroup("documents")
 	},
 }

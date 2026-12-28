@@ -107,6 +107,8 @@ See `USAGE.md` for full CLI documentation. Main commands:
 - `doc get <document_id>` - Get document content as markdown
 - `doc blocks <document_id>` - Get document block structure (JSON)
 - `doc comments <document_id>` - Get document comments
+- `doc comment add <document_id> --text "..." [--block <id> | --at "<text>"] [--as bot|user] [--dry-run]` - Comment on a paragraph or the whole document
+- `doc comment reply <document_id> <comment_id> --text "..."` - Reply in a comment thread
 - `doc wiki <node_token>` - Resolve wiki node to document token
 - `doc wiki-search <query>` - Search wiki nodes
 
