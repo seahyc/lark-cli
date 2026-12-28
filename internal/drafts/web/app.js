@@ -252,11 +252,12 @@ function load() {
 }
 addEventListener("storage", (e) => { if (e.key !== SAVED) return; load(); if (!typing()) render(true); }); // another tab
 function write(id, text) { if (text?.trim()) typed.set(id, text); else typed.delete(id); save(); }
-function pin(id, list) { if (list?.length) notes.set(id, list); else notes.delete(id); save(); }
+function pin(id, list) { if (list?.length) notes.set(id, list); else notes.delete(id); save(); if (items.size) goAlong(); }
 // Takes out what a request carried. What he wrote while it was on its way stays.
 const carry = (d) => ({ text: typed.get(d.id) || "", list: [...of(d)] });
 function sent(id, { text, list }) {
   if ((typed.get(id) || "") === text) typed.delete(id);
+  for (const o of find(id)?.parts || parts.get(id) || []) if (notes.has(o)) pin(o, notes.get(o).filter((n) => !list.some((x) => x.id === n.id && x.comment === n.comment)));
   pin(id, (notes.get(id) || []).filter((n) => !list.some((o) => o.id === n.id && o.comment === n.comment)));
 }
 
@@ -269,7 +270,7 @@ const count = (n) => `${n} ${n === 1 ? "comment" : "comments"}`;
 const bare = (text) => text.replace(/\]\([^)\s]*\)|[\s*_~`[\]]+/g, "");
 function earlier(d, n) {
   if (!n.rev || n.rev === d.rev) return false;
-  const q = d.question, text = q ? [q.context, q.risks, q.effects, q.trade_offs, q.because, ...q.choices.flatMap((c) => [c.label, c.detail])].join(" ") : d.lines.flat().map((s) => s.text || "").join(" ");
+  const q = d.question, text = q ? [q.context, q.risks, q.effects, q.trade_offs, q.because, ...q.choices.flatMap((c) => [c.label, c.detail])].join(" ") : d.lines.flat().map((s) => s.at ? "@" + s.at : s.text || "").join(" ");
   return n.image ? !d.images?.some((i) => i.sha256 === n.image) : !!n.quote && !bare(text).includes(bare(n.quote));
 }
 // When drafts are combined or separated, here or by a thread, what he wrote goes along: to
@@ -282,7 +283,7 @@ function goAlong() {
     const to = whole ? [whole] : open.filter((d) => parts.get(id)?.includes(d.id));
     if (!to.length) continue;
     for (const d of to) {
-      notes.set(d.id, [...of(d), ...(notes.get(id) || [])]);
+      notes.set(d.id, [...of(d), ...(notes.get(id) || []).filter((n) => !of(d).some((o) => o.id === n.id))]);
       if (typed.has(id)) typed.set(d.id, [typed.get(d.id), typed.get(id)].filter(Boolean).join("\n\n"));
       if (!of(d).length) notes.delete(d.id);
     }
@@ -561,7 +562,7 @@ function box(d, { value, label, hint, first, second, now }) {
     }
   };
   const keep = action("Save comment", () => {
-    if (!area.value.trim()) return;
+    if (busy || !area.value.trim()) return; // what is on its way is not saved again
     typed.delete(d.id);
     pin(d.id, [...of(d), { id: crypto.randomUUID(), rev: d.rev, comment: area.value.trim() }]);
     render(true);
@@ -1086,7 +1087,8 @@ function take(answer, force) {
   const now = JSON.stringify(answer);
   if (!force && now === shown) return;
   shown = now;
-  const before = find(chosen);
+  const before = find(chosen), was = before?.id;
+  if (before?.parts) parts.set(was, before.parts);
   items = new Map(LISTS.map((l) => [l.key, []]));
   for (const d of answer.drafts) { d.group = d.vault ? (d.state === "waiting" ? "needs" : "changing") : d.scheduled ? "scheduled" : d.changes ? "changing" : d.held ? "held" : "needs"; items.get(d.group === "needs" ? "pending" : "working").push(d); }
   for (const d of answer.decided) { d.group = d.state === "sent" ? "sent" : "closed"; items.get("settled").push(d); }
@@ -1102,7 +1104,7 @@ function take(answer, force) {
     choose("");
   }
   if (!chosen) choose(listed("pending")[0]?.id || "");
-  if (!force && typing() && find(chosen)) sidebar(); else render(force);
+  if (!force && typing() && was === chosen) sidebar(); else render(force);
 }
 addEventListener("hashchange", () => { chosen = location.hash.slice(1); if (!$("app").hidden) refresh(true).catch(() => {}); });
 
