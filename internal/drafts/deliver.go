@@ -342,6 +342,16 @@ func (s *Store) privateGroup(g Group) (string, error) {
 	return "", nil
 }
 
+// readers are the only people who may be in the group a draft goes to; none when it was
+// addressed to a chat, or to a group that is still to be made. A draft from before
+// Payload.Members existed names them by who it was written to.
+func (s *Store) readers(d *Draft) []string {
+	if to := d.recipients(); len(d.Payload.Members) == 0 && d.Payload.Group == nil && d.Payload.Outside == nil && len(to) > 0 {
+		return append([]string{s.cfg.OwnerID}, to...)
+	}
+	return d.Payload.Members
+}
+
 func onlyThese(names map[string]string, people []string) bool {
 	return len(names) == len(people) && !slices.ContainsFunc(people, func(id string) bool { return names[id] == "" })
 }
@@ -384,12 +394,12 @@ func (s *Store) deliver(d *Draft) (chat string, sent SentMessage, err error) {
 			return "", sent, fmt.Errorf("the private group could not be created: %v", err)
 		}
 	}
-	if len(p.Members) > 0 { // he approved these readers and nobody else
+	if only := s.readers(d); len(only) > 0 { // he approved these readers and nobody else
 		_, names, err := s.lark.Place(p.ChatID)
 		if err != nil {
 			return "", sent, fmt.Errorf("who is in the group could not be checked: %v", err)
 		}
-		if !onlyThese(names, p.Members) {
+		if !onlyThese(names, only) {
 			return "", sent, errors.New("the people in the group are not the ones you approved any more")
 		}
 	}

@@ -18,6 +18,7 @@ import (
 
 // around is a chat as Lark described it when a draft in it was last looked at.
 type around struct {
+	chat   string
 	place  Place
 	names  map[string]string // open_id to name
 	detail map[string]string // tells people with the same name apart
@@ -117,9 +118,12 @@ func longest(names map[string]string, text string) (found string) {
 	return found
 }
 
-// kept says whether the owner wants this name as text. Before the chat has been read
-// only the first word of a name is known, so one that begins with the other is the same.
-func (d *Draft) kept(name string) bool {
+// kept says whether the owner wants this name as text. While it is not known who is in
+// the chat, only the first word of a name is, so one that begins with the other is the same.
+func (d *Draft) kept(name string, known bool) bool {
+	if known {
+		return slices.Contains(d.Plain, name)
+	}
 	return slices.ContainsFunc(d.Plain, func(p string) bool {
 		short, long := p, name
 		if len(short) > len(long) {
@@ -150,21 +154,34 @@ func called(names map[string]string, who string) (exact []string) {
 	return exact
 }
 
+// where is what Lark said about the chat a draft goes to now. A new version may go
+// to another chat than the one that was looked at.
+func (s *Store) where(d *Draft) *around {
+	if w := s.wheres[d.ID]; w != nil && w.chat != "" && w.chat == d.Payload.ChatID {
+		return w
+	}
+	return nil
+}
+
 // locate asks Lark about the chat of a draft again if that was not done within
 // maxAge. The channel closes once it is known, or known to be unknown.
 func (s *Store) locate(id string, maxAge time.Duration) <-chan struct{} {
 	done := make(chan struct{})
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	d, have := s.data.Drafts[id], s.wheres[id]
-	if d == nil || !d.open() || d.Payload.ChatID == "" || d.Payload.Outside != nil || have != nil && s.now().Sub(have.asked) < maxAge {
+	d := s.data.Drafts[id]
+	if d == nil || !d.open() || d.Payload.ChatID == "" || d.Payload.Outside != nil {
+		close(done)
+		return done
+	}
+	if have := s.where(d); have != nil && s.now().Sub(have.asked) < maxAge {
 		close(done)
 		return done
 	}
 	chat := d.Payload.ChatID
 	go func() {
 		defer close(done)
-		now := &around{detail: map[string]string{}}
+		now := &around{chat: chat, detail: map[string]string{}}
 		var err error
 		now.place, now.names, err = s.place(chat)
 		count := map[string]int{}
@@ -178,10 +195,14 @@ func (s *Store) locate(id string, maxAge time.Duration) <-chan struct{} {
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		old := s.wheres[id]
+		d := s.data.Drafts[id]
+		if d == nil || d.Payload.ChatID != chat {
+			return // it goes somewhere else by now
+		}
+		old := s.where(d)
 		if now.at = s.now(); err != nil {
 			log.Printf("%s: its chat could not be read", id)
-			now = &around{lost: true}
+			now = &around{chat: chat, lost: true}
 			if old != nil {
 				*now = *old
 				now.lost = true
@@ -233,7 +254,7 @@ func (s *Store) people(d *Draft) map[string]string {
 		}
 		return names
 	}
-	if w := s.wheres[d.ID]; w != nil {
+	if w := s.where(d); w != nil {
 		return w.names
 	}
 	return nil
@@ -251,7 +272,7 @@ func (s *Store) tag(id string, d *Draft, names map[string]string) Tag {
 	if t.Name == "" {
 		t.Name = id
 	}
-	if w := s.wheres[d.ID]; w != nil {
+	if w := s.where(d); w != nil {
 		t.More = w.detail[id]
 	}
 	t.Away = names != nil && names[id] == "" || names == nil && slices.Contains(d.Away, id)
@@ -284,7 +305,7 @@ func (s *Store) loose(d *Draft) (out []Loose) {
 	}
 	names := s.people(d)
 	for _, w := range plainTags(d.Text, names) {
-		if d.kept(w.name) || slices.ContainsFunc(out, func(l Loose) bool { return l.ID == "" && l.Name == w.name }) {
+		if d.kept(w.name, names != nil) || slices.ContainsFunc(out, func(l Loose) bool { return l.ID == "" && l.Name == w.name }) {
 			continue
 		}
 		l := Loose{Name: w.name}
@@ -304,7 +325,7 @@ func (s *Store) settled(d *Draft) error {
 		}
 		return problem(409, "“@%s” is plain text and tags nobody. Settle that first.", l.Name)
 	}
-	if names := s.people(d); len(d.Payload.Members) > 0 && names != nil && !onlyThese(names, d.Payload.Members) {
+	if names, only := s.people(d), s.readers(d); len(only) > 0 && names != nil && !onlyThese(names, only) {
 		return problem(409, "The people in this group have changed since this was written. Nothing was sent. The thread must write it again.")
 	}
 	return nil
@@ -428,6 +449,7 @@ func addTag(text, id, name string) string {
 // before a comma, it goes away; elsewhere the name stays as words, so the sentence still reads.
 func untag(text, id, name string) string {
 	tag := "@{" + id + "}"
+	text = strings.NewReplacer(tag+"'", name+"'", tag+"’", name+"’").Replace(text) // "@Bo's change" stays Bo's
 	if opening := openers.FindString(text); strings.Contains(opening, tag) {
 		kept := []string{}
 		for _, m := range mention.FindAllString(opening, -1) {

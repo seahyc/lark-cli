@@ -643,7 +643,7 @@ func (p *Page) address(v *view, d *Draft, around *talk) {
 		return
 	}
 	v.Loose, v.Looked, v.Known = p.store.loose(d), around != nil || d.To.New, d.Updated
-	if w := p.store.wheres[d.ID]; w != nil {
+	if w := p.store.where(d); w != nil {
 		if v.Lost = w.lost; !w.at.IsZero() {
 			avatar := v.To.Avatar
 			v.To, v.Known = w.place, w.at

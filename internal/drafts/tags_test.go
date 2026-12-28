@@ -184,7 +184,7 @@ func TestKeptAsTextHoldsAfterARestart(t *testing.T) {
 		plain, name string
 		want        bool
 	}{{"Ann Lee", "Ann", true}, {"Ann", "Ann Lee", true}, {"Ann", "Anna", false}, {"Mei Lin", "Mei Tan", false}, {"小明", "小明看一下", true}} {
-		if got := (&Draft{Plain: []string{c.plain}}).kept(c.name); got != c.want {
+		if got := (&Draft{Plain: []string{c.plain}}).kept(c.name, false); got != c.want {
 			t.Errorf("%q kept, %q: %v", c.plain, c.name, got)
 		}
 	}
@@ -308,5 +308,59 @@ func TestReusedPrivateGroupGoesOnlyToTheApprovedPeople(t *testing.T) {
 	}
 	if e := add(); !e.To.New || e.Payload.Group == nil || len(e.Payload.Members) != 0 {
 		t.Fatalf("a group with somebody else in it was reused: %+v", e)
+	}
+}
+
+func TestAPageNeverShowsTheChatOfAnEarlierVersion(t *testing.T) {
+	w := newWorld(t)
+	id := "oc_three0000000000000"
+	w.lark.groups[id] = []string{"ou_owner", "ou_bo", cy}
+	w.lark.groupNames = map[string]string{id: "Bo Tan, Cy Lin & Owner"}
+	d, err := w.store.Add(Request{Origin: w.session, To: "ou_bo,ou_cy", Text: "@{ou_bo} hello", Why: "y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.lark.groups[id] = append(w.lark.groups[id], ann)
+	<-w.store.locate(d.ID, 0)
+	if v := NewPage(w.store).view(d, nil); len(v.People) != 4 {
+		t.Fatalf("%+v", v.People)
+	}
+	e, err := w.store.Replace(d.ID, Request{Origin: w.session, Text: "@{ou_bo} hello again", Why: "y"})
+	if err != nil || e.Payload.Group == nil {
+		t.Fatalf("%+v %v", e, err)
+	}
+	<-w.store.locate(d.ID, 0)
+	if v := NewPage(w.store).view(e, nil); !v.To.New || v.To.Members != 3 || len(v.People) != 3 {
+		t.Fatalf("it shows the old group: %+v", v)
+	}
+}
+
+func TestADraftFromBeforeMembersGoesOnlyToWhoItWasWrittenTo(t *testing.T) {
+	w := newWorld(t)
+	id := "oc_three0000000000000"
+	w.lark.groups[id] = []string{"ou_owner", "ou_bo", cy}
+	w.lark.groupNames = map[string]string{id: "Bo Tan, Cy Lin & Owner"}
+	d, err := w.store.Add(Request{Origin: w.session, To: "ou_bo,ou_cy", Text: "@{ou_bo} hello", Why: "y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Payload.Members = nil
+	w.lark.groups[id] = append(w.lark.groups[id], ann)
+	if _, _, err := w.store.deliver(d); err == nil || len(w.lark.sent) != 0 {
+		t.Fatal("it went to a group with somebody else in it")
+	}
+	w.lark.groups[id] = w.lark.groups[id][:3]
+	if _, _, err := w.store.deliver(d); err != nil || len(w.lark.sent) != 1 {
+		t.Fatal(err)
+	}
+}
+
+func TestKeepingOneNameDoesNotKeepALongerOne(t *testing.T) {
+	d := &Draft{Plain: []string{"Ann"}}
+	if !d.kept("Ann", true) || d.kept("Ann Lee", true) || !d.kept("Ann Lee", false) {
+		t.Fatal()
+	}
+	if got := untag("@{ou_a} @{ou_b}'s change is ready", "ou_b", "Bo Tan"); got != "@{ou_a} Bo Tan's change is ready" {
+		t.Fatal(got)
 	}
 }
