@@ -19,7 +19,7 @@ var assets embed.FS
 
 const (
 	cookieName  = "__Host-drafts"
-	sessionLife = 7 * 24 * time.Hour
+	sessionLife = 24 * time.Hour // for reading; every send has a passkey of its own
 	ticketLife  = 3 * time.Minute
 	maxTickets  = 64
 )
@@ -41,14 +41,13 @@ type Page struct {
 	host      string
 	version   string // of the page's files; a tab that has older ones may show a message incompletely
 	mu        sync.Mutex
-	sessions  map[[32]byte]time.Time
 	logins    map[string]approvalTicket // anyone may ask to sign in, so these are apart
 	approvals map[string]approvalTicket
 }
 
 func NewPage(s *Store) *Page {
 	u, _ := url.Parse(s.cfg.Origin)
-	return &Page{store: s, cfg: s.cfg, host: u.Host, sessions: map[[32]byte]time.Time{},
+	return &Page{store: s, cfg: s.cfg, host: u.Host,
 		logins: map[string]approvalTicket{}, approvals: map[string]approvalTicket{}}
 }
 
@@ -98,6 +97,12 @@ func (p *Page) Handler() http.Handler {
 		Note string `json:"note"`
 	}) (any, error) {
 		return ok, p.store.Reject(q.ID, q.Rev, q.Note)
+	})
+	handle(p, mux, "POST /api/hold", func(q struct {
+		Pick
+		Hold bool `json:"hold"`
+	}) (any, error) {
+		return ok, p.store.Hold(q.ID, q.Rev, q.Hold)
 	})
 	handle(p, mux, "POST /api/feedback", func(q struct {
 		Pick
@@ -184,10 +189,7 @@ func (p *Page) signedIn(r *http.Request) bool {
 	if err != nil {
 		return false
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	until, found := p.sessions[sha256.Sum256([]byte(c.Value))]
-	return found && p.store.now().Before(until)
+	return p.store.session(c.Value)
 }
 
 // ask keeps a ticket and answers with what the browser's passkey needs.
@@ -249,15 +251,10 @@ func (p *Page) signIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := rand.Text() + rand.Text()
-	now := p.store.now()
-	p.mu.Lock()
-	for id, until := range p.sessions {
-		if !now.Before(until) {
-			delete(p.sessions, id)
-		}
+	if err := p.store.keepSession(token); err != nil {
+		answer(w, nil, err)
+		return
 	}
-	p.sessions[sha256.Sum256([]byte(token))] = now.Add(sessionLife)
-	p.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: "/", Secure: true, HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionLife.Seconds())})
 	answer(w, ok, nil)
@@ -382,29 +379,67 @@ type view struct {
 	Changes  bool        `json:"changes,omitempty"` // waits for the thread, not for the owner
 	Feedback []Feedback  `json:"feedback,omitempty"`
 	Before   string      `json:"before,omitempty"`
+	Changed  string      `json:"changed,omitempty"`
+	Held     bool        `json:"held,omitempty"`
+	Due      time.Time   `json:"due,omitzero"`
+	Updated  time.Time   `json:"updated"`
+	Chat     string      `json:"chat,omitempty"` // opens it in Lark
+	Decided  time.Time   `json:"decided,omitzero"`
+	State    string      `json:"state,omitempty"` // how a decided one ended
+	Note     string      `json:"note,omitempty"`
 }
 
-type decidedView struct {
-	State  string    `json:"state"`
-	To     string    `json:"to"`
-	At     time.Time `json:"at"`
-	Detail string    `json:"detail,omitempty"`
+func (p *Page) view(d *Draft) view {
+	v := view{ID: d.ID, Rev: d.Rev, Hash: d.Payload.Hash(), To: d.To, Reply: d.Reply, Why: d.Why,
+		Lines: lines(d.Payload, d.Names), Text: d.Readable(), Images: d.Images, Sender: p.cfg.SenderName, Threads: d.Origins,
+		Expires: d.Expires, Warnings: d.Warnings, Edited: d.Edited, Merged: len(d.Sources) > 0,
+		Changes: d.State == Changes, Held: d.State == Held, Feedback: d.Feedback, Before: d.Before, Changed: d.Changed,
+		Due: d.Due, Updated: d.Updated, Decided: d.Decided, Note: d.Note}
+	if !d.To.New {
+		v.Chat = "https://applink.larksuite.com/client/chat/open?openChatId=" + url.QueryEscape(d.To.ID)
+	}
+	if !d.Decided.IsZero() {
+		v.State = d.State
+	}
+	return v
 }
 
+// list is everything the page shows: what is not decided, and what was in the last days.
 func (p *Page) list() any {
 	waiting, decided := p.store.Lists()
-	drafts, past := []view{}, []decidedView{}
+	open, past := []view{}, []view{}
 	for _, d := range waiting {
-		drafts = append(drafts, view{ID: d.ID, Rev: d.Rev, Hash: d.Payload.Hash(), To: d.To, Reply: d.Reply, Why: d.Why,
-			Lines: lines(d.Payload, d.Names), Text: d.Readable(), Images: d.Images, Sender: p.cfg.SenderName, Threads: d.Origins, Expires: d.Expires,
-			Warnings: d.Warnings, Edited: d.Edited, Merged: len(d.Sources) > 0,
-			Changes: d.State == Changes, Feedback: d.Feedback, Before: d.Before})
+		open = append(open, p.view(d))
 	}
-	said := map[string]string{Sent: "Sent", Failed: "Not sent", Unsure: "Unclear, check the chat", Rejected: "Rejected", Expired: "Expired"}
-	for _, d := range decided {
-		if said[d.State] != "" && len(past) < 10 {
-			past = append(past, decidedView{said[d.State], d.To.Name, d.Decided, d.Note})
+	for _, d := range decided[:min(len(decided), 60)] {
+		past = append(past, p.view(d))
+	}
+	return map[string]any{"drafts": open, "decided": past}
+}
+
+func sessionKey(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// session reports whether a cookie is a signed-in owner's. Sessions outlive a restart.
+func (s *Store) session(token string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.now().Before(s.data.Sessions[sessionKey(token)])
+}
+
+func (s *Store) keepSession(token string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.data.Sessions == nil {
+		s.data.Sessions = map[string]time.Time{}
+	}
+	for id, until := range s.data.Sessions {
+		if !s.now().Before(until) {
+			delete(s.data.Sessions, id)
 		}
 	}
-	return map[string]any{"drafts": drafts, "decided": past}
+	s.data.Sessions[sessionKey(token)] = s.now().Add(sessionLife)
+	return s.save()
 }

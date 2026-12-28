@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -41,6 +42,7 @@ drafts.origin_command, a command that prints this session as JSON
 
 var draftTo, draftParent, draftText, draftWhy string
 var draftImages []string
+var draftBy, draftChanged string
 var draftAll bool
 
 // draftOrigin asks the configured command which session this is.
@@ -127,6 +129,24 @@ func draftMessage() string {
 	return text
 }
 
+// draftDue reads --by: a time today, or a date and time.
+func draftDue() time.Time {
+	if draftBy == "" {
+		return time.Time{}
+	}
+	now := time.Now()
+	if t, err := time.ParseInLocation("2006-01-02 15:04", now.Format("2006-01-02 ")+draftBy, time.Local); err == nil {
+		return t
+	}
+	for _, layout := range []string{time.RFC3339, "2006-01-02 15:04", "2006-01-02T15:04"} {
+		if t, err := time.ParseInLocation(layout, draftBy, time.Local); err == nil {
+			return t
+		}
+	}
+	output.Fatalf("DRAFT_ERROR", "--by takes 16:00 or 2026-01-31 16:00, not %q", draftBy)
+	return time.Time{}
+}
+
 // uploadDraftImages gives the service the pictures and names them in order.
 func uploadDraftImages() []drafts.Image {
 	var out []drafts.Image
@@ -172,7 +192,7 @@ var draftAddCmd = &cobra.Command{
 		}
 		text, images := draftMessage(), uploadDraftImages()
 		draftFor(func(o drafts.Origin) (string, string, any) {
-			return "POST", "/agent/drafts", drafts.Request{Origin: o, To: draftTo, ParentID: draftParent, Text: text, Why: draftWhy, Images: images}
+			return "POST", "/agent/drafts", drafts.Request{Origin: o, To: draftTo, ParentID: draftParent, Text: text, Why: draftWhy, Images: images, Due: draftDue()}
 		})
 	},
 }
@@ -184,7 +204,7 @@ var draftReplaceCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		text, images := draftMessage(), uploadDraftImages()
 		draftFor(func(o drafts.Origin) (string, string, any) {
-			return "POST", "/agent/drafts/" + args[0] + "/replace", drafts.Request{Origin: o, Text: text, Why: draftWhy, Images: images}
+			return "POST", "/agent/drafts/" + args[0] + "/replace", drafts.Request{Origin: o, Text: text, Why: draftWhy, Images: images, Due: draftDue(), Changed: draftChanged}
 		})
 	},
 }
@@ -375,6 +395,45 @@ func (l larkMessenger) CreateGroup(g drafts.Group, key string) (string, error) {
 	return resp.Data.ChatID, nil
 }
 
+func (l larkMessenger) Avatar(chatID, openID string) ([]byte, error) {
+	link := ""
+	if openID != "" {
+		var resp struct {
+			api.BaseResponse
+			Data struct {
+				User struct {
+					Avatar struct {
+						Small string `json:"avatar_240"`
+					}
+				}
+			}
+		}
+		if err := l.client.GetWithTenantToken("/contact/v3/users/"+openID+"?user_id_type=open_id", &resp); err != nil {
+			return nil, err
+		}
+		link = resp.Data.User.Avatar.Small
+	} else {
+		chat, err := l.client.GetChat(chatID, false)
+		if err != nil {
+			return nil, err
+		}
+		link = chat.Avatar
+	}
+	u, err := url.Parse(link)
+	if err != nil || u.Scheme != "https" || !strings.HasSuffix(u.Hostname(), ".larksuitecdn.com") && !strings.HasSuffix(u.Hostname(), ".larksuite.com") && !strings.HasSuffix(u.Hostname(), ".feishucdn.com") {
+		return nil, fmt.Errorf("no picture at Lark (%s)", u.Hostname())
+	}
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Get(link)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+}
+
 func (l larkMessenger) Upload(path string) (key string, err error) {
 	for try := range 3 {
 		time.Sleep(time.Duration(try) * 2 * time.Second)
@@ -435,10 +494,12 @@ func init() {
 	for _, c := range []*cobra.Command{draftAddCmd, draftReplaceCmd} {
 		c.Flags().StringVar(&draftText, "text", "", "Message, as in `lark msg send`; - reads standard input (required)")
 		c.MarkFlagRequired("text")
+		c.Flags().StringVar(&draftBy, "by", "", "When it should be out, as 16:00 or 2026-01-31 16:00: the owner sees the earliest first. Only for a real deadline")
 		c.Flags().StringArrayVar(&draftImages, "image", nil, "Picture to include (repeatable): at each {{image}} in the text, or at the end. A replacement without it keeps the pictures")
 	}
 	draftAddCmd.Flags().StringVar(&draftWhy, "why", "", "Why it is sent, for the owner: one or two sentences (required)")
 	draftReplaceCmd.Flags().StringVar(&draftWhy, "why", "", "A new reason, if it changed")
+	draftReplaceCmd.Flags().StringVar(&draftChanged, "changed", "", "One line on what is new, for the owner")
 	draftAddCmd.MarkFlagRequired("to")
 	draftAddCmd.MarkFlagRequired("why")
 	draftListCmd.Flags().BoolVar(&draftAll, "all", false, "Every session on this machine")

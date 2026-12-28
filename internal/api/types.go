@@ -2371,6 +2371,7 @@ type GetChatResponse struct {
 // ChatDetail contains detailed chat information
 type ChatDetail struct {
 	ChatID      string `json:"chat_id"`
+	Avatar      string `json:"avatar"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	OwnerID     string `json:"owner_id"`

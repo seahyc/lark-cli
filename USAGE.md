@@ -719,7 +719,8 @@ Output:
 ./lark draft add --to ou_xxx --image page.png --why "Shows the error." --text "They see this:\n{{image}}\nOK to fix it?"
 ./lark draft list [--all]      # this session's drafts, or this machine's
 ./lark draft show d-xxx        # state, text, feedback, message id
-./lark draft replace d-xxx --text "…" [--why "…"]
+./lark draft replace d-xxx --text "…" [--why "…"] [--changed "Shorter, and asks one question"]
+./lark draft add --to oc_xxx --by 16:00 --why "…" --text "…"   # a real deadline: the page lists the earliest first
 ./lark draft withdraw d-xxx
 ```
 

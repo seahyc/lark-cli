@@ -138,12 +138,41 @@ func withMarks(text string, images int) string {
 	return text
 }
 
-// sweepImages deletes pictures no undecided draft shows. A new one gets an hour
+// avatar keeps a picture of who a draft goes to: the one other person in the
+// chat, or the chat. It only helps to tell messages apart, so it may be missing.
+func (s *Store) avatar(d *Draft, place Place, names map[string]string) string {
+	chat, person := d.Payload.ChatID, d.Person
+	if person == "" && len(names) == 2 && names[s.cfg.OwnerID] != "" {
+		for id := range names {
+			if id != s.cfg.OwnerID {
+				person = id
+			}
+		}
+	}
+	if place.Direct {
+		person = s.cfg.OwnerID
+	}
+	if chat == "" && person == "" {
+		return ""
+	}
+	raw, err := s.lark.Avatar(chat, person)
+	if err != nil {
+		return ""
+	}
+	kept, err := s.KeepImage(raw)
+	if err != nil {
+		return ""
+	}
+	return kept.SHA
+}
+
+// sweepImages deletes pictures the page does not show any more. A new one gets an hour
 // to be named by a draft.
 func (s *Store) sweepImages() {
 	used := map[string]bool{}
 	for _, d := range s.data.Drafts {
-		if d.Decided.IsZero() {
+		if d.Decided.IsZero() || s.now().Sub(d.Decided) < Lifetime { // the page still lists it
+			used[d.To.Avatar] = true
 			for _, i := range d.Images {
 				used[i.SHA] = true
 			}
