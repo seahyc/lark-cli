@@ -2,6 +2,8 @@ package drafts
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -209,4 +211,82 @@ func TestAnOutsideDraftStaysWhereItIs(t *testing.T) {
 	if _, err := w.store.Add(Request{Origin: w.session, Text: "x", Why: "y", Outside: nobody}); err == nil {
 		t.Error("nobody gets it")
 	}
+}
+
+func mail(chat string, to ...string) *Described {
+	return &Described{Outside: Outside{App: "Gmail", Account: "me@example.com", AccountID: "me@example.com", Chat: chat, To: to, Cc: []string{"c@x.co"}, Bcc: []string{"b@x.co"}, Subject: "The plan"}, Name: "Ann"}
+}
+
+func TestAnEmailIsApprovedWithAllItsRecipientsAndFiles(t *testing.T) {
+	w := newWorld(t)
+	w.signIn()
+	page := []byte("<html><script>steal()</script>")
+	kept, err := w.store.KeepFile(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept.Name = "plan.html"
+	if _, err := w.store.Add(Request{Origin: w.session, To: group, Text: "x", Why: "y", Images: []Image{*kept}}); err == nil {
+		t.Fatal("a Lark message took any file")
+	}
+	d, err := w.store.Add(Request{Origin: w.session, Text: "Here it is.", Why: "She asked.", Images: []Image{*kept}, Outside: mail("new", "a@x.co")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list struct{ Drafts []view }
+	w.do(w.page, get("/api/drafts"), &list)
+	v := list.Drafts[0]
+	if last := v.Lines[len(v.Lines)-1][0]; v.Kind != "Email" || v.Sender != "You" || last.File != kept.SHA || last.Text != "plan.html" || last.Size != len(page) || v.Outside.Bcc[0] != "b@x.co" {
+		t.Fatalf("%+v", v)
+	}
+	// A file is never opened as a page of this site.
+	r := get("/api/images/" + kept.SHA)
+	r.AddCookie(w.cookie)
+	rec := httptest.NewRecorder()
+	w.page.ServeHTTP(rec, r)
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "application/octet-stream" || rec.Header().Get("Content-Disposition") != "attachment" {
+		t.Fatal(rec.Code, rec.Header())
+	}
+	var e Delivery
+	code, got := w.carry(d, func(x Delivery) {
+		e = x
+		w.store.Claim("t3:", x.ID, x.Rev, nil)
+		w.store.Delivered("t3:", x.ID, x.Rev, Sent, "m1", "")
+	})
+	owner := &Owner{origin, rpID, w.cfg.Keys}
+	if code != 200 || got["state"] != Sent || e.Verify(owner, w.now) != nil {
+		t.Fatal(code, got)
+	}
+	for name, change := range map[string]func(o *Outside){"cc": func(o *Outside) { o.Cc = nil }, "bcc": func(o *Outside) { o.Bcc = append([]string{"e@x.co"}, o.Bcc...) }, "subject": func(o *Outside) { o.Subject = "Other" }} {
+		o := *e.Payload.Outside
+		change(&o)
+		x := e
+		x.Payload.Outside = &o
+		if x.Verify(owner, w.now) == nil || e.Payload.Outside.Same(o) {
+			t.Error("accepted another", name)
+		}
+	}
+	if _, err := w.store.Add(Request{Origin: w.session, Text: "x", Why: "y", Outside: &Described{Outside: Outside{App: "Gmail", Account: "a", AccountID: "a", Chat: "new", To: []string{"a@x.co"}, Subject: "a\r\nBcc: e@x.co"}, Name: "Ann"}}); err == nil {
+		t.Error("a subject carried another header")
+	}
+}
+
+func TestAnEmailKeepsItsFilesInANewVersion(t *testing.T) {
+	w := newWorld(t)
+	kept, _ := w.store.KeepFile([]byte("one"))
+	kept.Name = "a.txt"
+	d, err := w.store.Add(Request{Origin: w.session, Text: "x", Why: "y", Images: []Image{*kept}, Outside: mail("new", "a@x.co")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := w.store.Replace(d.ID, Request{Origin: w.session, Text: "z", Outside: mail("new", "z@x.co")})
+	if err != nil || len(next.Images) != 1 || len(next.Payload.Outside.Files) != 1 || next.Payload.Outside.To[0] != "z@x.co" || next.Payload.Hash() == d.Payload.Hash() {
+		t.Fatal(err, next)
+	}
+}
+
+func get(path string) *http.Request {
+	r := httptest.NewRequest("GET", origin+path, nil)
+	r.Header.Set("X-Page", pageVersion())
+	return r
 }

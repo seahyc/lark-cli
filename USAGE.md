@@ -754,6 +754,8 @@ Output:
 ./lark draft add --to oc_xxx --card --why "…" --text "…"       # a card: the bot can change it for two weeks, a message for less than a day
 ./lark draft add --to oc_xxx --send-at 09:00 --why "…" --text "…"   # proposes a time; the owner approves it with the text
 ./lark draft add --app whatsapp --to <chat id> --why "…" --text "…"   # as the owner, in another app
+./lark draft add --app gmail --to a@example.com --cc b@example.com --bcc c@example.com --subject "…" --attach plan.pdf --why "…" --text "…"
+./lark draft replace d-xxx --cc none --subject "…"   # an email's recipients, subject and files may change; it is approved again
 ./lark draft hold d-xxx --until "the fix is live"   # new versions stay on hold too; only the owner takes it off
 ./lark draft withdraw d-xxx
 ```
@@ -778,7 +780,7 @@ answer never approves a message or a vault request. Questions wait 30 days.
 approval if there is none), or `me` for the owner's own chat with the bot. `--image` (repeatable, up to 9) puts a picture
 at each `{{image}}` in the text, or at the end; `replace` keeps the pictures unless it is given new ones. States: `waiting`, `changes wanted` (the
 owner left feedback; `replace` brings it back to him), `merged`, `sent`, `failed` (Lark refused it), `unsure`,
-`rejected`, `withdrawn`, `expired` (after three days). Files are not supported.
+`rejected`, `withdrawn`, `expired` Only emails take files (`--attach`, repeatable, up to 20 MB each).
 
 ### Documents
 

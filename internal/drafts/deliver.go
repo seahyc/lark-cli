@@ -18,6 +18,7 @@ import (
 const (
 	maxImage  = 10 << 20 // Lark's own limits
 	maxVideo  = 30 << 20
+	maxFile   = 20 << 20 // mail services take about 25 MB with the encoding
 	maxImages = 9
 	imageMark = "{{image}}"
 	pictureAt = "[Picture %d]" // how people see a mark
@@ -25,12 +26,17 @@ const (
 	imageRef  = "sha256:" // stands where Lark's image key goes until the picture is uploaded
 )
 
+// viewable are the kinds the page shows itself. It only offers anything else to download.
+var viewable = []string{mp4, "image/png", "image/jpeg", "image/gif", "image/webp"}
+
 // Image is a picture or a video in a draft. The approval covers it through its hash.
 type Image struct {
 	SHA   string `json:"sha256"`
 	Name  string `json:"name,omitempty"` // its file name, only shown
 	Video bool   `json:"video,omitempty"`
 	Cover string `json:"cover,omitempty"` // of a video: the picture shown until it plays
+	File  bool   `json:"file,omitempty"`  // any other file, for an email; the page offers it to download
+	Size  int    `json:"size,omitempty"`  // of a file
 }
 
 var (
@@ -42,18 +48,29 @@ func (s *Store) imagePath(sha string) string {
 	return filepath.Join(filepath.Dir(s.path), "images", sha)
 }
 
-// KeepImage stores a picture for a draft that will name it. Sweep forgets it if
-// none does.
+// KeepFile stores any file for an email, and KeepImage a picture or video for a
+// draft that will name it. Sweep forgets it if none does.
+func (s *Store) KeepFile(raw []byte) (*Image, error) {
+	if len(raw) == 0 || len(raw) > maxFile {
+		return nil, problem(413, "A file can be at most 20 MB.")
+	}
+	sum := sha256.Sum256(raw)
+	return s.keep(raw, &Image{SHA: hex.EncodeToString(sum[:]), File: true, Size: len(raw)})
+}
+
 func (s *Store) KeepImage(raw []byte) (*Image, error) {
 	kind := http.DetectContentType(raw)
 	if len(raw) > maxVideo || kind != mp4 && len(raw) > maxImage {
 		return nil, errBigImage
 	}
-	if !slices.Contains([]string{mp4, "image/png", "image/jpeg", "image/gif", "image/webp"}, kind) {
+	if !slices.Contains(viewable, kind) {
 		return nil, problem(400, "That is not a PNG, JPEG, GIF or WebP picture, or an MP4 video.")
 	}
 	sum := sha256.Sum256(raw)
-	kept := &Image{SHA: hex.EncodeToString(sum[:]), Video: kind == mp4}
+	return s.keep(raw, &Image{SHA: hex.EncodeToString(sum[:]), Video: kind == mp4})
+}
+
+func (s *Store) keep(raw []byte, kept *Image) (*Image, error) {
 	path := s.imagePath(kept.SHA)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
@@ -87,15 +104,22 @@ func (s *Store) image(name string) (raw []byte, kind string, err error) {
 	return raw, http.DetectContentType(raw), nil
 }
 
-func (s *Store) checkImages(images []Image) ([]Image, error) {
+func (s *Store) checkImages(images []Image, files bool) ([]Image, error) {
 	if len(images) > maxImages {
 		return nil, problem(400, "A message can have at most %d pictures.", maxImages)
 	}
 	images = slices.Clone(images)
 	for i := range images {
-		_, kind, err := s.image(images[i].SHA)
+		raw, kind, err := s.image(images[i].SHA)
 		if err != nil {
 			return nil, problem(400, "Picture %d is not here. Upload it again.", i+1)
+		}
+		if files {
+			images[i] = Image{SHA: images[i].SHA, Name: shorten(images[i].Name, 120), File: true, Size: len(raw)}
+			continue
+		}
+		if !slices.Contains(viewable, kind) {
+			return nil, problem(400, "Only an email can carry other files than pictures and videos.")
 		}
 		if images[i].Video = kind == mp4; !images[i].Video {
 			images[i].Cover = ""

@@ -88,6 +88,10 @@ func (p *Page) Handler() http.Handler {
 			answer(w, nil, problem(404, "That picture is not here any more."))
 			return
 		}
+		if !slices.Contains(viewable, kind) || r.URL.Query().Has("file") {
+			kind = "application/octet-stream" // never opened as a page of this site
+			w.Header().Set("Content-Disposition", "attachment")
+		}
 		w.Header().Set("Content-Type", kind)
 		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(raw)) // Safari plays a video only from ranges
 	})
@@ -403,6 +407,8 @@ type Segment struct {
 	Italic bool   `json:"italic,omitempty"`
 	Image  string `json:"image,omitempty"` // SHA-256
 	Cover  string `json:"cover,omitempty"` // of a video; Image is then the video
+	File   string `json:"file,omitempty"`  // SHA-256 of a file to download; Text is its name
+	Size   int    `json:"size,omitempty"`
 }
 
 // lines reads back Lark content, so the page shows what goes out and not what
@@ -560,6 +566,10 @@ func (p *Page) view(d *Draft, around *talk) view {
 		v.Sender = "You"
 		if v.Lines = lines(d.Payload, nil); len(d.Images) > 0 {
 			for _, i := range d.Images {
+				if i.File {
+					v.Lines = append(v.Lines, []Segment{{File: i.SHA, Text: i.Name, Size: i.Size}})
+					continue
+				}
 				v.Lines = append(v.Lines, []Segment{{Image: i.SHA, Cover: i.Cover}})
 			}
 		}

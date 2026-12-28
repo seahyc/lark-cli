@@ -62,6 +62,9 @@ be more than 30 minutes late, it is not sent and the owner is asked again (`stop
 `--app whatsapp` or `--app telegram` drafts a message the owner sends as himself: write it in his voice, and give the chat id
 from the app's own tool as `--to`. It takes one picture or video, no `@{…}` mentions, and works only on a machine with a
 courier (`lark config get drafts.courier_command`). The page shows the account and everybody who gets it.
+`--app gmail` or `--app glints-mail` drafts an email from the owner: `--to`, `--cc` and `--bcc` (commas between people), `--subject`,
+`--attach` for files, plain text only. `--parent-id <message id>` answers in that thread; its people are not added for you, so
+name every recipient. `replace` may change any of these (`--cc none` clears it).
 Feedback may hold comments on passages: each is `On “passage”:` or `On picture 1, name (the area …):`, then the comment.
 Answer all of them in the new version.
 

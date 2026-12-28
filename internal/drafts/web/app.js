@@ -153,6 +153,7 @@ function face(d) {
 }
 
 function segment(s) {
+  if (s.file) return make("a", { className: "file", href: `/api/images/${s.file}?file`, download: s.text }, make("strong", { textContent: s.text }), make("small", { textContent: s.size < 1e6 ? `${Math.max(1, Math.round(s.size / 1e3))} KB` : `${(s.size / 1e6).toFixed(1)} MB` }));
   if (s.cover) {
     const film = make("video", { src: "/api/images/" + s.image, poster: "/api/images/" + s.cover, controls: true, playsInline: true, preload: "metadata", ariaLabel: s.name });
     const node = make("span", { className: "picture film" }, film, make("small", { textContent: s.name }));
@@ -333,6 +334,10 @@ function recipients(d) {
 // In another app he writes as himself, so the account is named as well as everybody who gets it.
 function elsewhere(d) {
   const o = d.outside, from = `${d.app}, ${d.kind.toLowerCase()}, from your account ${o.account}`;
+  if (o.subject) {
+    const list = (name, all) => (all?.length ? make("p", {}, make("strong", { textContent: name + " " }), all.join(", ")) : "");
+    return make("div", { className: "mail" }, make("p", { textContent: `${d.app}, from ${o.account}` }), list("To", o.to), list("Cc", o.cc), list("Bcc", o.bcc));
+  }
   if (o.to.length === 1) return make("p", { textContent: `${from}. ${o.to[0] === "Only you" ? "Only you read it." : "To " + o.to[0]}` });
   return make("details", {}, make("summary", { textContent: `${from}, to ${o.to.length} people` }), o.to.join(", "));
 }
@@ -539,10 +544,10 @@ function message(d) {
   else if (d.reply) node.append(make("section", { className: "said" }, make("div", {}, make("p", { className: "by" }, make("strong", { textContent: d.reply.from })), make("p", { textContent: d.reply.text }))));
   if (d.unread) node.append(make("p", { className: "unread", textContent: d.offline ? "" : `${d.app} can’t be read just now, so newer messages may be missing here.` }));
 
-  const state = { needs: () => (d.parent || d.reply ? "not sent yet" : "new message, not a reply"), changing: () => "being rewritten, not sent", held: () => "on hold, not sent", scheduled: () => `goes out ${when(d.send_at).replace(/^(?=\d)/, "at ")}`,
+  const state = { needs: () => (d.parent || d.reply ? "not sent yet" : d.outside?.subject ? "new email, not a reply" : "new message, not a reply"), changing: () => "being rewritten, not sent", held: () => "on hold, not sent", scheduled: () => `goes out ${when(d.send_at).replace(/^(?=\d)/, "at ")}`,
     sent: () => `sent ${clock(d.decided)}`, closed: () => (d.state === "unsure" ? "unclear if sent" : (ended[d.state] || d.state).toLowerCase() + ", not sent") }[d.group]();
   node.append(make("p", { className: "by" }, make("strong", { textContent: d.sender }), `, ${state}`));
-  node.append(make("div", { className: "bubble" }, ...d.lines.map((line) => make("p", {}, ...line.map((s) => segment(s.image ? { ...s, name: d.images?.find((i) => i.sha256 === s.image)?.name || "Picture" } : s))))));
+  node.append(make("div", { className: "bubble" }, d.outside?.subject ? make("p", { className: "subject" }, make("strong", { textContent: d.outside.subject })) : "", ...d.lines.map((line) => make("p", {}, ...line.map((s) => segment(s.image ? { ...s, name: d.images?.find((i) => i.sha256 === s.image)?.name || "Picture" } : s))))));
 
   const about = make("div", { className: "about" }), note = (text, className = "") => about.append(make("p", { className }, ...[text].flat()));
   if (d.stale && !d.stopped) note(d.stale + ". Check that the message still fits.", "wait");
