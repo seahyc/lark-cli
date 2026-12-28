@@ -126,7 +126,15 @@ kbd { font: inherit; font-size: 12px; opacity: .5; }
 .since::after { content: ""; flex: 1; height: 1px; background: currentColor; opacity: .3; }
 .bubble { margin-top: 5px; padding: 13px 17px 14px; border-radius: 5px 16px 16px; background: var(--said); font-size: 16px; line-height: 1.52; width: fit-content; max-width: 100%; }
 .bubble > p { min-height: 1.52em; }
-.changing .bubble { color: var(--soft); }
+.done .bubble, .done .tags, .question.done > :not(.answer) { opacity: .55; }
+.stamp { display: inline-flex; align-items: baseline; gap: 6px; padding: 1px 9px 2px; border-radius: 99px; font-size: 13px; font-weight: 570; color: var(--soft); background: color-mix(in srgb, currentColor 11%, transparent); }
+.stamp.good { color: var(--good); }
+.stamp.work { color: var(--work); }
+.stamp.wait { color: var(--wait); }
+.stamp.bad { color: var(--bad); }
+.settled { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 2px 8px; }
+.settled button { border: 1px solid var(--edge); }
+.settled .stamp { font-size: 14.5px; padding: 4px 12px 5px; }
 .at { color: var(--link); font-weight: 500; }
 .at.you, .tag.you { padding: 0 5px; border-radius: 6px; background: var(--link); color: var(--paper); }
 .at.away, .tag.away { color: var(--wait); }
@@ -220,6 +228,11 @@ textarea::placeholder { color: var(--faint); opacity: 1; }
 .pins { list-style: none; margin: 0; padding: 8px 8px 0; display: grid; gap: 4px; max-height: 26vh; overflow-y: auto; }
 .pins li { display: flex; align-items: center; border-radius: 9px; background: var(--said); }
 .pins button:first-child { flex: 1; min-width: 0; padding: 6px 10px; text-align: left; font-size: 14px; }
+.box > label em { margin-left: 8px; color: var(--wait); font-style: normal; font-weight: 450; }
+.box .keep { display: block; margin: 2px 12px 0 auto; padding: 4px; font-size: 14px; }
+.box .keep[hidden] { display: none; }
+.item .mine { color: var(--wait); }
+.box .left { margin: 8px 16px 12px; white-space: pre-wrap; }
 .pins em { display: block; color: var(--soft); font-style: normal; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pins span { overflow-wrap: anywhere; }
 .drop { flex: none; width: 38px; min-height: 38px; color: var(--soft); font-size: 18px; }
@@ -316,7 +329,8 @@ dialog::backdrop { background: #0007; }
   .answers .does button { flex: none; }
   .sides { grid-template-columns: 1fr; gap: 14px; }
 }
-@media (prefers-reduced-motion: no-preference) { .item.changing::before { animation: breathe 1.8s ease-in-out infinite; } }
+@keyframes fade { from { opacity: 1; } }
+@media (prefers-reduced-motion: no-preference) { .just .bubble, .just .tags, .question.just > :not(.answer) { animation: fade .5s ease-out; } .item.changing::before { animation: breathe 1.8s ease-in-out infinite; } }
 @media (prefers-reduced-motion: reduce) { #notice { animation: none; } }
 @keyframes breathe { 50% { opacity: .3; } }
 @keyframes drop { from { opacity: 0; transform: translate(-50%, -6px); } }

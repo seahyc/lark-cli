@@ -234,7 +234,7 @@ func TestCommentsReachTheThreadWithWhatTheyAreAbout(t *testing.T) {
 	send := func(notes ...Note) int {
 		return w.post("/api/feedback", map[string]any{"id": d.ID, "rev": d.Rev, "text": "Shorter please.", "notes": notes}, nil)
 	}
-	for _, bad := range []Note{{Quote: "Thursday"}, {Comment: "about nothing"}, {Image: "zzz", Comment: "x"}} {
+	for _, bad := range []Note{{Quote: "Thursday"}, {Quote: "x", Comment: " "}, {Image: "zzz", Comment: "x"}} {
 		if code := send(bad); code != 400 {
 			t.Fatalf("%+v got %d", bad, code)
 		}
@@ -270,5 +270,23 @@ func TestTheRecordSaysWhatItIsFor(t *testing.T) {
 	got := b.(*Brief)
 	if got.Origin != w.session.ID || got.Question.About != "conv:om_1" || got.Answer == nil || got.Answer.Choice != 1 || got.Answer.Said.MessageID != "m1" {
 		t.Fatalf("the record is %+v", got)
+	}
+}
+
+func TestADraftOnItsWayIsNotCalledUnsent(t *testing.T) {
+	w := newWorld(t)
+	d := w.add("news")
+	w.store.data.Drafts[d.ID].State = Sending
+	if v := NewPage(w.store).view(w.store.data.Drafts[d.ID], nil); v.State != Sending {
+		t.Fatalf("%q", v.State)
+	}
+}
+
+func TestACommentOnEarlierText(t *testing.T) {
+	d := &Draft{}
+	got, err := d.annotated("", []Note{{Quote: "at 10:00", Comment: "which zone?", Earlier: true}, {Image: "gone", Comment: "blur it", Earlier: true}, {Comment: "shorter"}})
+	want := "On “at 10:00” (in the earlier version):\nwhich zone?\n\nOn a picture of the earlier version:\nblur it\n\nshorter"
+	if err != nil || got != want {
+		t.Fatalf("%q %v", got, err)
 	}
 }
