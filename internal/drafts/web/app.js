@@ -11,7 +11,7 @@ const text64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\
 const VERSION = "PAGE_VERSION";
 const LISTS = [
   { key: "pending", name: "Pending", empty: "Nothing waits for you." },
-  { key: "working", name: "Working", empty: "No thread is changing a message." },
+  { key: "working", name: "Working", empty: "No thread is working on one." },
   { key: "settled", name: "Settled", empty: "Nothing was decided in the last three days." },
 ];
 const OPEN = ["pending", "working"]; // what is not decided yet
@@ -21,6 +21,7 @@ let draft = null; // {id, mode: "edit" | "reject", text}: the message is not red
 const typed = new Map(); // draft id -> feedback he began to write; it waits for him while he looks at another one
 let compare = false; // the earlier version is open
 let past = false; // the settled ones are listed
+const picks = new Map(); // question id -> the choice he marked; 0 is his own answer
 const own = new Map(); // draft id -> the thread that may answer the replies ("" for the bot)
 let shown = "", drawn = "";
 let version = ""; // of the list on the page
@@ -120,13 +121,14 @@ function age(iso) {
 }
 const plain = (text) => text.replace(/@\{([^}]*)\}/g, "@$1").replace(/\*\*(.+?)\*\*/g, "$1").replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, "$1 ($2)");
 const title = (t) => t.title || "Untitled thread";
-const ended = { sent: "Sent", rejected: "Rejected", withdrawn: "Withdrawn", expired: "Expired", failed: "Lark refused it", unsure: "Unclear. Check the chat" };
+const ended = { sent: "Sent", rejected: "Rejected", withdrawn: "Withdrawn", expired: "Expired", failed: "Lark refused it", unsure: "Unclear. Check the chat", answered: "Answered" };
 const fresh = (d) => d.group === "needs" && !!d.before;
 
 // ---- pieces ----
 
 function face(d) {
-  const box = make("span", { className: "face", ariaHidden: "true" });
+  const box = make("span", { className: "face" + (d.question ? " asks" : ""), ariaHidden: "true" });
+  if (d.question) { box.textContent = "?"; return box; }
   const letters = () => { box.textContent = [...d.to.name.replace(/^#/, "")][0] || "?"; };
   if (d.to.avatar) {
     const picture = make("img", { src: "/api/images/" + d.to.avatar, alt: "" });
@@ -186,6 +188,7 @@ function threadLink(t) {
 
 // Who will read it. Every name is one tap away.
 function recipients(d) {
+  if (d.question) return make("p", {}, "Asked by ", threadLink(d.threads[0]));
   const t = d.to, where = `${d.app}, ${d.kind.toLowerCase()}`;
   if (t.new) return make("p", { textContent: `New private group. Approving creates it with ${t.people.join(", ")} and ${d.sender}.` });
   if (t.direct) return make("p", { textContent: `Your own chat with ${d.sender}` });
@@ -287,6 +290,81 @@ async function approve(d, button) {
   });
 }
 
+// ---- a question: everything it takes to decide, then the choices ----
+
+// Text as its thread wrote it: paragraphs, "- " lists, **bold** and links. A link always shows where it goes.
+function rich(text) {
+  const inline = (line) => line.split(/(\*\*.+?\*\*|\[[^\]]+\]\(https?:[^)\s]+\)|https?:\/\/[^\s<>"]*[^\s<>".,;:!?)])/).filter(Boolean).map((part) => {
+    const link = part.match(/^\[([^\]]+)\]\((.+)\)$/);
+    if (link || /^https?:\/\//.test(part)) {
+      const href = link ? link[2] : part;
+      return make("a", { href, target: "_blank", rel: "noreferrer", title: href, textContent: link ? link[1] : part });
+    }
+    return part.startsWith("**") && part.length > 4 ? make("strong", { textContent: part.slice(2, -2) }) : part;
+  });
+  const out = [];
+  for (const line of text.split("\n")) {
+    const item = line.match(/^\s*[-*] (.+)/);
+    if (item) {
+      if (out.at(-1)?.tagName !== "UL") out.push(make("ul"));
+      out.at(-1).append(make("li", {}, ...inline(item[1])));
+    } else if (line.trim()) out.push(make("p", {}, ...inline(line)));
+  }
+  return out;
+}
+
+const verdict = (a) => make("section", { className: "answer" }, make("h2", { textContent: a.choice ? `Answered: ${a.label}` : "Your answer" }), a.words ? make("blockquote", { textContent: a.words }) : "",
+  make("p", { className: "soft" }, ...(a.how === "page" ? [`On this page, ${clock(a.at)}.`] : ["You said this in ", /^https:/.test(a.said.url || "") ? make("a", { href: a.said.url, target: "_blank", rel: "noreferrer", textContent: "a thread" }) : "a thread", `, ${clock(a.at)}. Recorded by ${title(a.said.recorded_by)}.`])));
+const picked = (d) => picks.get(d.id) ?? d.question.recommend;
+function decision(d) {
+  const q = d.question, node = make("article", { id: "message", className: "question " + d.group });
+  const part = (name, text) => make("section", {}, make("h2", { textContent: name }), ...rich(text));
+  if (fresh(d)) node.append(make("p", { className: "wait", textContent: `New version. ${d.changed || ""}` }), d.feedback?.length ? make("p", { className: "soft", textContent: `You had asked: “${d.feedback.at(-1).text}”` }) : "");
+  if (d.group === "needs" && d.due) node.append(make("p", { className: "wait", textContent: `Needs an answer by ${clock(d.due)}.` }));
+  if (d.answer) node.append(verdict(d.answer));
+  node.append(...rich(q.context), part("Risks, and how they are handled", q.risks), part("What else it changes", q.effects), part("Trade-offs", q.trade_offs), part(`Recommended: ${q.choices[q.recommend - 1].label}`, q.because));
+
+  if (d.answer) return node;
+  const box = make("fieldset", { className: "choices", disabled: d.group !== "needs" }, make("legend", { textContent: "Your choices" }));
+  [...q.choices, { label: "Something else", detail: "Write your own answer below" }].forEach((c, i, all) => {
+    const n = i === all.length - 1 ? 0 : i + 1, tick = make("input", { type: "radio", name: "choice", value: n, checked: picked(d) === n });
+    tick.onchange = () => { picks.set(d.id, n); swap(d); if (!n) $("box")?.focus(); };
+    if (d.group === "needs") key(String(i + 1), c.label, () => tick.click());
+    box.append(make("label", {}, tick, make("span", {}, make("strong", { textContent: c.label }), n === q.recommend ? make("em", { textContent: "Recommended" }) : "", c.detail ? make("small", { textContent: c.detail }) : ""), cap(String(i + 1))));
+  });
+  node.append(box);
+  if (d.group === "changing") {
+    const last = d.feedback.at(-1);
+    node.append(make("p", { className: "soft", textContent: `You asked: “${last?.text || ""}” ${last?.taken ? "The thread is working on it, and the question comes back to Pending." : "That has not reached the thread yet."}` }));
+  } else if (d.note) node.append(make("p", { className: "soft", textContent: `${ended[d.state]}: ${d.note}` }));
+  if (/^https:\/\//.test(d.threads[0].url || "")) key("T", "Open the thread", () => $("main").querySelector(".name a").click());
+  return node;
+}
+// The button always says which answer it gives.
+let swap = () => {};
+function answering(d) {
+  const reply = async (choice, words) => {
+    await call("/api/answer", { id: d.id, rev: d.rev, choice, words });
+    typed.delete(d.id);
+    $("box")?.blur();
+    next(d);
+    await refresh(true);
+    say("Answered. The thread is told.", true);
+  };
+  const back = action("C", "Ask the thread", (b) => { if (typed.has(d.id)) during(b, "Asking…", async () => { const text = typed.get(d.id); typed.delete(d.id); await decide(d, "/api/feedback", { text }, "Sent to the thread. The question comes back here.").catch((e) => { typed.set(d.id, text); throw e; }); }); else $("box").focus(); });
+  back.classList.add("back");
+  const b = box(d, { value: typed.get(d.id) || "", label: "Add a note, or ask the thread something", go: "Answer", busyWith: "Answering…", optional: true,
+    extra: [action("H", "Hold", (h) => hold(d, h, true)), action("X", "Drop it", begin(d, "reject")), back],
+    set: (v) => { if (v.trim()) typed.set(d.id, v); else typed.delete(d.id); swap(d); }, run: (text) => { if (picked(d) || text.trim()) return reply(picked(d), text); $("box").focus(); } });
+  const yes = make("span");
+  b.send.replaceChildren(yes, cap("A"));
+  key("A", "Give the marked answer", () => b.send.click());
+  swap = (now) => { const n = picked(now); yes.textContent = n ? `Answer “${now.question.choices[n - 1].label}”` : "Send my answer"; b.area.placeholder = n ? "Add a note, or ask the thread something" : "Write your answer"; };
+  swap(d);
+  b.node.classList.add("answers");
+  return b.node;
+}
+
 // ---- the main pane: one message, in the conversation it joins ----
 
 function message(d) {
@@ -339,13 +417,14 @@ function message(d) {
 
 // What he can do about it. Typing feedback turns the main button into sending that feedback.
 function dock(d) {
+  if (d.question && d.group === "needs" && draft?.id !== d.id) return make("div", { className: "dock" }, answering(d));
   if (d.decided || (draft?.id === d.id && draft.mode === "edit")) return "";
   const reject = () => action("X", "Reject", begin(d, "reject"), "quiet");
   if (draft?.id === d.id) return make("div", { className: "dock" }, box(d, { value: draft.text, label: "Why not? The thread is told. (optional)", go: "Reject", busyWith: "Rejecting…", optional: true, extra: [cancel()],
     set: (v) => { draft.text = v; }, run: (note) => decide(d, "/api/reject", { note }, "Rejected. The thread is told.") }).node);
   if (d.group === "held") {
     const off = action("H", "Take off hold", (b) => hold(d, b, false), "primary");
-    return make("div", { className: "dock" }, make("div", { className: "box" }, d.until ? make("p", {}, make("strong", { textContent: "Can’t be sent until " }), d.until + ". New versions stay on hold too.") : make("p", { textContent: "You put this aside. It can’t be sent until you take it off hold." }),
+    return make("div", { className: "dock" }, make("div", { className: "box" }, d.until ? make("p", {}, make("strong", { textContent: d.question ? "On hold until " : "Can’t be sent until " }), d.until + ". New versions stay on hold too.") : make("p", { textContent: d.question ? "You put this aside." : "You put this aside. It can’t be sent until you take it off hold." }),
       make("div", { className: "does" }, reject(), off)));
   }
   const needs = d.group === "needs", yes = needs && action("A", "Approve and send", (b) => approve(d, b), "primary");
@@ -422,9 +501,9 @@ function step(by) {
 function row(d) {
   const line = { needs: () => (fresh(d) ? "New version. " : d.stale ? "Check again. " : "") + d.why,
     changing: () => (d.feedback.at(-1)?.taken ? "Writing a new version" : "Waiting for the thread"), held: () => (d.until ? "On hold until " + d.until : "On hold"),
-    sent: () => d.why, closed: () => ended[d.state] || d.state }[d.group]();
+    sent: () => d.why, closed: () => (d.answer?.label ? "Answered: " + d.answer.label : ended[d.state] || d.state) }[d.group]();
   const due = d.group === "needs" && d.due;
-  const node = make("button", { type: "button", className: `item ${d.group}` }, make("strong", { textContent: d.to.name }),
+  const node = make("button", { type: "button", className: `item ${d.group}${d.question ? " asks" : ""}` }, make("strong", { textContent: d.to.name }),
     make("time", { className: due ? "due" : "", textContent: due ? "by " + clock(d.due) : d.decided ? clock(d.decided) : age(d.updated) }), make("span", { textContent: line }));
   if (d.id === chosen) node.setAttribute("aria-current", "true");
   node.onclick = () => { if (busy) return; choose(d.id); render(true); };
@@ -470,18 +549,18 @@ function render(force) {
   drawn = now;
   keys = new Map([["→", { label: "Next message (also J)", run: () => step(1) }], ["←", { label: "Previous message (also K)", run: () => step(-1) }], ["?", { label: "Show the shortcuts", run: shortcuts }]]);
   const need = items.get("pending").length;
-  document.title = need ? `(${need}) Messages to approve` : "Messages to approve";
+  document.title = need ? `(${need}) Waiting for you` : "Waiting for you";
   if (!d) {
     placed = "";
-    $("main").replaceChildren(make("div", { className: "top" }, everything()), make("div", { className: "blank" }, make("h1", { textContent: need ? "Choose a message" : "Nothing waits for you" }), make("p", { textContent: need ? "" : "New messages show up here by themselves." })));
+    $("main").replaceChildren(make("div", { className: "top" }, everything()), make("div", { className: "blank" }, make("h1", { textContent: need ? "Choose one from the list" : "Nothing waits for you" }), make("p", { textContent: need ? "" : "New messages and questions show up here by themselves." })));
     return;
   }
   const at = placed === d.id && $("log")?.scrollTop;
-  const node = message(d), log = make("div", { id: "log" }, node);
+  const node = d.question ? decision(d) : message(d), log = make("div", { id: "log" }, node);
   $("main").replaceChildren(header(d), log, dock(d));
   // A long one opens where it starts, with the last thing said above it.
   const start = node.querySelector(".bubble, .edit")?.offsetTop - log.offsetTop - Math.min(150, log.clientHeight / 4);
-  log.scrollTop = at === false || at === undefined ? start : at;
+  log.scrollTop = at === false || at === undefined ? (d.question ? 0 : start) : at;
   placed = d.id;
   if (!d.decided && looked !== d.id) { looked = d.id; call("/api/look", { id: d.id, rev: d.rev }).catch(() => {}); }
 }
@@ -533,7 +612,7 @@ const arrow = (path) => {
 };
 // On a phone the list is a page of its own.
 function everything() {
-  const node = make("button", { type: "button", className: "quiet all" }, arrow("M11 4 6 9l5 5"), "All messages");
+  const node = make("button", { type: "button", className: "quiet all" }, arrow("M11 4 6 9l5 5"), "Everything");
   node.querySelector("svg").setAttribute("width", 18);
   node.onclick = () => document.body.classList.add("listing");
   return node;

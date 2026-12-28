@@ -14,8 +14,8 @@ import (
 )
 
 var (
-	targetIDRe   = regexp.MustCompile(`target:\s*([A-F0-9]+)`)
-	listLineRe   = regexp.MustCompile(`^([A-F0-9]{8})\s+\[.*?\]\s+.*?\s+(https?://\S+)$`)
+	targetIDRe = regexp.MustCompile(`target:\s*([A-F0-9]+)`)
+	listLineRe = regexp.MustCompile(`^([A-F0-9]{8})\s+\[.*?\]\s+.*?\s+(https?://\S+)$`)
 )
 
 func defaultCDPScriptPath() string {

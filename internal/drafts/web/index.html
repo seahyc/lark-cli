@@ -8,20 +8,20 @@
   <meta name="theme-color" content="#161618" media="(prefers-color-scheme: dark)">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Messages">
-  <title>Messages to approve</title>
+  <title>Waiting for you</title>
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="stylesheet" href="/app.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
   <section id="gate" hidden>
-    <h1>Messages to approve</h1>
-    <p id="gate-text">Use your passkey to read them.</p>
+    <h1>Waiting for you</h1>
+    <p id="gate-text">Use your passkey to see it.</p>
     <button id="sign-in" class="primary" type="button">Continue with passkey</button>
     <p id="gate-help" hidden>This app’s browser can’t use your passkey. <a id="safari">Open in Safari</a></p>
   </section>
   <div id="app" hidden>
-    <nav id="side" aria-label="Messages"></nav>
+    <nav id="side" aria-label="What waits"></nav>
     <main id="main" tabindex="-1"></main>
   </div>
   <p id="notice" role="alert" hidden></p>

@@ -1,0 +1,182 @@
+package drafts
+
+import (
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func (w *world) question() *Draft {
+	w.t.Helper()
+	d, err := w.store.Question(QuestionRequest{Origin: w.session, Title: "Rotate the key tonight?", Question: Question{
+		Context: "It was in a log.", Risks: "Both keys work for an hour.", Effects: "One late report.", TradeOffs: "Quiet or staffed.",
+		Choices: []Choice{{"Tonight", "at 22:00"}, {"Monday", ""}}, Recommend: 1, Because: "It is exposed."}})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return d
+}
+
+func said(w *world) Spoken {
+	return Spoken{MessageID: "m1", Author: "user", At: w.now.Add(time.Minute), URL: "https://t3.example.com/one", Recorded: w.session}
+}
+
+func TestAQuestionIsAnsweredOnceOnThePage(t *testing.T) {
+	w := newWorld(t)
+	d := w.question()
+	pick := map[string]any{"id": d.ID, "rev": d.Rev, "choice": 2, "words": "but tell Ann"}
+	if code := w.post("/api/answer", pick, nil); code != 401 {
+		t.Fatalf("a stranger's answer got %d", code)
+	}
+	w.signIn()
+	if code := w.post("/api/answer", map[string]any{"id": d.ID, "rev": d.Rev, "choice": 3}, nil); code != 400 {
+		t.Fatalf("a choice that is not there got %d", code)
+	}
+	if code := w.post("/api/answer", pick, nil); code != 200 {
+		t.Fatalf("the answer got %d", code)
+	}
+	if code := w.post("/api/answer", pick, nil); code != 409 {
+		t.Fatalf("a second answer got %d", code)
+	}
+	if _, err := w.store.Record(d.ID, 1, "tonight", said(w)); err == nil {
+		t.Fatal("it was answered again in words")
+	}
+	e := w.events("t3:")
+	if len(e) != 1 || e[0].State != Decided || e[0].Note != "2. Monday\nbut tell Ann" || e[0].Answer == nil || e[0].Answer.How != "page" || e[0].Answer.By != "Owner" {
+		t.Fatalf("the session heard %+v", e)
+	}
+	w.now = w.now.Add(100 * 24 * time.Hour)
+	w.store.Sweep()
+	if w.reopen(); w.store.Mine("t3:")[0].Answer.Label != "Monday" {
+		t.Fatal("the record is gone")
+	}
+}
+
+func TestASpokenAnswerNeedsTheOwnersOwnLaterWords(t *testing.T) {
+	w := newWorld(t)
+	d := w.question()
+	for name, change := range map[string]func(*Spoken){
+		"an agent wrote it":   func(s *Spoken) { s.Author = "agent" },
+		"nobody says who":     func(s *Spoken) { s.Author = "" },
+		"before the question": func(s *Spoken) { s.At = w.now.Add(-time.Second) },
+		"no message":          func(s *Spoken) { s.MessageID = "" },
+		"from the future":     func(s *Spoken) { s.At = w.now.Add(time.Hour) },
+	} {
+		s := said(w)
+		change(&s)
+		w.now = w.now.Add(time.Minute)
+		if _, err := w.store.Record(d.ID, 1, "tonight", s); err == nil {
+			t.Errorf("%s: it was recorded", name)
+		}
+		w.now = w.now.Add(-time.Minute)
+	}
+	// Words said about an earlier version do not answer the new one.
+	early := said(w)
+	w.now = w.now.Add(10 * time.Minute)
+	r := QuestionRequest{Origin: w.session, Title: d.To.Name, Question: *d.Question, Replaces: d.ID, Changed: "costs"}
+	if _, err := w.store.Question(r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.store.Record(d.ID, 1, "tonight", early); err == nil {
+		t.Fatal("words about the old version answered the new one")
+	}
+	w.now = w.now.Add(time.Hour)
+	s := said(w)
+	s.At = w.now
+	got, err := w.store.Record(d.ID, 1, "tonight please", s)
+	if err != nil || got.State != Decided || got.Answer.How != "said" || got.Answer.Words != "tonight please" || got.Answer.Said.Recorded.ID != "t3:one" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if e := w.events("t3:"); len(e) != 0 {
+		t.Fatalf("the session that recorded it was told again: %+v", e)
+	}
+	// Another session's question: the asking one hears it.
+	d = w.question()
+	s.At, s.Recorded.ID = w.now.Add(time.Second), "t3:two"
+	if _, err := w.store.Record(d.ID, 0, "ask Ann first", s); err != nil {
+		t.Fatal(err)
+	}
+	if e := w.events("t3:"); len(e) != 1 || e[0].Origin != "t3:one" || e[0].Note != "ask Ann first" {
+		t.Fatalf("the asking session heard %+v", e)
+	}
+}
+
+func TestAQuestionIsNeverAMessage(t *testing.T) {
+	w := newWorld(t)
+	w.signIn()
+	d := w.question()
+	if code, _ := w.approve(d, ""); code != 400 {
+		t.Fatalf("approving it got %d", code)
+	}
+	if _, err := w.store.Edit(d.ID, d.Rev, "x"); err == nil {
+		t.Fatal("it was edited like a message")
+	}
+	if _, err := w.store.Merge([]Pick{{d.ID, d.Rev}, {w.question().ID, 1}}); err == nil {
+		t.Fatal("questions were combined")
+	}
+	if _, err := w.store.Replace(d.ID, Request{Origin: w.session, Text: "x"}); err == nil {
+		t.Fatal("it became a message")
+	}
+	if _, err := w.store.Question(QuestionRequest{Origin: w.session, Title: "T", Question: *d.Question, Replaces: w.add("hello").ID}); err == nil {
+		t.Fatal("a message became a question")
+	}
+	if len(w.lark.sent) != 0 {
+		t.Fatal("something was sent")
+	}
+}
+
+func TestAQuestionSaysAllItNeeds(t *testing.T) {
+	w := newWorld(t)
+	full := *w.question().Question
+	for name, change := range map[string]func(*Question){
+		"risks":       func(q *Question) { q.Risks = " " },
+		"two to four": func(q *Question) { q.Choices = q.Choices[:1] },
+		"recommend":   func(q *Question) { q.Recommend = 3 },
+		"password":    func(q *Question) { q.Context = "it is glpat-abcdefghijklmnopqrst" },
+	} {
+		q := full
+		change(&q)
+		if _, err := w.store.Question(QuestionRequest{Origin: w.session, Title: "T", Question: q}); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestMoreIsAskedAboutAQuestion(t *testing.T) {
+	w := newWorld(t)
+	d := w.question()
+	if err := w.store.Ask(d.ID, d.Rev, "What does it cost?"); err != nil {
+		t.Fatal(err)
+	}
+	r := QuestionRequest{Origin: w.session, Title: "Rotate tonight?", Question: *d.Question, Replaces: d.ID, Changed: "Cost added"}
+	got, err := w.store.Question(r)
+	if err != nil || got.State != Waiting || got.To.Name != "Rotate tonight?" || got.Changed != "Cost added" || got.Expires.Sub(w.now) != holdFor {
+		t.Fatalf("%+v %v", got, err)
+	}
+	other := r
+	other.Origin.ID = "t3:two"
+	if _, err := w.store.Question(other); err == nil {
+		t.Fatal("another session changed it")
+	}
+}
+
+func TestTheDoorRecordsOnlyForItsOwnMachine(t *testing.T) {
+	w := newWorld(t)
+	d := w.question()
+	w.now = w.now.Add(time.Hour)
+	try := func(token, session string) int {
+		r := httptest.NewRequest("POST", "/agent/questions/"+d.ID+"/answer", strings.NewReader(`{"choice":1,"words":"tonight","said":{"message_id":"m1","author":"user","at":"`+w.now.Format(time.RFC3339)+`","recorded_by":{"id":"`+session+`"}}}`))
+		r.Header.Set("Authorization", "Bearer "+token)
+		return w.do(w.agent, r, nil)
+	}
+	if c := try("wrong", "t3:one"); c != 401 {
+		t.Fatal(c)
+	}
+	if c := try("mac", "t3:one"); c != 403 {
+		t.Fatal(c)
+	}
+	if c := try("mac", "t3-mac:x"); c != 200 {
+		t.Fatal(c)
+	}
+}

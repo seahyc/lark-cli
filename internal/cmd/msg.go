@@ -1,13 +1,13 @@
 package cmd
 
 import (
-	"slices"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,10 +19,10 @@ import (
 )
 
 var msgCmd = &cobra.Command{
-	Use:   "msg",
+	Use:     "msg",
 	Aliases: []string{"im", "message", "messages"},
-	Short: "Message commands",
-	Long:  "Retrieve and manage messages in Lark chats",
+	Short:   "Message commands",
+	Long:    "Retrieve and manage messages in Lark chats",
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
 		if cmd.Name() == "close-tab" {
 			return // browser housekeeping: it must keep working from a timer when the Lark sign-in has lapsed

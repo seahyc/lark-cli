@@ -85,4 +85,3 @@ func TestExtractMessageText_CodeBlock(t *testing.T) {
 		t.Fatalf("want %q, got %q", want, got)
 	}
 }
-

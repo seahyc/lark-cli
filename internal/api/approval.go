@@ -8,16 +8,16 @@ import (
 
 // ApprovalTask represents a pending approval task assigned to the current user.
 type ApprovalTask struct {
-	TaskID            string `json:"task_id"`
-	InstanceCode      string `json:"instance_code"`
-	ApprovalCode      string `json:"approval_code"`
-	ApprovalName      string `json:"approval_name,omitempty"`
-	StartTime         string `json:"start_time,omitempty"`
-	EndTime           string `json:"end_time,omitempty"`
-	Status            string `json:"status,omitempty"`
-	Title             string `json:"title,omitempty"`
-	Type              string `json:"type,omitempty"`
-	Link              *struct {
+	TaskID       string `json:"task_id"`
+	InstanceCode string `json:"instance_code"`
+	ApprovalCode string `json:"approval_code"`
+	ApprovalName string `json:"approval_name,omitempty"`
+	StartTime    string `json:"start_time,omitempty"`
+	EndTime      string `json:"end_time,omitempty"`
+	Status       string `json:"status,omitempty"`
+	Title        string `json:"title,omitempty"`
+	Type         string `json:"type,omitempty"`
+	Link         *struct {
 		PCLink     string `json:"pc_link,omitempty"`
 		MobileLink string `json:"mobile_link,omitempty"`
 	} `json:"link,omitempty"`
@@ -25,19 +25,19 @@ type ApprovalTask struct {
 
 // ApprovalInstance is the detail view of an approval instance.
 type ApprovalInstance struct {
-	ApprovalName  string          `json:"approval_name,omitempty"`
-	StartTime     string          `json:"start_time,omitempty"`
-	EndTime       string          `json:"end_time,omitempty"`
-	UserID        string          `json:"user_id,omitempty"`
-	OpenID        string          `json:"open_id,omitempty"`
-	Status        string          `json:"status,omitempty"`
-	InstanceCode  string          `json:"instance_code,omitempty"`
-	Form          string          `json:"form,omitempty"` // Raw JSON string
-	Department    string          `json:"department_id,omitempty"`
-	SerialNumber  string          `json:"serial_number,omitempty"`
-	Timeline      json.RawMessage `json:"timeline,omitempty"`
-	TaskList      json.RawMessage `json:"task_list,omitempty"`
-	CommentList   json.RawMessage `json:"comment_list,omitempty"`
+	ApprovalName string          `json:"approval_name,omitempty"`
+	StartTime    string          `json:"start_time,omitempty"`
+	EndTime      string          `json:"end_time,omitempty"`
+	UserID       string          `json:"user_id,omitempty"`
+	OpenID       string          `json:"open_id,omitempty"`
+	Status       string          `json:"status,omitempty"`
+	InstanceCode string          `json:"instance_code,omitempty"`
+	Form         string          `json:"form,omitempty"` // Raw JSON string
+	Department   string          `json:"department_id,omitempty"`
+	SerialNumber string          `json:"serial_number,omitempty"`
+	Timeline     json.RawMessage `json:"timeline,omitempty"`
+	TaskList     json.RawMessage `json:"task_list,omitempty"`
+	CommentList  json.RawMessage `json:"comment_list,omitempty"`
 }
 
 // ListApprovalTasks queries the current user's pending approval tasks.
@@ -174,10 +174,10 @@ func (c *Client) CancelApprovalInstance(approvalCode, instanceCode, userID strin
 // CCApprovalInstance cc's an approval instance to additional users.
 func (c *Client) CCApprovalInstance(approvalCode, instanceCode, userID string, ccUserIDs []string, comment string) error {
 	body := map[string]interface{}{
-		"approval_code":  approvalCode,
-		"instance_code":  instanceCode,
-		"user_id":        userID,
-		"cc_user_ids":    ccUserIDs,
+		"approval_code": approvalCode,
+		"instance_code": instanceCode,
+		"user_id":       userID,
+		"cc_user_ids":   ccUserIDs,
 	}
 	if comment != "" {
 		body["comment"] = comment

@@ -41,13 +41,8 @@ func (s *Store) AgentHandler() http.Handler {
 		if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
 			return q, problem(400, "The request is not valid JSON.")
 		}
-		if !strings.HasPrefix(q.Origin.ID, c.Prefix) || len(q.Origin.ID) == len(c.Prefix) {
-			return q, problem(403, "A draft must come from a session on this machine.")
-		}
-		q.Origin.Machine = c.Name
-		q.Origin.Title = shorten(q.Origin.Title, 200)
-		if !strings.HasPrefix(q.Origin.URL, "https://") {
-			q.Origin.URL = ""
+		if err := q.Origin.on(c); err != nil {
+			return q, err
 		}
 		return q, nil
 	}
@@ -57,6 +52,35 @@ func (s *Store) AgentHandler() http.Handler {
 			return nil, err
 		}
 		return s.brief(s.Add(q))
+	})
+	handle("POST /agent/questions", func(c Client, r *http.Request) (any, error) {
+		var q QuestionRequest
+		if json.NewDecoder(r.Body).Decode(&q) != nil {
+			return nil, problem(400, "The request is not valid JSON.")
+		}
+		if err := q.Origin.on(c); err != nil {
+			return nil, err
+		}
+		return s.brief(s.Question(q))
+	})
+	// An answer the owner typed to a session. The machine reads the message in its
+	// own tool; any session there may record it, also for another session's question.
+	handle("POST /agent/questions/{id}/answer", func(c Client, r *http.Request) (any, error) {
+		var q struct {
+			Choice int    `json:"choice"`
+			Words  string `json:"words"`
+			Said   Spoken `json:"said"`
+		}
+		if json.NewDecoder(r.Body).Decode(&q) != nil {
+			return nil, problem(400, "The request is not valid JSON.")
+		}
+		if err := q.Said.Recorded.on(c); err != nil {
+			return nil, err
+		}
+		if !strings.HasPrefix(q.Said.URL, "https://") {
+			q.Said.URL = ""
+		}
+		return s.brief(s.Record(r.PathValue("id"), q.Choice, q.Words, q.Said))
 	})
 	handle("POST /agent/images", func(c Client, r *http.Request) (any, error) {
 		raw, err := io.ReadAll(r.Body)
@@ -121,6 +145,18 @@ func (s *Store) AgentHandler() http.Handler {
 	return mux
 }
 
+// on checks that a session is one of c's machine, and tidies what it says of itself.
+func (o *Origin) on(c Client) error {
+	if !strings.HasPrefix(o.ID, c.Prefix) || len(o.ID) == len(c.Prefix) {
+		return problem(403, "A draft must come from a session on this machine.")
+	}
+	o.Machine, o.Title = c.Name, shorten(o.Title, 200)
+	if !strings.HasPrefix(o.URL, "https://") {
+		o.URL = ""
+	}
+	return nil
+}
+
 // Brief is a draft as its author sees it.
 type Brief struct {
 	ID        string    `json:"id"`
@@ -139,6 +175,8 @@ type Brief struct {
 	MessageID string    `json:"message_id,omitempty"`
 	Expires   time.Time `json:"expires"`
 	Page      string    `json:"page"`
+	Question  *Question `json:"question,omitempty"`
+	Answer    *Answer   `json:"answer,omitempty"`
 }
 
 func (s *Store) brief(d *Draft, err error) (any, error) {
@@ -149,7 +187,7 @@ func (s *Store) brief(d *Draft, err error) (any, error) {
 	for _, f := range d.Feedback {
 		feedback = append(feedback, f.Text)
 	}
-	return &Brief{Feedback: feedback, ID: d.ID, State: d.State, Origin: d.Origins[0].ID, Title: d.Origins[0].Title, To: d.To, Reply: d.Reply, Why: d.Why,
+	return &Brief{Question: d.Question, Answer: d.Answer, Feedback: feedback, ID: d.ID, State: d.State, Origin: d.Origins[0].ID, Title: d.Origins[0].Title, To: d.To, Reply: d.Reply, Why: d.Why,
 		Text: d.Readable(), Images: d.Images, Warnings: d.Warnings, Note: d.Note, Until: d.Until, MessageID: d.MessageID, Expires: d.Expires,
 		Page: s.cfg.Origin + "/#" + d.ID}, nil
 }
