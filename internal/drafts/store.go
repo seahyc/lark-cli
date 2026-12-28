@@ -41,6 +41,7 @@ const (
 	Changes   = "changes wanted" // the owner asked for another version; only a new one can be sent
 	Held      = "on hold"        // the owner put it aside; it can be sent once he takes it back
 	Merged    = "merged"         // part of another draft, which waits in its place
+	Scheduled = "scheduled"      // approved for a time; see later.go
 	Sending   = "sending"
 	Sent      = "sent"
 	Failed    = "failed" // Lark refused it: it did not go out
@@ -137,6 +138,8 @@ type Draft struct {
 	Changed  string            `json:"changed,omitempty"` // what its session says is new since then
 	Due      time.Time         `json:"due,omitzero"`      // when it stops being useful, as its session says
 	Until    string            `json:"until,omitempty"`   // what must happen before it goes out; why it is or was on hold
+	SendAt   time.Time         `json:"send_at,omitzero"`  // when it goes out: approved once it is scheduled, a proposal before
+	Stopped  string            `json:"stopped,omitempty"` // why it did not go out at the approved time
 	Created  time.Time         `json:"created"`
 	Updated  time.Time         `json:"updated"` // when its session last wrote it
 	Expires  time.Time         `json:"expires"`
@@ -144,6 +147,7 @@ type Draft struct {
 	Own       string    `json:"own,omitempty"`     // origin that may handle the replies, once approved
 	Replies   *string   `json:"replies,omitempty"` // who the owner chose for them so far: an origin, or "" for the bot
 	Proof     *Proof    `json:"proof,omitempty"`
+	Newest    time.Time `json:"newest,omitzero"` // of its conversation, when he approved it for later
 	Decided   time.Time `json:"decided,omitzero"`
 	Note      string    `json:"note,omitempty"`
 	MessageID string    `json:"message_id,omitempty"`
@@ -332,7 +336,8 @@ type Request struct {
 	Images   []Image   `json:"images,omitempty"`
 	Changed  string    `json:"changed,omitempty"`
 	Due      time.Time `json:"due,omitzero"`
-	Until    string    `json:"until,omitempty"` // only to put it on hold
+	Until    string    `json:"until,omitempty"`  // only to put it on hold
+	SendAt   time.Time `json:"send_at,omitzero"` // proposed; the owner approves it with the text
 }
 
 // What looks like a credential is refused: a draft is stored and shown.
@@ -375,18 +380,21 @@ func (s *Store) Add(r Request) (*Draft, error) {
 	} else if !chatID.MatchString(r.To) {
 		return nil, problem(400, "Give a chat id (oc_…), or a person's open id (ou_…) for the private group with them.")
 	}
+	if err := s.checkAt(r.SendAt); err != nil {
+		return nil, err
+	}
 	images, err := s.checkImages(r.Images)
 	if err != nil {
 		return nil, err
 	}
-	d := &Draft{ID: newID(), Rev: 1, State: Waiting, Origins: []Origin{r.Origin}, Why: r.Why, Card: r.Card, Person: person, Images: images, Due: r.Due, Created: s.now(), Updated: s.now(), Expires: s.now().Add(Lifetime)}
+	d := &Draft{ID: newID(), Rev: 1, State: Waiting, Origins: []Origin{r.Origin}, Why: r.Why, Card: r.Card, Person: person, Images: images, Due: r.Due, SendAt: r.SendAt, Created: s.now(), Updated: s.now(), Expires: s.now().Add(Lifetime)}
 	d.Payload = Payload{AppID: s.lark.AppID(), ChatID: r.To, ParentID: r.ParentID}
 	if err := s.compose(d, withMarks(r.Text, len(images))); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.in(Waiting, Changes, Held)) >= maxWaiting {
+	if len(s.in(Waiting, Changes, Held, Scheduled)) >= maxWaiting {
 		return nil, problem(429, "%d messages already wait for approval.", maxWaiting)
 	}
 	s.data.Drafts[d.ID] = d
@@ -518,7 +526,7 @@ func (d *Draft) Readable() string {
 func (s *Store) change(id string, rev int, allowed func(*Draft) error, edit func(*Draft) error) (*Draft, error) {
 	s.mu.Lock()
 	d, ok := s.data.Drafts[id]
-	if !ok || !d.pending() {
+	if !ok || !d.open() {
 		s.mu.Unlock()
 		return nil, errGone
 	}
@@ -534,13 +542,16 @@ func (s *Store) change(id string, rev int, allowed func(*Draft) error, edit func
 	}
 	next := clone(d)
 	s.mu.Unlock()
+	if next.State == Scheduled {
+		next.unapprove()
+	}
 	if err := edit(next); err != nil {
 		return nil, err
 	}
 	next.Rev++
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if now := s.data.Drafts[id]; now == nil || !now.pending() || now.Rev != rev {
+	if now := s.data.Drafts[id]; now == nil || !now.open() || now.Rev != rev {
 		return nil, errChanged
 	}
 	s.data.Drafts[id] = next
@@ -563,6 +574,9 @@ func (d *Draft) life() time.Duration {
 }
 
 func (d *Draft) pending() bool { return d.State == Waiting || d.State == Changes || d.State == Held }
+
+// open says that it was not sent and nobody ended it: it is pending, or approved for later.
+func (d *Draft) open() bool { return d.pending() || d.State == Scheduled }
 
 func waitingOnly(d *Draft) error {
 	if d.State != Waiting {
@@ -598,7 +612,18 @@ func (s *Store) Replace(id string, r Request) (*Draft, error) {
 	if err := s.dissolve(id, origin); err != nil {
 		return nil, err
 	}
-	return s.change(id, 0, by(origin), func(d *Draft) error {
+	if err := s.checkAt(r.SendAt); err != nil {
+		return nil, err
+	}
+	return s.change(id, 0, func(d *Draft) error {
+		if err := by(origin)(d); err != nil {
+			return err
+		}
+		if d.State == Scheduled && !r.SendAt.IsZero() {
+			return problem(409, "The owner has approved the time, so it is not yours to change. Leave out --send-at. The new version needs a new approval.")
+		}
+		return nil
+	}, func(d *Draft) error {
 		if d.Question != nil {
 			return problem(400, "That is a question. Ask it again with --replaces.")
 		}
@@ -623,6 +648,10 @@ func (s *Store) Replace(id string, r Request) (*Draft, error) {
 		if !r.Due.IsZero() {
 			d.Due = r.Due
 		}
+		if !r.SendAt.IsZero() {
+			d.SendAt = r.SendAt
+		}
+		d.Stopped = ""
 		d.Changed, d.Edited, d.Updated = changed, false, s.now()
 		if err := s.compose(d, withMarks(text, len(d.Images))); err != nil {
 			return err
@@ -658,7 +687,7 @@ func (s *Store) dissolve(id, origin string) error {
 		return err
 	}
 	for _, m := range s.data.Drafts {
-		if (m.State == Waiting || m.State == Held) && slices.Contains(m.Sources, id) {
+		if (m.State == Waiting || m.State == Held || m.State == Scheduled) && slices.Contains(m.Sources, id) {
 			s.restore(m)
 			return s.save()
 		}
@@ -700,6 +729,9 @@ func (s *Store) Merge(picks []Pick) (*Draft, error) {
 		}
 		if d.Expires.Before(m.Expires) {
 			m.Expires = d.Expires
+		}
+		if d.SendAt.After(m.SendAt) {
+			m.SendAt = d.SendAt
 		}
 		texts, whys = append(texts, d.Text), append(whys, d.Why)
 		m.Images = append(m.Images, d.Images...)
@@ -915,10 +947,10 @@ func (s *Store) tell(t *Draft, e Event) {
 	s.fresh = make(chan struct{})
 }
 
-// check returns a waiting draft exactly as the owner saw it.
+// check returns a waiting or scheduled draft exactly as the owner saw it.
 func (s *Store) check(id string, rev int, hash, own string) (*Draft, error) {
 	d := s.data.Drafts[id]
-	if d == nil || d.State != Waiting || !s.now().Before(d.Expires) {
+	if d == nil || d.State != Scheduled && (d.State != Waiting || !s.now().Before(d.Expires)) {
 		return nil, errGone
 	}
 	if d.Question != nil {
@@ -948,15 +980,22 @@ func (s *Store) Send(id string, rev int, hash, own string, proof Proof) (*Draft,
 		s.mu.Unlock()
 		return nil, err
 	}
-	d.State, d.Own, d.Proof = Sending, own, &proof
+	was := *d
+	d.State, d.Own, d.Proof, d.SendAt, d.Stopped = Sending, own, &proof, time.Time{}, ""
 	if err := s.save(); err != nil {
-		d.State, d.Own, d.Proof = Waiting, "", nil
+		*d = was
 		s.mu.Unlock()
 		return nil, err
 	}
 	approved := clone(d)
 	s.mu.Unlock()
+	return s.post(d, approved, false)
+}
 
+// post sends a draft whose state is already sending, and keeps what came of it.
+// When Lark refuses one that was approved for later, the owner is not there to see
+// it, so it waits for him again.
+func (s *Store) post(d, approved *Draft, later bool) (*Draft, error) {
 	chat, sent, err := s.deliver(approved)
 
 	s.mu.Lock()
@@ -974,6 +1013,8 @@ func (s *Store) Send(id string, rev int, hash, own string, proof Proof) (*Draft,
 		s.finish(d, Sent, "")
 	case errors.Is(err, ErrUnsure):
 		s.finish(d, Unsure, "Lark gave no clear answer.")
+	case later:
+		return clone(d), s.stop(d, fmt.Sprintf("Lark refused this at %s: %s", clock(d.SendAt, s.now()), shorten(err.Error(), 300)))
 	default:
 		s.finish(d, Failed, shorten(err.Error(), 300))
 	}
@@ -1024,7 +1065,7 @@ func (s *Store) Lists() (waiting, decided []*Draft) {
 			merged[id] = true
 		}
 	}
-	for _, d := range s.in(Waiting, Changes, Held) {
+	for _, d := range s.in(Waiting, Changes, Held, Scheduled) {
 		waiting = append(waiting, clone(d))
 	}
 	for _, d := range s.data.Drafts {

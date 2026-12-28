@@ -22,6 +22,13 @@ func Serve(ctx context.Context, s *Store) error {
 			s.Listen()
 		}
 	}()
+	go func() {
+		for ; ctx.Err() == nil; time.Sleep(lateLook) {
+			if err := s.SendDue(); err != nil {
+				log.Printf("error: %v", err)
+			}
+		}
+	}()
 	if s.cfg.Wakes != nil {
 		go s.PassOn(ctx)
 	}

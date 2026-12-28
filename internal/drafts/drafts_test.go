@@ -183,6 +183,7 @@ func (k softKey) sign(challenge, rpID, origin, kind string, flags byte) Assertio
 
 type world struct {
 	seen    string
+	at      time.Time
 	t       *testing.T
 	store   *Store
 	lark    *fakeLark
@@ -274,7 +275,7 @@ func (w *world) approve(d *Draft, own string) (int, map[string]string) {
 	w.t.Helper()
 	var q question
 	out := map[string]string{}
-	if code := w.post("/api/approve/begin", approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), own, w.seen}, &q); code != 200 {
+	if code := w.post("/api/approve/begin", approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), own, w.seen, w.at}, &q); code != 200 {
 		return code, out
 	}
 	return w.post("/api/approve/finish", signed{q.Ticket, w.key.sign(q.Options.Challenge, rpID, origin, "webauthn.get", 5)}, &out), out
@@ -331,7 +332,7 @@ func TestApprovalNeedsTheOwnersPasskey(t *testing.T) {
 		"an empty signature": func(string) Assertion { return Assertion{ID: w.key.id} },
 	} {
 		var q question
-		w.post("/api/approve/begin", approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), "", ""}, &q)
+		w.post("/api/approve/begin", approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), "", "", time.Time{}}, &q)
 		if code := w.post("/api/approve/finish", signed{q.Ticket, sign(q.Options.Challenge)}, nil); code != 403 {
 			t.Errorf("%s: %d", name, code)
 		}
@@ -345,7 +346,7 @@ func TestApprovalNeedsTheOwnersPasskey(t *testing.T) {
 	if code := w.post("/api/approve/finish", signed{q.Ticket, w.key.sign(q.Options.Challenge, rpID, origin, "webauthn.get", 5)}, nil); code != 400 {
 		t.Errorf("a sign-in ticket approved: %d", code)
 	}
-	w.post("/api/approve/begin", approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), "", ""}, &q)
+	w.post("/api/approve/begin", approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), "", "", time.Time{}}, &q)
 	w.now = w.now.Add(ticketLife)
 	if code := w.post("/api/approve/finish", signed{q.Ticket, w.key.sign(q.Options.Challenge, rpID, origin, "webauthn.get", 5)}, nil); code != 400 {
 		t.Errorf("an old ticket worked: %d", code)
@@ -360,7 +361,7 @@ func TestAChangeAfterThePageLoadedNeedsANewApproval(t *testing.T) {
 	d := w.add("one")
 	w.signIn()
 	var q question
-	w.post("/api/approve/begin", approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), "", ""}, &q)
+	w.post("/api/approve/begin", approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), "", "", time.Time{}}, &q)
 	if _, err := w.store.Replace(d.ID, Request{Origin: Origin{ID: "t3:one"}, Text: "two"}); err != nil {
 		t.Fatal(err)
 	}
@@ -1049,7 +1050,7 @@ func TestAnOldPageGetsNothing(t *testing.T) {
 		if code := w.do(w.page, r, nil); code != 412 {
 			t.Fatal(code)
 		}
-		raw, _ := json.Marshal(approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), "", ""})
+		raw, _ := json.Marshal(approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), "", "", time.Time{}})
 		r = httptest.NewRequest("POST", origin+"/api/approve/begin", bytes.NewReader(raw))
 		r.Header.Set("Origin", origin)
 		r.Header.Set("Content-Type", "application/json")
