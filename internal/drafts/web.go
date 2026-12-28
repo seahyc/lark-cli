@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -90,7 +91,7 @@ func (p *Page) Handler() http.Handler {
 	mux.HandleFunc("GET /api/drafts", func(w http.ResponseWriter, r *http.Request) {
 		if p.admit(w, r, nil) {
 			p.wait(w, r)
-			answer(w, p.list(), nil)
+			answer(w, p.list(r.URL.Query().Get("item")), nil)
 		}
 	})
 	// The page asks this for the message it shows; what is new arrives with the list.
@@ -499,8 +500,9 @@ func (p *Page) view(d *Draft, said []Said) view {
 	return v
 }
 
-// list is everything the page shows: what is not decided, and what was in the last days.
-func (p *Page) list() any {
+// list is everything the page shows: what is not decided, what was in the last
+// days, and the item its address names, however long ago that was settled.
+func (p *Page) list(item string) any {
 	open, past := []view{}, []view{}
 	p.store.mu.Lock()
 	now := p.stamp()
@@ -516,7 +518,16 @@ func (p *Page) list() any {
 	for _, d := range decided[:min(len(decided), 60)] {
 		past = append(past, p.view(d, nil))
 	}
-	return map[string]any{"drafts": open, "decided": past, "version": now}
+	out := map[string]any{"drafts": open, "decided": past, "version": now}
+	if d := p.store.Linked(item); d != nil {
+		if d.ID != item {
+			out["instead"] = d.ID
+		}
+		if !d.pending() && !slices.ContainsFunc(past, func(v view) bool { return v.ID == d.ID }) {
+			out["decided"] = append(past, p.view(d, nil))
+		}
+	}
+	return out
 }
 
 func sessionKey(token string) string {

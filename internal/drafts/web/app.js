@@ -654,9 +654,14 @@ function arrange(list) {
   return list.sort((a, b) => apps.get(a.app) - apps.get(b.app) || (a.app < b.app ? -1 : a.app > b.app ? 1 : 0)
     || chats.get(chat(a)) - chats.get(chat(b)) || (a.to.id < b.to.id ? -1 : a.to.id > b.to.id ? 1 : soonest(a) - soonest(b)));
 }
-async function refresh(force) { take(await call("/api/drafts"), force); }
+const item = () => "item=" + encodeURIComponent(chosen);
+async function refresh(force) { take(await call("/api/drafts?" + item()), force); }
 function take(answer, force) {
   version = answer.version;
+  if (answer.instead && draft?.id !== chosen) { // it became part of a combined message
+    chosen = answer.instead;
+    history.replaceState(null, "", "#" + chosen);
+  }
   $("gate").hidden = true;
   $("app").hidden = false;
   const now = JSON.stringify(answer);
@@ -669,7 +674,7 @@ function take(answer, force) {
   for (const k of OPEN) items.set(k, arrange(items.get(k)));
   if (app && !answer.drafts.some((d) => d.app === app)) app = "";
   if (chosen && !find(chosen)) {
-    if (!before) say("The message you opened is not here any more.");
+    if (!before) say("That link is not here any more. Items are kept for a month after they are settled, and answers for a year.");
     choose("");
   }
   if (!chosen) choose(listed("pending")[0]?.id || "");
@@ -685,7 +690,7 @@ async function follow() {
     if (document.hidden || $("app").hidden || busy) { await pause(400); continue; }
     line = new AbortController();
     try {
-      const answer = await call("/api/drafts?after=" + version, undefined, AbortSignal.any([line.signal, AbortSignal.timeout(40000)]));
+      const answer = await call(`/api/drafts?after=${version}&${item()}`, undefined, AbortSignal.any([line.signal, AbortSignal.timeout(40000)]));
       if (busy || touch) await pause(200); else take(answer, false); // never redrawn under his finger; asked again after
       $("app").classList.remove("offline");
     } catch (error) {

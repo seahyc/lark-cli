@@ -1003,6 +1003,23 @@ func (s *Store) Lists() (waiting, decided []*Draft) {
 	return waiting, decided
 }
 
+// Linked is the item an address names. For one that was combined with others it
+// is the combined message.
+func (s *Store) Linked(id string) *Draft {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.data.Drafts[id]
+	if d == nil {
+		return nil
+	}
+	for _, m := range s.data.Drafts {
+		if slices.Contains(m.Sources, id) {
+			d = m
+		}
+	}
+	return clone(d)
+}
+
 // Mine returns copies of the drafts whose origin starts with prefix.
 func (s *Store) Mine(prefix string) []*Draft {
 	s.mu.Lock()
