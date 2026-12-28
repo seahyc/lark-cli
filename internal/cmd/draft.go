@@ -410,12 +410,9 @@ func (l larkMessenger) Talk(chatID, parentID string) ([]drafts.Said, error) {
 			text = append(text[:4000], '…')
 		}
 		one := drafts.Said{ID: m.MessageID, From: l.sender(m.Sender), Text: string(text), At: time.UnixMilli(ms)}
-		// Lark opens a chat at a message. A reply in a thread is reached at the thread.
-		at := m.MessagePosition
-		if root.MessageID != "" {
-			at = root.MessagePosition
-		}
-		if position, err := strconv.ParseInt(at, 10, 64); err == nil {
+		if m.ThreadID != "" {
+			one.Link = threadLink(m.ChatID, m.ThreadID, m.ThreadMessagePosition)
+		} else if position, err := strconv.ParseInt(m.MessagePosition, 10, 64); err == nil {
 			one.Link, _ = positionMessageLink(m.ChatID, position)
 		}
 		if m.Body != nil && (m.MsgType == "image" || m.MsgType == "post") {
@@ -440,6 +437,15 @@ func (l larkMessenger) Talk(chatID, parentID string) ([]drafts.Said, error) {
 	}
 	wait.Wait()
 	return said, nil
+}
+
+// threadLink opens a thread at one of its messages; the first one is -1.
+func threadLink(chatID, threadID, position string) string {
+	if position == "" || position == "-1" {
+		position = "0"
+	}
+	q := url.Values{"open_chat_id": {chatID}, "openchatid": {chatID}, "open_thread_id": {threadID}, "openthreadid": {threadID}, "thread_position": {position}}
+	return "https://applink.larksuite.com/client/thread/open?" + q.Encode()
 }
 
 func (l larkMessenger) message(id string) (api.Message, error) {
