@@ -57,8 +57,11 @@ func (d *Draft) since(said []Said) (out []Said) {
 }
 
 // talkOf is the conversation a message would join, as Lark has it now.
-func (s *Store) talkOf(p Payload) ([]Said, error) {
-	said, err := s.lark.Talk(p.ChatID, p.ParentID)
+func (s *Store) talkOf(d *Draft) ([]Said, error) {
+	if d.Payload.Outside != nil {
+		return s.heardOf(d.ID)
+	}
+	said, err := s.lark.Talk(d.Payload.ChatID, d.Payload.ParentID)
 	said = slices.Clone(said)
 	for i := range said {
 		if said[i].From == "" {
@@ -81,12 +84,12 @@ func (s *Store) listen(id string, maxAge time.Duration) []Said {
 		s.mu.Unlock()
 		return have.said
 	}
-	payload := d.Payload
+	about := clone(d)
 	s.mu.Unlock()
 
 	done := make(chan []Said, 1)
 	go func() {
-		said, err := s.talkOf(payload)
+		said, err := s.talkOf(about)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		old := s.talks[id]
@@ -139,9 +142,15 @@ func (s *Store) Listen() {
 	}
 	s.mu.Unlock()
 	for _, id := range ids {
-		said := s.listen(id, talkEvery)
 		s.mu.Lock()
-		if d := s.data.Drafts[id]; d != nil && d.State == Scheduled {
+		most := talkEvery
+		if d := s.data.Drafts[id]; d != nil && d.Payload.Outside != nil {
+			most = 0 // already read, by its machine
+		}
+		s.mu.Unlock()
+		said := s.listen(id, most)
+		s.mu.Lock()
+		if d := s.data.Drafts[id]; d != nil && d.State == Scheduled && !d.atOnce() {
 			if _, err := s.wroteFirst(d, said); err != nil {
 				log.Printf("error: %v", err)
 			}

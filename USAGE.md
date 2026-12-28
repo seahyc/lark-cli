@@ -72,6 +72,8 @@ A machine that writes drafts needs three settings (`lark config set`):
 - `drafts.said_command` (optional, for `lark draft answer`): reads `{"quote", "message", "session"}` on stdin and prints
   the message with those words: `{"message_id", "author", "at", "url"}`. `author` must be `user` only when the tool's own
   record says the owner typed it.
+- `drafts.courier_command` and `drafts.owner_file` (optional): on the machine that is signed in to the owner's other apps.
+  See "Other apps" below.
 
 The service reads a JSON configuration that only its administrator should be able to write:
 
@@ -110,6 +112,19 @@ How it stays honest:
   (`draft-<draft>-<number>`), `kind` (`draft.outcome`) and the fields of the event. The reader reports
   `{"delivered": true}` as the wake's result once the session was told. A relative `token_file` is beside the
   configuration.
+
+Send later: the signature also covers the time (`send_at`). When it comes, the conversation is read again, and the message
+waits for the owner once more if anyone wrote there, if it cannot be read, or if it would be more than 30 minutes late.
+
+Other apps: the service has no login for them. The machine that wrote the draft has one, and runs `lark draft courier`:
+
+- `drafts.owner_file` is a JSON file with `origin`, `rp_id` and `keys` as above. The courier checks the owner's signature
+  against it, looks again at the account and at everybody who gets the message, and refuses if anything differs from what
+  was approved. An approval is used once. While the courier is away the page says so and nothing goes out.
+- `drafts.courier_command` reads one JSON request on stdin. `{"do": "describe", "app", "to" or "outside", "parent_id"}`
+  answers `app`, `account`, `account_id`, `chat`, `to`, `name`, `group`, `reply` and `said` (`id`, `from`, `text`, `at`).
+  `{"do": "send", "outside", "text", "files", "parent_id"}` answers `message_id` once the app has it. Exit code 3 means
+  that it certainly was not sent; any other failure is shown as unclear, and it is not tried again.
 
 ### 3. Authenticate
 
@@ -738,6 +753,7 @@ Output:
 ./lark draft add --to oc_xxx --by 16:00 --why "…" --text "…"   # a real deadline: the page lists the earliest first
 ./lark draft add --to oc_xxx --card --why "…" --text "…"       # a card: the bot can change it for two weeks, a message for less than a day
 ./lark draft add --to oc_xxx --send-at 09:00 --why "…" --text "…"   # proposes a time; the owner approves it with the text
+./lark draft add --app whatsapp --to <chat id> --why "…" --text "…"   # as the owner, in another app
 ./lark draft hold d-xxx --until "the fix is live"   # new versions stay on hold too; only the owner takes it off
 ./lark draft withdraw d-xxx
 ```

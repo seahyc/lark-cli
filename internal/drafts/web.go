@@ -34,6 +34,7 @@ type approvalTicket struct {
 	rev       int
 	hash, own string
 	at        time.Time // to send it; zero for now
+	outside   bool      // a courier sends it
 	newest    time.Time // of the conversation, for one that goes out later
 	expires   time.Time
 }
@@ -331,11 +332,14 @@ func (p *Page) beginApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var newest time.Time
+	outside := p.store.outside(q.ID)
 	err, when := p.store.checkAt(q.At), "now"
 	switch {
 	case err != nil:
-	case q.At.IsZero():
+	case q.At.IsZero() && !outside:
 		err = p.store.Overtaken(q.ID, q.Seen)
+	case q.At.IsZero():
+		newest, err = p.store.Baseline(q.ID, q.Seen)
 	default:
 		when = q.At.UTC().Format(time.RFC3339Nano)
 		newest, err = p.store.Baseline(q.ID, q.Seen)
@@ -347,7 +351,7 @@ func (p *Page) beginApproval(w http.ResponseWriter, r *http.Request) {
 	// The passkey signs a digest of exactly what is approved.
 	statement, _ := json.Marshal(map[string]any{"approve": q.ID, "rev": q.Rev, "message_sha256": q.Hash, "replies": q.Own, "send_at": when, "nonce": rand.Text()})
 	digest := sha256.Sum256(statement)
-	p.ask(w, p.approvals, approvalTicket{challenge: digest[:], statement: string(statement), id: q.ID, rev: q.Rev, hash: q.Hash, own: q.Own, at: q.At, newest: newest})
+	p.ask(w, p.approvals, approvalTicket{challenge: digest[:], statement: string(statement), id: q.ID, rev: q.Rev, hash: q.Hash, own: q.Own, at: q.At, newest: newest, outside: outside})
 }
 
 func (p *Page) finishApproval(q signed) (any, error) {
@@ -356,10 +360,21 @@ func (p *Page) finishApproval(q signed) (any, error) {
 		return nil, err
 	}
 	proof := Proof{Statement: t.statement, Assertion: q.Credential, At: p.store.now()}
-	if !t.at.IsZero() {
+	if t.outside || !t.at.IsZero() {
 		d, err := p.store.Schedule(t.id, t.rev, t.hash, t.own, t.at, t.newest, proof)
 		if err != nil {
 			return nil, err
+		}
+		if t.at.IsZero() {
+			if d = p.store.Settle(d.ID, 25*time.Second); d == nil {
+				return nil, errGone
+			}
+			switch d.State {
+			case Waiting:
+				return map[string]string{"state": d.State, "warning": d.Stopped}, nil
+			case Unsure:
+				return map[string]string{"state": d.State, "warning": "It is not clear whether the message to " + d.To.Name + " was sent. Check the chat. It will not be sent again."}, nil
+			}
 		}
 		return map[string]string{"state": d.State, "warning": ""}, nil
 	}
@@ -486,10 +501,18 @@ type view struct {
 	Question *Question     `json:"question,omitempty"`
 	Answer   *Answer       `json:"answer,omitempty"`
 	Vault    *VaultRequest `json:"vault,omitempty"`
+	Outside  *Outside      `json:"outside,omitempty"`
+	Offline  string        `json:"offline,omitempty"` // the machine it waits for
 }
 
 func (d *Draft) kind() string {
 	switch {
+	case d.Payload.Outside != nil && d.Payload.Outside.Subject != "":
+		return "Email"
+	case d.Payload.Outside != nil && d.To.Direct:
+		return "Private chat"
+	case d.Payload.Outside != nil:
+		return "Group"
 	case d.To.Direct:
 		return "Your chat"
 	case d.Payload.ParentID != "":
@@ -531,8 +554,16 @@ func (p *Page) view(d *Draft, around *talk) view {
 		Lines: lines(d.Payload, d.Names), Text: d.Readable(), Images: d.Images, Sender: p.cfg.SenderName, Threads: d.Origins,
 		Expires: d.Expires, Warnings: d.Warnings, Edited: d.Edited, Merged: len(d.Sources) > 0,
 		Changes: d.State == Changes, Held: d.State == Held, Feedback: d.Feedback, Before: d.Before, Changed: d.Changed,
-		Due: d.Due, Updated: d.Updated, Decided: d.Decided, Note: d.Note, App: "Lark", Kind: d.kind(), Until: d.Until,
+		Due: d.Due, Updated: d.Updated, Decided: d.Decided, Note: d.Note, App: d.app(), Outside: d.Payload.Outside, Offline: p.store.offline(d), Kind: d.kind(), Until: d.Until,
 		SendAt: d.SendAt, Stopped: d.Stopped, Later: d.State == Scheduled}
+	if d.Payload.Outside != nil {
+		v.Sender = "You"
+		if v.Lines = lines(d.Payload, nil); len(d.Images) > 0 {
+			for _, i := range d.Images {
+				v.Lines = append(v.Lines, []Segment{{Image: i.SHA, Cover: i.Cover}})
+			}
+		}
+	}
 	if d.Question != nil {
 		v.App, v.Kind, v.Question, v.Answer = "Decisions", "", d.Question, d.Answer
 	}
@@ -554,12 +585,12 @@ func (p *Page) view(d *Draft, around *talk) view {
 			}
 		}
 	}
-	if d.pending() && d.Question == nil {
+	if d.pending() && d.Question == nil && d.Payload.Outside == nil {
 		v.Replies = d.replier()
 	} else if d.State == Scheduled {
 		v.Replies = d.Own
 	}
-	if !d.To.New && d.Question == nil {
+	if !d.To.New && d.Question == nil && d.Payload.Outside == nil {
 		v.Chat = "https://applink.larksuite.com/client/chat/open?openChatId=" + url.QueryEscape(d.To.ID)
 	}
 	if !d.Decided.IsZero() {
@@ -626,4 +657,11 @@ func (s *Store) keepSession(token string) error {
 	}
 	s.data.Sessions[sessionKey(token)] = s.now().Add(sessionLife)
 	return s.save()
+}
+
+func (s *Store) outside(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.data.Drafts[id]
+	return d != nil && d.Payload.Outside != nil
 }

@@ -47,10 +47,16 @@ func (s *Store) Baseline(id, seen string) (newest time.Time, err error) {
 	if d.Payload.ChatID == "" {
 		return newest, nil // the group does not exist yet
 	}
-	said, err := s.talkOf(d.Payload)
+	said, err := s.talkOf(d)
+	if err != nil && d.Payload.Outside != nil {
+		if machine := s.offline(d); machine != "" {
+			return newest, problem(503, "The %s is offline, and only it can send this. It stays here until then.", machine)
+		}
+		return newest, problem(503, "%s can’t be read just now. Try again in a moment.", d.app())
+	}
 	if err != nil {
 		log.Printf("%s: its conversation could not be read", id)
-		return newest, problem(503, "Lark can’t be read just now, so this can’t be scheduled. Try again, or send it now.")
+		return newest, problem(503, "%s can’t be read just now, so this can’t be scheduled. Try again, or send it now.", d.app())
 	}
 	if err := d.overtaken(said, seen); err != nil {
 		return newest, err
@@ -72,7 +78,9 @@ func (s *Store) Schedule(id string, rev int, hash, own string, at, newest time.T
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkAt(at); err != nil {
+	if d.Payload.Outside != nil && at.IsZero() {
+		at = proof.At // its courier takes it at once
+	} else if err := s.checkAt(at); err != nil {
 		return nil, err
 	}
 	was := *d
@@ -132,7 +140,7 @@ func (s *Store) wroteFirst(d *Draft, said []Said) (bool, error) {
 	if who == s.cfg.OwnerName && who != "" {
 		who = "You"
 	}
-	return true, s.stop(d, fmt.Sprintf("%s wrote there first, so this was not sent at %s.", who, clock(d.SendAt, s.now())))
+	return true, s.stop(d, fmt.Sprintf("%s wrote there first, so this does not go out at %s.", who, clock(d.SendAt, s.now())))
 }
 
 // SendDue sends the scheduled drafts whose time has come.
@@ -140,7 +148,7 @@ func (s *Store) SendDue() (err error) {
 	s.mu.Lock()
 	var due []*Draft
 	for _, d := range s.in(Scheduled) {
-		if !s.now().Before(d.SendAt) {
+		if !s.now().Before(d.SendAt) && d.Payload.Outside == nil {
 			due = append(due, clone(d))
 		}
 	}
@@ -155,7 +163,7 @@ func (s *Store) sendDue(was *Draft) error {
 	var said []Said
 	var unread error
 	if was.Payload.ChatID != "" {
-		said, unread = s.talkOf(was.Payload)
+		said, unread = s.talkOf(was)
 	}
 	s.mu.Lock()
 	d := s.data.Drafts[was.ID]
@@ -163,9 +171,9 @@ func (s *Store) sendDue(was *Draft) error {
 		s.mu.Unlock()
 		return nil // he or its thread changed it meanwhile
 	}
-	if s.now().Sub(d.SendAt) > lateMost {
-		defer s.mu.Unlock()
-		return s.stop(d, fmt.Sprintf("This could not be sent at %s, and it is now more than 30 minutes late.", clock(d.SendAt, s.now())))
+	if late, err := s.tooLate(d); late {
+		s.mu.Unlock()
+		return err
 	}
 	if unread != nil {
 		s.mu.Unlock()

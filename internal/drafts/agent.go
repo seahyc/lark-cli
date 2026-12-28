@@ -126,6 +126,54 @@ func (s *Store) AgentHandler() http.Handler {
 		}
 		return map[string]any{"drafts": out, "page": s.cfg.Origin}, nil
 	})
+	// The courier of a machine: what to read and send for the owner in other apps.
+	handle("GET /agent/errands", func(c Client, r *http.Request) (any, error) {
+		seconds, _ := strconv.Atoi(r.URL.Query().Get("wait"))
+		deadline := time.After(time.Duration(min(max(seconds, 0), 30)) * time.Second)
+		for {
+			e, moved := s.Errands(c.Prefix)
+			if len(e.Send) > 0 {
+				return e, nil
+			}
+			select {
+			case <-moved:
+			case <-time.After(5 * time.Second): // one may be due
+			case <-deadline:
+				return e, nil
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			}
+		}
+	})
+	courier := func(do func(c Client, id string, q courierWord) error) func(c Client, r *http.Request) (any, error) {
+		return func(c Client, r *http.Request) (any, error) {
+			var q courierWord
+			if json.NewDecoder(r.Body).Decode(&q) != nil {
+				return nil, problem(400, "The request is not valid JSON.")
+			}
+			return ok, do(c, r.PathValue("id"), q)
+		}
+	}
+	handle("POST /agent/errands/{id}/said", courier(func(c Client, id string, q courierWord) error {
+		s.mu.Lock()
+		_, err := s.courierDraft(c.Prefix, id)
+		s.mu.Unlock()
+		if err == nil {
+			s.hear(id, q.Said, q.Unread)
+		}
+		return err
+	}))
+	handle("POST /agent/errands/{id}/claim", courier(func(c Client, id string, q courierWord) error { return s.Claim(c.Prefix, id, q.Rev, q.Said) }))
+	handle("POST /agent/errands/{id}/done", courier(func(c Client, id string, q courierWord) error {
+		return s.Delivered(c.Prefix, id, q.Rev, q.State, q.MessageID, q.Note)
+	}))
+	handle("GET /agent/images/{sha}", func(c Client, r *http.Request) (any, error) {
+		raw, _, err := s.image(r.PathValue("sha"))
+		if err != nil {
+			return nil, problem(404, "That picture is not here.")
+		}
+		return map[string][]byte{"data": raw}, nil
+	})
 	handle("GET /agent/events", func(c Client, r *http.Request) (any, error) {
 		seconds, _ := strconv.Atoi(r.URL.Query().Get("wait"))
 		deadline := time.After(time.Duration(min(max(seconds, 0), 50)) * time.Second)
@@ -151,6 +199,15 @@ func (s *Store) AgentHandler() http.Handler {
 		return map[string]any{"ok": true}, s.Taken(c.Prefix, seq)
 	})
 	return mux
+}
+
+type courierWord struct {
+	Rev       int    `json:"rev"`
+	Said      []Said `json:"said,omitempty"`
+	Unread    bool   `json:"unread,omitempty"`
+	State     string `json:"state,omitempty"`
+	MessageID string `json:"message_id,omitempty"`
+	Note      string `json:"note,omitempty"`
 }
 
 // on checks that a session is one of c's machine, and tidies what it says of itself.
@@ -187,6 +244,8 @@ type Brief struct {
 	Page      string    `json:"page"`
 	Question  *Question `json:"question,omitempty"`
 	Answer    *Answer   `json:"answer,omitempty"`
+	Outside   *Outside  `json:"outside,omitempty"`
+	ReplyTo   string    `json:"parent_id,omitempty"`
 }
 
 func (s *Store) brief(d *Draft, err error) (any, error) {
@@ -199,7 +258,7 @@ func (s *Store) brief(d *Draft, err error) (any, error) {
 	}
 	return &Brief{Question: d.Question, Answer: d.Answer, Feedback: feedback, ID: d.ID, State: d.State, Origin: d.Origins[0].ID, Title: d.Origins[0].Title, To: d.To, Reply: d.Reply, Why: d.Why,
 		Text: d.Readable(), Images: d.Images, Warnings: d.Warnings, Note: d.Note, Until: d.Until, SendAt: d.SendAt, Stopped: d.Stopped, MessageID: d.MessageID, Expires: d.Expires,
-		Page: s.cfg.Origin + "/#" + d.ID}, nil
+		Outside: d.Payload.Outside, ReplyTo: d.Payload.ParentID, Page: s.cfg.Origin + "/#" + d.ID}, nil
 }
 
 func (s *Store) client(r *http.Request) (Client, bool) {

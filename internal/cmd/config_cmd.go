@@ -23,11 +23,13 @@ var settableConfigKeys = map[string]func(string) (string, error){
 	"message_links.workspace_url": func(v string) (string, error) {
 		return linkWorkspaceOrigin(strings.TrimSpace(v))
 	},
-	"hooks.bot_send":        trimmed,
-	"drafts.url":            trimmed,
-	"drafts.token_file":     trimmed,
-	"drafts.origin_command": trimmed,
-	"drafts.said_command":   trimmed,
+	"hooks.bot_send":         trimmed,
+	"drafts.url":             trimmed,
+	"drafts.token_file":      trimmed,
+	"drafts.origin_command":  trimmed,
+	"drafts.said_command":    trimmed,
+	"drafts.courier_command": trimmed,
+	"drafts.owner_file":      trimmed,
 	"auto_update": func(v string) (string, error) {
 		switch strings.ToLower(strings.TrimSpace(v)) {
 		case "true", "on", "yes", "1":
@@ -76,7 +78,7 @@ func getConfigValue(key string) (string, error) {
 var configCmd = &cobra.Command{
 	Use:   "config",
 	Short: "Read and write CLI settings",
-	Long:  "Read and write CLI settings stored in the config file. Supported keys: auto_update, drafts.origin_command, drafts.said_command, drafts.token_file, drafts.url, hooks.bot_send, message_links.browser, message_links.workspace_url.",
+	Long:  "Read and write CLI settings stored in the config file. Supported keys: auto_update, drafts.courier_command, drafts.origin_command, drafts.owner_file, drafts.said_command, drafts.token_file, drafts.url, hooks.bot_send, message_links.browser, message_links.workspace_url.",
 }
 
 var configSetCmd = &cobra.Command{

@@ -85,12 +85,13 @@ type Quote struct {
 
 // Payload is what goes to Lark. Its hash is what an approval is for.
 type Payload struct {
-	AppID    string `json:"app_id"`
-	ChatID   string `json:"chat_id"`
-	ParentID string `json:"parent_id"`
-	MsgType  string `json:"msg_type"`
-	Content  string `json:"content"`             // pictures by the SHA-256 of their bytes
-	Group    *Group `json:"new_group,omitempty"` // to make first, when ChatID is empty
+	AppID    string   `json:"app_id"`
+	ChatID   string   `json:"chat_id"`
+	ParentID string   `json:"parent_id"`
+	MsgType  string   `json:"msg_type"`
+	Content  string   `json:"content"`             // pictures by the SHA-256 of their bytes
+	Group    *Group   `json:"new_group,omitempty"` // to make first, when ChatID is empty
+	Outside  *Outside `json:"outside,omitempty"`   // another app; then MsgType is text
 }
 
 func (p Payload) Hash() string {
@@ -147,7 +148,8 @@ type Draft struct {
 	Own       string    `json:"own,omitempty"`     // origin that may handle the replies, once approved
 	Replies   *string   `json:"replies,omitempty"` // who the owner chose for them so far: an origin, or "" for the bot
 	Proof     *Proof    `json:"proof,omitempty"`
-	Newest    time.Time `json:"newest,omitzero"` // of its conversation, when he approved it for later
+	Newest    time.Time `json:"newest,omitzero"`  // of its conversation, when he approved it for later
+	Claimed   time.Time `json:"claimed,omitzero"` // when a courier began to send it
 	Decided   time.Time `json:"decided,omitzero"`
 	Note      string    `json:"note,omitempty"`
 	MessageID string    `json:"message_id,omitempty"`
@@ -254,13 +256,15 @@ type Store struct {
 	data  file
 	fresh chan struct{} // closed and replaced when an event arrives
 
-	version int64         // of what the page shows, since the start
-	moved   chan struct{} // closed and replaced when version changes
-	talks   map[string]*talk
+	version  int64         // of what the page shows, since the start
+	moved    chan struct{} // closed and replaced when version changes
+	talks    map[string]*talk
+	heard    map[string]*talk     // what couriers read, by draft
+	couriers map[string]time.Time // when each machine's was last there, by client prefix
 }
 
 func Open(path string, cfg *Config, lark Messenger) (*Store, error) {
-	s := &Store{path: path, cfg: cfg, lark: lark, now: time.Now, fresh: make(chan struct{}), moved: make(chan struct{}), talks: map[string]*talk{}}
+	s := &Store{path: path, cfg: cfg, lark: lark, now: time.Now, fresh: make(chan struct{}), moved: make(chan struct{}), talks: map[string]*talk{}, heard: map[string]*talk{}, couriers: map[string]time.Time{}}
 	raw, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -278,7 +282,7 @@ func Open(path string, cfg *Config, lark Messenger) (*Store, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, d := range s.data.Drafts {
-		if d.State == Sending {
+		if d.State == Sending && d.Payload.Outside == nil {
 			s.finish(d, Unsure, "The service stopped while sending it.")
 		}
 	}
@@ -327,17 +331,18 @@ func newID() string {
 // ---- writing a draft ----
 
 type Request struct {
-	Origin   Origin    `json:"origin"`
-	To       string    `json:"to"`
-	ParentID string    `json:"parent_id,omitempty"`
-	Text     string    `json:"text"`
-	Card     bool      `json:"card,omitempty"`
-	Why      string    `json:"why"`
-	Images   []Image   `json:"images,omitempty"`
-	Changed  string    `json:"changed,omitempty"`
-	Due      time.Time `json:"due,omitzero"`
-	Until    string    `json:"until,omitempty"`  // only to put it on hold
-	SendAt   time.Time `json:"send_at,omitzero"` // proposed; the owner approves it with the text
+	Origin   Origin     `json:"origin"`
+	To       string     `json:"to"`
+	ParentID string     `json:"parent_id,omitempty"`
+	Text     string     `json:"text"`
+	Card     bool       `json:"card,omitempty"`
+	Why      string     `json:"why"`
+	Images   []Image    `json:"images,omitempty"`
+	Changed  string     `json:"changed,omitempty"`
+	Due      time.Time  `json:"due,omitzero"`
+	Until    string     `json:"until,omitempty"`   // only to put it on hold
+	Outside  *Described `json:"outside,omitempty"` // a place in another app, instead of To
+	SendAt   time.Time  `json:"send_at,omitzero"`  // proposed; the owner approves it with the text
 }
 
 // What looks like a credential is refused: a draft is stored and shown.
@@ -375,7 +380,9 @@ func (s *Store) Add(r Request) (*Draft, error) {
 		r.To = s.cfg.OwnerChat
 	}
 	person := ""
-	if personID.MatchString(r.To) {
+	if r.Outside != nil {
+		r.Card, r.To = false, r.Outside.Chat
+	} else if personID.MatchString(r.To) {
 		person, r.To = r.To, ""
 	} else if !chatID.MatchString(r.To) {
 		return nil, problem(400, "Give a chat id (oc_…), or a person's open id (ou_…) for the private group with them.")
@@ -389,8 +396,17 @@ func (s *Store) Add(r Request) (*Draft, error) {
 	}
 	d := &Draft{ID: newID(), Rev: 1, State: Waiting, Origins: []Origin{r.Origin}, Why: r.Why, Card: r.Card, Person: person, Images: images, Due: r.Due, SendAt: r.SendAt, Created: s.now(), Updated: s.now(), Expires: s.now().Add(Lifetime)}
 	d.Payload = Payload{AppID: s.lark.AppID(), ChatID: r.To, ParentID: r.ParentID}
-	if err := s.compose(d, withMarks(r.Text, len(images))); err != nil {
-		return nil, err
+	var err2 error
+	if r.Outside != nil {
+		err2 = s.composeOutside(d, r.Text, r.Outside)
+	} else {
+		err2 = s.compose(d, withMarks(r.Text, len(images)))
+	}
+	if err2 != nil {
+		return nil, err2
+	}
+	if r.Outside != nil {
+		s.hear(d.ID, r.Outside.Said, r.Outside.Unread)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -404,6 +420,9 @@ func (s *Store) Add(r Request) (*Draft, error) {
 // compose sets everything shown and sent for text, from what Lark says now.
 // It works on a draft nobody else can see yet.
 func (s *Store) compose(d *Draft, text string) error {
+	if d.Payload.Outside != nil {
+		return s.composeOutside(d, text, nil)
+	}
 	if err := checkText(text); err != nil {
 		return err
 	}
@@ -653,7 +672,18 @@ func (s *Store) Replace(id string, r Request) (*Draft, error) {
 		}
 		d.Stopped = ""
 		d.Changed, d.Edited, d.Updated = changed, false, s.now()
-		if err := s.compose(d, withMarks(text, len(d.Images))); err != nil {
+		if (d.Payload.Outside == nil) != (r.Outside == nil) {
+			return problem(400, "A new version goes to the same app.")
+		}
+		if r.Outside != nil {
+			if d.Payload.Outside.App != r.Outside.App || d.Payload.Outside.Chat != r.Outside.Chat {
+				return problem(400, "A new version goes to the same chat.")
+			}
+			if err := s.composeOutside(d, text, r.Outside); err != nil {
+				return err
+			}
+			s.hear(d.ID, r.Outside.Said, r.Outside.Unread)
+		} else if err := s.compose(d, withMarks(text, len(d.Images))); err != nil {
 			return err
 		}
 		if edited {
@@ -780,6 +810,9 @@ func (s *Store) picked(picks []Pick) ([]*Draft, error) {
 		}
 		if d.Question != nil {
 			return nil, errQuestion
+		}
+		if d.Payload.Outside != nil {
+			return nil, problem(400, "Only Lark messages can be combined.")
 		}
 		if d.Card {
 			return nil, problem(400, "A card goes out on its own.")
@@ -1146,6 +1179,14 @@ func (s *Store) Taken(prefix string, seq int64) error {
 func (s *Store) Sweep() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.sweepOutside(); err != nil {
+		return err
+	}
+	for id := range s.heard {
+		if d := s.data.Drafts[id]; d == nil || !d.open() {
+			delete(s.heard, id)
+		}
+	}
 	changed := false
 	for id, d := range s.data.Drafts {
 		switch {
