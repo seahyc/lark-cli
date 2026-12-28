@@ -139,6 +139,12 @@ function icon(d) {
 }
 
 function segment(s) {
+  if (s.cover) {
+    const film = make("video", { src: "/api/images/" + s.image, poster: "/api/images/" + s.cover, controls: true, playsInline: true, preload: "metadata", ariaLabel: s.name });
+    const node = make("span", { className: "picture film" }, film, make("small", { textContent: s.name }));
+    film.onerror = () => node.replaceWith(make("span", { className: "warn", textContent: `${s.name} could not be played.${find(chosen)?.decided ? "" : " Reload the page before you approve this."}` }));
+    return node;
+  }
   if (s.image) {
     const picture = make("img", { src: "/api/images/" + s.image, alt: s.name });
     const node = make("button", { type: "button", className: "picture" }, picture, make("small", { textContent: `${s.name} · Enlarge` }));
@@ -230,7 +236,7 @@ function away(k, label, href) {
 
 const modes = {
   edit: { path: "/api/edit", field: "text", label: "Message", go: "Save and preview", busy: "Saving…",
-    hint: "**bold**, [text](link) and @{Full Name} work. Move [Picture 1] to move that picture, or delete it to leave it out. Nothing is sent until you approve." },
+    hint: "**bold**, [text](link) and @{Full Name} work. Move [Picture 1] to move that picture or video, or delete it to leave it out. Nothing is sent until you approve." },
   feedback: { path: "/api/feedback", field: "text", label: "What should change?", go: "Send to the thread", busy: "Sending…",
     hint: "The thread gets your words and writes a new version. Until then this can’t be sent." },
   reject: { path: "/api/reject", field: "note", label: "Why not? (optional)", go: "Reject", busy: "Rejecting…",
@@ -493,7 +499,7 @@ function arrive(by) {
 let touch = null; // {x, y, by, card, dx}
 $("main").addEventListener("touchstart", (e) => {
   touch = null;
-  if (e.touches.length > 1 || draft || busy || visualViewport?.scale > 1.05 || e.target.closest("select, textarea")) return;
+  if (e.touches.length > 1 || draft || busy || visualViewport?.scale > 1.05 || e.target.closest("select, textarea, video")) return;
   const { clientX: x, clientY: y } = e.touches[0];
   if (x < 24 || x > innerWidth - 24) return; // the browser's own back and forward
   touch = { x, y, card: $("message"), dx: 0 };

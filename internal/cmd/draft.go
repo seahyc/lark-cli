@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -151,19 +152,30 @@ func draftDue() time.Time {
 	return time.Time{}
 }
 
-// uploadDraftImages gives the service the pictures and names them in order.
+// uploadDraftImages gives the service the pictures and videos and names them in order.
 func uploadDraftImages() []drafts.Image {
-	var out []drafts.Image
-	for _, path := range draftImages {
+	give := func(path string) (kept drafts.Image) {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			output.Fatal("FILE_ERROR", err)
 		}
-		var kept drafts.Image
 		if err := draftCall("POST", "/agent/images", raw, &kept); err != nil {
 			output.Fatal("DRAFT_ERROR", fmt.Errorf("%s: %w", path, err))
 		}
 		kept.Name = filepath.Base(path)
+		return kept
+	}
+	var out []drafts.Image
+	for _, path := range draftImages {
+		kept := give(path)
+		if kept.Video {
+			still, err := videoCover(path)
+			if err != nil {
+				output.Fatal("FILE_ERROR", err)
+			}
+			kept.Cover = give(still).SHA
+			os.Remove(still)
+		}
 		out = append(out, kept)
 	}
 	return out
@@ -391,7 +403,7 @@ func (l larkMessenger) Talk(chatID, parentID string) ([]drafts.Said, error) {
 			continue
 		}
 		ms, _ := strconv.ParseInt(m.CreateTime, 10, 64)
-		text := []rune(strings.TrimSpace(extractMessageText(m)))
+		text := []rune(strings.TrimSpace(mediaKey.ReplaceAllString(extractMessageText(m), "[$1]")))
 		if len(text) > 600 {
 			text = append(text[:600], '…')
 		}
@@ -399,6 +411,9 @@ func (l larkMessenger) Talk(chatID, parentID string) ([]drafts.Said, error) {
 	}
 	return said, nil
 }
+
+// mediaKey finds the key in a mark such as [image img_v3_…]: nobody reads it.
+var mediaKey = regexp.MustCompile(`\[(\w+) (?:img|file)_[\w-]+\]`)
 
 var senderNames sync.Map // open_id to name
 
@@ -519,6 +534,16 @@ func (l larkMessenger) Upload(path string) (key string, err error) {
 	return key, err
 }
 
+func (l larkMessenger) UploadVideo(path string) (key string, err error) {
+	for try := range 3 {
+		time.Sleep(time.Duration(try) * 2 * time.Second)
+		if key, err = l.client.UploadFile(path, "mp4", mp4DurationMs(path)); err == nil {
+			break
+		}
+	}
+	return key, err
+}
+
 func (larkMessenger) Build(text string, images []string) (string, string, error) {
 	// The builders undo shell escapes; this text has none left, so a typed \n stays one.
 	kept := strings.ReplaceAll(text, `\`, `\\`)
@@ -570,7 +595,7 @@ func init() {
 		c.Flags().StringVar(&draftText, "text", "", "Message, as in `lark msg send`; - reads standard input (required)")
 		c.MarkFlagRequired("text")
 		c.Flags().StringVar(&draftBy, "by", "", "When it should be out, as 16:00 or 2026-01-31 16:00: the owner sees the earliest first. Only for a real deadline")
-		c.Flags().StringArrayVar(&draftImages, "image", nil, "Picture to include (repeatable): at each {{image}} in the text, or at the end. A replacement without it keeps the pictures")
+		c.Flags().StringArrayVar(&draftImages, "image", nil, "Picture or MP4 video to include (repeatable): at each {{image}} in the text, or at the end. A replacement without it keeps the pictures")
 	}
 	draftAddCmd.Flags().StringVar(&draftWhy, "why", "", "Why it is sent, for the owner: one or two sentences (required)")
 	draftReplaceCmd.Flags().StringVar(&draftWhy, "why", "", "A new reason, if it changed")

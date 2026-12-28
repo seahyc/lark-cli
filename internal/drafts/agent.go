@@ -28,7 +28,7 @@ func (s *Store) AgentHandler() http.Handler {
 			}
 			limit := int64(256 << 10)
 			if pattern == "POST /agent/images" {
-				limit = maxImage + 1
+				limit = maxVideo + 1
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
 			got, err := do(c, r)

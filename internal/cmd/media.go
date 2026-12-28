@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"image"
@@ -9,6 +10,8 @@ import (
 	"image/jpeg"
 	"io"
 	"os"
+	"os/exec"
+	"time"
 )
 
 // buildMediaContent builds the JSON content body for a video message
@@ -59,6 +62,23 @@ func generatePlaceholderCover() (string, error) {
 		return "", err
 	}
 	return tmp.Name(), nil
+}
+
+// videoCover makes the still Lark shows until a video plays: the first frame if
+// ffmpeg is here, else a plain one. The caller removes it.
+func videoCover(path string) (string, error) {
+	still, err := generatePlaceholderCover()
+	if err != nil {
+		return "", err
+	}
+	frame := still + ".frame.jpg"
+	defer os.Remove(frame)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-y", "-i", path, "-frames:v", "1", "-vf", "scale='min(1280,iw)':-2", frame).Run() == nil {
+		os.Rename(frame, still)
+	}
+	return still, nil
 }
 
 // mp4DurationMs is a best-effort parse of an mp4/mov file's duration in

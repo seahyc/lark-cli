@@ -223,6 +223,7 @@ type Messenger interface {
 	Avatar(chatID, openID string) ([]byte, error)
 	// Upload hands Lark a picture. Nobody sees it until a message shows it.
 	Upload(path string) (imageKey string, err error)
+	UploadVideo(path string) (fileKey string, err error)
 	// Build turns text with @{ou_…} mentions into Lark content. Each {{image}}
 	// becomes the next of images.
 	Build(text string, images []string) (msgType, content string, err error)
@@ -470,6 +471,9 @@ func (s *Store) compose(d *Draft, text string) error {
 	}
 	if d.Payload.MsgType, d.Payload.Content, err = s.lark.Build(text, imageRefs(d.Images)); err != nil {
 		return problem(400, "%v", err)
+	}
+	if d.Payload.Content, err = asVideos(d.Payload.Content, d.Images); err != nil {
+		return err
 	}
 	return nil
 }
