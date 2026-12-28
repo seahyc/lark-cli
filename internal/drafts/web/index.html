@@ -12,23 +12,18 @@
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <main>
-    <header>
-      <h1>Messages to approve</h1>
-      <p id="count" role="status"></p>
-    </header>
-    <p id="notice" class="notice" role="alert" hidden></p>
-    <section id="gate" hidden>
-      <p>Sign in with your passkey to read them.</p>
-      <button id="sign-in" class="primary" type="button">Sign in</button>
-      <p id="gate-help" hidden>This app’s browser cannot use your passkey. <a id="safari">Open in Safari</a></p>
-    </section>
-    <section id="list" aria-live="polite"></section>
-    <section id="done" hidden>
-      <h2>Recently decided</h2>
-      <ul id="done-list"></ul>
-    </section>
-  </main>
+  <section id="gate" hidden>
+    <h1>Messages to approve</h1>
+    <p id="gate-text">Use your passkey to read them.</p>
+    <button id="sign-in" class="primary" type="button">Continue with passkey</button>
+    <p id="gate-help" hidden>This app’s browser can’t use your passkey. <a id="safari">Open in Safari</a></p>
+  </section>
+  <div id="app" hidden>
+    <nav id="tabs" aria-label="Groups"></nav>
+    <nav id="side" aria-label="Messages"></nav>
+    <main id="main" tabindex="-1"></main>
+  </div>
+  <p id="notice" role="alert" hidden></p>
   <noscript>This page needs JavaScript.</noscript>
 </body>
 </html>

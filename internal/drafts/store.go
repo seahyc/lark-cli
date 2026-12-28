@@ -27,6 +27,7 @@ import (
 
 const (
 	Lifetime   = 3 * 24 * time.Hour
+	holdFor    = 30 * 24 * time.Hour
 	keepFor    = 30 * 24 * time.Hour // decided drafts, as a record
 	maxText    = 8000
 	maxWhy     = 600
@@ -38,6 +39,7 @@ const (
 const (
 	Waiting   = "waiting"
 	Changes   = "changes wanted" // the owner asked for another version; only a new one can be sent
+	Held      = "on hold"        // the owner put it aside; it can be sent once he takes it back
 	Merged    = "merged"         // part of another draft, which waits in its place
 	Sending   = "sending"
 	Sent      = "sent"
@@ -64,7 +66,8 @@ type Place struct {
 	People   []string `json:"people"`
 	External bool     `json:"external,omitempty"`
 	Direct   bool     `json:"direct,omitempty"`
-	New      bool     `json:"new,omitempty"` // made when the draft is approved; ID is the person's until then
+	Avatar   string   `json:"avatar,omitempty"` // SHA-256 of a kept picture
+	New      bool     `json:"new,omitempty"`    // made when the draft is approved; ID is the person's until then
 }
 
 // Group is a private group of the owner, one person and the bot.
@@ -129,7 +132,9 @@ type Draft struct {
 	Edited   bool              `json:"edited,omitempty"` // by the owner
 	Sources  []string          `json:"sources,omitempty"`
 	Feedback []Feedback        `json:"feedback,omitempty"`
-	Before   string            `json:"before,omitempty"` // the text the last feedback was about
+	Before   string            `json:"before,omitempty"`  // the text the last feedback was about
+	Changed  string            `json:"changed,omitempty"` // what its session says is new since then
+	Due      time.Time         `json:"due,omitzero"`      // when it stops being useful, as its session says
 	Created  time.Time         `json:"created"`
 	Updated  time.Time         `json:"updated"` // when its session last wrote it
 	Expires  time.Time         `json:"expires"`
@@ -165,11 +170,12 @@ type notice struct {
 }
 
 type file struct {
-	Drafts map[string]*Draft `json:"drafts"`
-	Events []Event           `json:"events"`
-	Seq    int64             `json:"seq"`
-	Notice *notice           `json:"notice,omitempty"`
-	Groups map[string]string `json:"groups,omitempty"` // person to the private group made for them
+	Sessions map[string]time.Time `json:"sessions,omitempty"` // hash of a page cookie to when it ends
+	Drafts   map[string]*Draft    `json:"drafts"`
+	Events   []Event              `json:"events"`
+	Seq      int64                `json:"seq"`
+	Notice   *notice              `json:"notice,omitempty"`
+	Groups   map[string]string    `json:"groups,omitempty"` // person to the private group made for them
 }
 
 // Problem is an error whose text is meant for whoever asked.
@@ -208,6 +214,8 @@ type Messenger interface {
 	Groups(name string) ([]string, error)
 	// CreateGroup makes a private group. The key makes a repeat harmless.
 	CreateGroup(g Group, key string) (chatID string, err error)
+	// Avatar is the picture of a person, or of a chat when openID is empty.
+	Avatar(chatID, openID string) ([]byte, error)
 	// Upload hands Lark a picture. Nobody sees it until a message shows it.
 	Upload(path string) (imageKey string, err error)
 	// Build turns text with @{ou_…} mentions into Lark content. Each {{image}}
@@ -285,12 +293,14 @@ func newID() string {
 // ---- writing a draft ----
 
 type Request struct {
-	Origin   Origin  `json:"origin"`
-	To       string  `json:"to"`
-	ParentID string  `json:"parent_id,omitempty"`
-	Text     string  `json:"text"`
-	Why      string  `json:"why"`
-	Images   []Image `json:"images,omitempty"`
+	Origin   Origin    `json:"origin"`
+	To       string    `json:"to"`
+	ParentID string    `json:"parent_id,omitempty"`
+	Text     string    `json:"text"`
+	Why      string    `json:"why"`
+	Images   []Image   `json:"images,omitempty"`
+	Changed  string    `json:"changed,omitempty"`
+	Due      time.Time `json:"due,omitzero"`
 }
 
 // What looks like a credential is refused: a draft is stored and shown.
@@ -337,14 +347,14 @@ func (s *Store) Add(r Request) (*Draft, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &Draft{ID: newID(), Rev: 1, State: Waiting, Origins: []Origin{r.Origin}, Why: r.Why, Person: person, Images: images, Created: s.now(), Updated: s.now(), Expires: s.now().Add(Lifetime)}
+	d := &Draft{ID: newID(), Rev: 1, State: Waiting, Origins: []Origin{r.Origin}, Why: r.Why, Person: person, Images: images, Due: r.Due, Created: s.now(), Updated: s.now(), Expires: s.now().Add(Lifetime)}
 	d.Payload = Payload{AppID: s.lark.AppID(), ChatID: r.To, ParentID: r.ParentID}
 	if err := s.compose(d, withMarks(r.Text, len(images))); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.in(Waiting, Changes)) >= maxWaiting {
+	if len(s.in(Waiting, Changes, Held)) >= maxWaiting {
 		return nil, problem(429, "%d messages already wait for approval.", maxWaiting)
 	}
 	s.data.Drafts[d.ID] = d
@@ -370,6 +380,7 @@ func (s *Store) compose(d *Draft, text string) error {
 		}
 		place.Name = "You"
 	}
+	place.Avatar = s.avatar(d, place, names)
 	d.To, d.Warnings, d.Names, d.Reply = place, nil, map[string]string{}, nil
 	if place.External {
 		d.Warnings = append(d.Warnings, "People outside the company are in this chat.")
@@ -500,7 +511,7 @@ func clone(d *Draft) *Draft {
 	return &c
 }
 
-func (d *Draft) pending() bool { return d.State == Waiting || d.State == Changes }
+func (d *Draft) pending() bool { return d.State == Waiting || d.State == Changes || d.State == Held }
 
 func waitingOnly(d *Draft) error {
 	if d.State != Waiting {
@@ -520,7 +531,12 @@ func by(origin string) func(*Draft) error {
 
 // Replace is the asking session's own correction.
 // Without new images it keeps the ones it has.
-func (s *Store) Replace(id, origin, text, why string, images []Image) (*Draft, error) {
+func (s *Store) Replace(id string, r Request) (*Draft, error) {
+	origin, text, why, images := r.Origin.ID, r.Text, strings.TrimSpace(r.Why), r.Images
+	changed := shorten(r.Changed, 200)
+	if secret.MatchString(changed) {
+		return nil, problem(400, "The note on what changed seems to contain a password, key or token.")
+	}
 	images, err := s.checkImages(images)
 	if err != nil {
 		return nil, err
@@ -544,7 +560,13 @@ func (s *Store) Replace(id, origin, text, why string, images []Image) (*Draft, e
 		if d.State == Waiting {
 			d.Before = "" // nothing was asked about the text this replaces
 		}
-		d.State, d.Edited, d.Updated, d.Expires = Waiting, false, s.now(), s.now().Add(Lifetime)
+		if d.State != Held { // what the owner put aside stays there
+			d.State, d.Expires = Waiting, s.now().Add(Lifetime)
+		}
+		if !r.Due.IsZero() {
+			d.Due = r.Due
+		}
+		d.Changed, d.Edited, d.Updated = changed, false, s.now()
 		if err := s.compose(d, withMarks(text, len(d.Images))); err != nil {
 			return err
 		}
@@ -579,7 +601,7 @@ func (s *Store) dissolve(id, origin string) error {
 		return err
 	}
 	for _, m := range s.data.Drafts {
-		if m.State == Waiting && slices.Contains(m.Sources, id) {
+		if (m.State == Waiting || m.State == Held) && slices.Contains(m.Sources, id) {
 			s.restore(m)
 			return s.save()
 		}
@@ -693,6 +715,29 @@ func (s *Store) restore(m *Draft) {
 	delete(s.data.Drafts, m.ID)
 }
 
+// Hold puts a draft aside, or takes it back.
+func (s *Store) Hold(id string, rev int, hold bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	from, to, life := Waiting, Held, holdFor
+	if !hold {
+		from, to, life = Held, Waiting, Lifetime
+	}
+	d := s.data.Drafts[id]
+	if d == nil || d.State != from {
+		return errGone
+	}
+	if d.Rev != rev {
+		return errChanged
+	}
+	d.State, d.Expires = to, s.now().Add(life)
+	d.Rev++
+	if len(d.Sources) == 0 {
+		s.tell(d, Event{State: to, To: d.To, Text: d.Readable()})
+	}
+	return s.save()
+}
+
 func (s *Store) Reject(id string, rev int, note string) error {
 	if utf8.RuneCountInString(note) > maxText {
 		return problem(400, "The note is too long.")
@@ -738,7 +783,7 @@ func (s *Store) Ask(id string, rev int, text string) error {
 		s.restore(d)
 	}
 	for _, t := range tell {
-		if t.State == Waiting {
+		if t.State != Changes {
 			t.Before = t.Readable()
 		}
 		t.State, t.Expires = Changes, s.now().Add(Lifetime)
@@ -864,7 +909,7 @@ func (s *Store) Lists() (waiting, decided []*Draft) {
 			merged[id] = true
 		}
 	}
-	for _, d := range s.in(Waiting, Changes) {
+	for _, d := range s.in(Waiting, Changes, Held) {
 		waiting = append(waiting, clone(d))
 	}
 	for _, d := range s.data.Drafts {

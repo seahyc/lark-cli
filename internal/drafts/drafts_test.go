@@ -89,6 +89,10 @@ func (f *fakeLark) CreateGroup(g Group, key string) (string, error) {
 	return id, nil
 }
 
+func (f *fakeLark) Avatar(chatID, openID string) ([]byte, error) {
+	return []byte(png + "face of " + openID), nil
+}
+
 func (f *fakeLark) Upload(path string) (string, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil || f.upload != nil {
@@ -335,7 +339,7 @@ func TestAChangeAfterThePageLoadedNeedsANewApproval(t *testing.T) {
 	w.signIn()
 	var q question
 	w.post("/api/approve/begin", approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), ""}, &q)
-	if _, err := w.store.Replace(d.ID, "t3:one", "two", "", nil); err != nil {
+	if _, err := w.store.Replace(d.ID, Request{Origin: Origin{ID: "t3:one"}, Text: "two"}); err != nil {
 		t.Fatal(err)
 	}
 	if code := w.post("/api/approve/finish", signed{q.Ticket, w.key.sign(q.Options.Challenge, rpID, origin, "webauthn.get", 5)}, nil); code != 409 {
@@ -382,7 +386,7 @@ func TestFeedbackHoldsTheDraftUntilItIsReplaced(t *testing.T) {
 	if held, _ = w.store.Lists(); held[0].Feedback[0].Taken.IsZero() || len(w.events("t3:")) != 0 {
 		t.Fatal("delivery is not shown")
 	}
-	next, err := w.store.Replace(d.ID, "t3:one", "It moves on Thursday.", "", nil)
+	next, err := w.store.Replace(d.ID, Request{Origin: Origin{ID: "t3:one"}, Text: "It moves on Thursday."})
 	if err != nil || next.State != Waiting || next.Before != "It will move." {
 		t.Fatal(err, next)
 	}
@@ -390,6 +394,48 @@ func TestFeedbackHoldsTheDraftUntilItIsReplaced(t *testing.T) {
 	w.signIn()
 	if code, got := w.approve(next, ""); code != 200 || got["state"] != Sent {
 		t.Fatal(code, got)
+	}
+}
+
+func TestHoldKeepsADraftAside(t *testing.T) {
+	w := newWorld(t)
+	d := w.add("one")
+	w.signIn()
+	if code := w.post("/api/hold", map[string]any{"id": d.ID, "rev": d.Rev, "hold": true}, nil); code != 200 {
+		t.Fatal(code)
+	}
+	held, _ := w.store.Lists()
+	if code, _ := w.approve(held[0], ""); code != 404 || held[0].State != Held {
+		t.Fatal("a draft on hold could be sent")
+	}
+	w.now = w.now.Add(Lifetime)
+	w.store.Sweep()
+	next, err := w.store.Replace(d.ID, Request{Origin: w.session, Text: "two", Changed: "The date."})
+	if err != nil || next.State != Held || next.Changed != "The date." {
+		t.Fatal("a new version left the hold", err, next)
+	}
+	if err := w.store.Hold(d.ID, next.Rev, false); err != nil {
+		t.Fatal(err)
+	}
+	back, _ := w.store.Lists()
+	w.cookie = nil
+	w.signIn()
+	if code, got := w.approve(back[0], ""); code != 200 || got["state"] != Sent {
+		t.Fatal(code, got)
+	}
+}
+
+func TestSignInOutlivesARestart(t *testing.T) {
+	w := newWorld(t)
+	d := w.add("one")
+	w.signIn()
+	w.reopen()
+	if code := w.post("/api/reject", map[string]any{"id": d.ID, "rev": 1}, nil); code != 200 {
+		t.Fatal(code)
+	}
+	raw, _ := os.ReadFile(w.path)
+	if strings.Contains(string(raw), w.cookie.Value) {
+		t.Fatal("the cookie itself is on disk")
 	}
 }
 
@@ -442,7 +488,7 @@ func TestCombinedDrafts(t *testing.T) {
 		t.Fatal("the parts still wait on their own")
 	}
 	// A session that changes its part undoes the combination.
-	if _, err := w.store.Replace(a.ID, "t3:one", "ONE", "", nil); err != nil {
+	if _, err := w.store.Replace(a.ID, Request{Origin: Origin{ID: "t3:one"}, Text: "ONE"}); err != nil {
 		t.Fatal(err)
 	}
 	if waiting, _ := w.store.Lists(); len(waiting) != 2 {
@@ -728,14 +774,14 @@ func TestPicturesAreApprovedByTheirBytes(t *testing.T) {
 		t.Fatal(code)
 	}
 	// Another picture needs another approval.
-	next, err := w.store.Replace(d.ID, "t3:one", "one\n{{image}}", "", []Image{b})
+	next, err := w.store.Replace(d.ID, Request{Origin: Origin{ID: "t3:one"}, Text: "one\n{{image}}", Images: []Image{b}})
 	if err != nil || next.Payload.Hash() == d.Payload.Hash() {
 		t.Fatal(err)
 	}
 	if code, _ := w.approve(d, ""); code != 409 {
 		t.Fatalf("approved the old pictures: %d", code)
 	}
-	if next, err = w.store.Replace(d.ID, "t3:one", "uno", "", nil); err != nil || next.Text != "uno\n{{image}}" || next.Images[0].SHA != b.SHA {
+	if next, err = w.store.Replace(d.ID, Request{Origin: Origin{ID: "t3:one"}, Text: "uno"}); err != nil || next.Text != "uno\n{{image}}" || next.Images[0].SHA != b.SHA {
 		t.Fatal("a new text lost the picture", err)
 	}
 	m, err := w.store.Merge([]Pick{{d.ID, next.Rev}, {w.add("words").ID, 1}})
@@ -778,6 +824,11 @@ func TestPicturesGoWhenNoDraftNeedsThem(t *testing.T) {
 		t.Fatal("a stray picture stays")
 	}
 	w.store.Withdraw(d.ID, "t3:one")
+	w.store.Sweep()
+	if _, _, err := w.store.image(used.SHA); err != nil {
+		t.Fatal("the page still lists it")
+	}
+	w.now = w.now.Add(Lifetime)
 	w.store.Sweep()
 	if _, _, err := w.store.image(used.SHA); err == nil {
 		t.Fatal("a picture outlives its draft")

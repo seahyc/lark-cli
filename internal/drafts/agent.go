@@ -70,7 +70,7 @@ func (s *Store) AgentHandler() http.Handler {
 		if err != nil {
 			return nil, err
 		}
-		return s.brief(s.Replace(r.PathValue("id"), q.Origin.ID, q.Text, strings.TrimSpace(q.Why), q.Images))
+		return s.brief(s.Replace(r.PathValue("id"), q))
 	})
 	handle("POST /agent/drafts/{id}/withdraw", func(c Client, r *http.Request) (any, error) {
 		q, err := read(c, r)
