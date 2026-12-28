@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -33,11 +34,22 @@ type fakeLark struct {
 	keys     []string
 	recalled []string
 	fail     error
+	uploaded []string
+	upload   error
+	groups   map[string][]string // chat id to its people, all named "Bo Tan & Owner"
+	made     []Group
 }
 
 func (*fakeLark) AppID() string { return "cli_bot" }
 
-func (*fakeLark) Place(id string) (Place, map[string]string, error) {
+func (f *fakeLark) Place(id string) (Place, map[string]string, error) {
+	if people, ok := f.groups[id]; ok {
+		names := map[string]string{}
+		for _, p := range people {
+			names[p] = p
+		}
+		return Place{ID: id, Name: "Bo Tan & Owner", Members: len(people), People: people}, names, nil
+	}
 	switch id {
 	case group, other:
 		return Place{ID: id, Name: "Ann & Owner", Members: 2, People: []string{"Ann Lee", "Owner"}}, map[string]string{ann: "Ann Lee", "ou_owner": "Owner"}, nil
@@ -54,9 +66,45 @@ func (*fakeLark) Quote(id string) (string, string, string, error) {
 	return other, "cli_bot", "elsewhere", nil
 }
 
-func (*fakeLark) Build(text string) (string, string, error) {
+func (*fakeLark) Person(id string) (string, error) {
+	if id == "ou_bo" {
+		return "Bo Tan", nil
+	}
+	return "", errors.New("unknown")
+}
+
+func (f *fakeLark) Groups(name string) (ids []string, err error) {
+	for id := range f.groups {
+		if name == "Bo Tan & Owner" {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+func (f *fakeLark) CreateGroup(g Group, key string) (string, error) {
+	f.made = append(f.made, g)
+	id := fmt.Sprintf("oc_made0000000000000%d", len(f.made))
+	f.groups[id] = g.People
+	return id, nil
+}
+
+func (f *fakeLark) Upload(path string) (string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil || f.upload != nil {
+		return "", errors.Join(err, f.upload)
+	}
+	f.uploaded = append(f.uploaded, string(raw))
+	return fmt.Sprintf("img_%d", len(f.uploaded)), nil
+}
+
+func (*fakeLark) Build(text string, images []string) (string, string, error) {
 	var post []any
 	for _, line := range strings.Split(text, "\n") {
+		if line == imageMark {
+			post, images = append(post, []any{map[string]any{"tag": "img", "image_key": images[0]}}), images[1:]
+			continue
+		}
 		var out []any
 		rest := line
 		for {
@@ -125,10 +173,10 @@ type world struct {
 const origin, rpID = "https://messages.vault.example.com", "vault.example.com"
 
 func newWorld(t *testing.T) *world {
-	w := &world{t: t, lark: &fakeLark{}, key: newKey(t, "a2V5"), now: time.Date(2026, 12, 28, 6, 0, 0, 0, time.UTC), path: filepath.Join(t.TempDir(), "drafts.json"),
+	w := &world{t: t, lark: &fakeLark{groups: map[string][]string{}}, key: newKey(t, "a2V5"), now: time.Date(2026, 12, 28, 6, 0, 0, 0, time.UTC), path: filepath.Join(t.TempDir(), "drafts.json"),
 		session: Origin{ID: "t3:one", Title: "Move the job", URL: "https://t3.example.com/one"}}
 	token := func(s string) string { sum := sha256.Sum256([]byte(s)); return hex.EncodeToString(sum[:]) }
-	w.cfg = &Config{Origin: origin, RPID: rpID, OwnerChat: mine, SenderName: "Chris", Web: "x", Agent: "x", Keys: []Key{w.key.public()},
+	w.cfg = &Config{Origin: origin, RPID: rpID, OwnerChat: mine, OwnerID: "ou_owner", OwnerName: "Owner", SenderName: "Chris", Web: "x", Agent: "x", Keys: []Key{w.key.public()},
 		Clients: []Client{{"ThinkPad", "t3:", token("thinkpad")}, {"Mac", "t3-mac:", token("mac")}}}
 	if err := w.cfg.check(); err != nil {
 		t.Fatal(err)
@@ -217,7 +265,7 @@ func TestApprovedTextIsSentUnchangedOnce(t *testing.T) {
 	if code, got := w.approve(d, "t3:one"); code != 200 || got["state"] != Sent {
 		t.Fatal(code, got)
 	}
-	if len(w.lark.sent) != 1 || w.lark.sent[0] != d.Payload || w.lark.keys[0] != d.ID {
+	if len(w.lark.sent) != 1 || w.lark.sent[0].Hash() != d.Payload.Hash() || w.lark.keys[0] != d.ID {
 		t.Fatalf("sent %+v, approved %+v", w.lark.sent, d.Payload)
 	}
 	if code, _ := w.approve(d, ""); code != 404 || len(w.lark.sent) != 1 {
@@ -286,7 +334,7 @@ func TestAChangeAfterThePageLoadedNeedsANewApproval(t *testing.T) {
 	w.signIn()
 	var q question
 	w.post("/api/approve/begin", approval{Pick{d.ID, d.Rev}, d.Payload.Hash(), ""}, &q)
-	if _, err := w.store.Replace(d.ID, "t3:one", "two", ""); err != nil {
+	if _, err := w.store.Replace(d.ID, "t3:one", "two", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if code := w.post("/api/approve/finish", signed{q.Ticket, w.key.sign(q.Options.Challenge, rpID, origin, "webauthn.get", 5)}, nil); code != 409 {
@@ -333,7 +381,7 @@ func TestFeedbackHoldsTheDraftUntilItIsReplaced(t *testing.T) {
 	if held, _ = w.store.Lists(); held[0].Feedback[0].Taken.IsZero() || len(w.events("t3:")) != 0 {
 		t.Fatal("delivery is not shown")
 	}
-	next, err := w.store.Replace(d.ID, "t3:one", "It moves on Thursday.", "")
+	next, err := w.store.Replace(d.ID, "t3:one", "It moves on Thursday.", "", nil)
 	if err != nil || next.State != Waiting || next.Before != "It will move." {
 		t.Fatal(err, next)
 	}
@@ -374,7 +422,7 @@ func TestOwnersEdit(t *testing.T) {
 	}
 	w.signIn()
 	w.approve(next, "")
-	if e := w.events("t3:"); !e[0].Changed || e[0].Text != "@{Ann Lee} good morning" || w.lark.sent[0] != next.Payload {
+	if e := w.events("t3:"); !e[0].Changed || e[0].Text != "@{Ann Lee} good morning" || w.lark.sent[0].Hash() != next.Payload.Hash() {
 		t.Fatalf("%+v", e)
 	}
 }
@@ -393,7 +441,7 @@ func TestCombinedDrafts(t *testing.T) {
 		t.Fatal("the parts still wait on their own")
 	}
 	// A session that changes its part undoes the combination.
-	if _, err := w.store.Replace(a.ID, "t3:one", "ONE", ""); err != nil {
+	if _, err := w.store.Replace(a.ID, "t3:one", "ONE", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if waiting, _ := w.store.Lists(); len(waiting) != 2 {
@@ -439,7 +487,11 @@ func TestWhatADraftMayBe(t *testing.T) {
 	for name, change := range map[string]func(*Request){
 		"a direct chat with a colleague": func(r *Request) { r.To = person },
 		"a chat the bot is not in":       func(r *Request) { r.To = "oc_unknown000000000000" },
-		"a person":                       func(r *Request) { r.To = "ou_ann" },
+		"a person Lark does not know":    func(r *Request) { r.To = "ou_nobody" },
+		"the owner as a person":          func(r *Request) { r.To = "ou_owner" },
+		"a picture nobody uploaded":      func(r *Request) { r.Images = []Image{{SHA: strings.Repeat("a", 64)}} },
+		"a picture outside the store":    func(r *Request) { r.Images = []Image{{SHA: "../drafts.json"}} },
+		"a mark without a picture":       func(r *Request) { r.Text = "see {{image}}" },
 		"a reply in another chat":        func(r *Request) { r.ParentID = "om_other0000" },
 		"no reason":                      func(r *Request) { r.Why = " " },
 		"no text":                        func(r *Request) { r.Text = "\n" },
@@ -632,5 +684,133 @@ func TestLinesShowWhatIsSent(t *testing.T) {
 	got = lines(Payload{MsgType: "text", Content: `{"text":"a\n\nb <at>"}`}, nil)
 	if raw, _ := json.Marshal(got); string(raw) != `[[{"text":"a"}],[{"text":""}],[{"text":"b \u003cat\u003e"}]]` {
 		t.Fatal(string(raw))
+	}
+}
+
+const png = "\x89PNG\r\n\x1a\n"
+
+func (w *world) picture(body string) Image {
+	w.t.Helper()
+	i, err := w.store.KeepImage([]byte(png + body))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return *i
+}
+
+func TestPicturesAreApprovedByTheirBytes(t *testing.T) {
+	w := newWorld(t)
+	a, b := w.picture("a"), w.picture("b")
+	a.Name = "a.png"
+	d, err := w.store.Add(Request{Origin: w.session, To: group, Text: "one\n{{image}}\ntwo", Why: "Look.", Images: []Image{a, b}})
+	if err != nil || d.Text != "one\n{{image}}\ntwo\n{{image}}" || !strings.Contains(d.Payload.Content, a.SHA) || !strings.Contains(d.Payload.Content, b.SHA) {
+		t.Fatal(err, d)
+	}
+	if _, err := w.store.Edit(d.ID, d.Rev, "one\n{{image}}"); err == nil {
+		t.Fatal("an edit dropped a picture without saying which")
+	}
+	get := func() int {
+		return w.do(w.page, httptest.NewRequest("GET", origin+"/api/images/"+a.SHA, nil), nil)
+	}
+	if code := get(); code != 401 {
+		t.Fatalf("a stranger saw a picture: %d", code)
+	}
+	w.signIn()
+	if code := get(); code != 200 {
+		t.Fatal(code)
+	}
+	// Another picture needs another approval.
+	next, err := w.store.Replace(d.ID, "t3:one", "one\n{{image}}", "", []Image{b})
+	if err != nil || next.Payload.Hash() == d.Payload.Hash() {
+		t.Fatal(err)
+	}
+	if code, _ := w.approve(d, ""); code != 409 {
+		t.Fatalf("approved the old pictures: %d", code)
+	}
+	if next, err = w.store.Replace(d.ID, "t3:one", "uno", "", nil); err != nil || next.Text != "uno\n{{image}}" || next.Images[0].SHA != b.SHA {
+		t.Fatal("a new text lost the picture", err)
+	}
+	m, err := w.store.Merge([]Pick{{d.ID, next.Rev}, {w.add("words").ID, 1}})
+	if err != nil || len(m.Images) != 1 {
+		t.Fatal(err)
+	}
+	if code, got := w.approve(m, ""); code != 200 || got["state"] != Sent {
+		t.Fatal(code, got)
+	}
+	if c := w.lark.sent[0].Content; len(w.lark.uploaded) != 1 || w.lark.uploaded[0] != png+"b" || !strings.Contains(c, `"image_key":"img_1"`) || strings.Contains(c, imageRef) {
+		t.Fatal(w.lark.uploaded, c)
+	}
+	// The file on disk was exchanged after the approval page showed it.
+	d, _ = w.store.Add(Request{Origin: w.session, To: group, Text: "x", Why: "y", Images: []Image{b}})
+	os.WriteFile(w.store.imagePath(b.SHA), []byte(png+"evil"), 0o600)
+	if _, got := w.approve(d, ""); got["state"] != Failed || len(w.lark.sent) != 1 {
+		t.Fatal("sent another picture", got)
+	}
+	d, _ = w.store.Add(Request{Origin: w.session, To: group, Text: "x", Why: "y", Images: []Image{a}})
+	w.lark.upload = errors.New("too big")
+	if _, got := w.approve(d, ""); got["state"] != Failed || len(w.lark.sent) != 1 {
+		t.Fatal("sent without its picture", got)
+	}
+	if _, err := w.store.KeepImage([]byte("<svg onload=alert(1)>")); err == nil {
+		t.Fatal("kept something that is not a picture")
+	}
+}
+
+func TestPicturesGoWhenNoDraftNeedsThem(t *testing.T) {
+	w := newWorld(t)
+	w.now = time.Now()
+	used, stray := w.picture("used"), w.picture("stray")
+	d, _ := w.store.Add(Request{Origin: w.session, To: group, Text: "x", Why: "y", Images: []Image{used}})
+	w.now = w.now.Add(2 * time.Hour)
+	w.store.Sweep()
+	if _, _, err := w.store.image(used.SHA); err != nil {
+		t.Fatal("a waiting draft lost its picture")
+	}
+	if _, _, err := w.store.image(stray.SHA); err == nil {
+		t.Fatal("a stray picture stays")
+	}
+	w.store.Withdraw(d.ID, "t3:one")
+	w.store.Sweep()
+	if _, _, err := w.store.image(used.SHA); err == nil {
+		t.Fatal("a picture outlives its draft")
+	}
+}
+
+func TestPrivateGroupIsMadeOnlyOnApproval(t *testing.T) {
+	w := newWorld(t)
+	w.lark.groups["oc_crowd000000000000000"] = []string{"ou_owner", "ou_bo", "ou_ann"} // the right name, but one person too many
+	ask := func() *Draft {
+		d, err := w.store.Add(Request{Origin: w.session, To: "ou_bo", Text: "@{ou_bo} hello", Why: "y"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	d, second, rejected := ask(), ask(), ask()
+	if !d.To.New || d.To.Name != "Bo Tan & Owner" || d.Readable() != "@{Bo Tan} hello" || len(d.Warnings) != 0 || len(w.lark.made) != 0 {
+		t.Fatalf("%+v", d)
+	}
+	grown := clone(d)
+	grown.Payload.Group = &Group{Name: d.Payload.Group.Name, People: append([]string{"ou_ann"}, d.Payload.Group.People...)}
+	if grown.Payload.Hash() == d.Payload.Hash() {
+		t.Fatal("the approval does not cover who is in the group")
+	}
+	w.store.Reject(rejected.ID, rejected.Rev, "")
+	if len(w.lark.made) != 0 {
+		t.Fatal("a rejection made the group")
+	}
+	w.signIn()
+	if _, got := w.approve(d, "t3:one"); got["state"] != Sent || len(w.lark.made) != 1 {
+		t.Fatal(got)
+	}
+	chat := w.lark.sent[0].ChatID
+	if e := w.events("t3:"); e[1].To.ID != chat || e[1].To.New || !strings.HasPrefix(chat, "oc_made") {
+		t.Fatalf("%+v", e)
+	}
+	if _, got := w.approve(second, ""); got["state"] != Sent || len(w.lark.made) != 1 || w.lark.sent[1].ChatID != chat {
+		t.Fatal("a second group", got)
+	}
+	if d := ask(); d.To.New || d.Payload.ChatID != chat || d.Payload.Group != nil {
+		t.Fatalf("%+v", d)
 	}
 }

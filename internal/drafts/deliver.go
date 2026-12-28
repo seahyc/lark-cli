@@ -1,0 +1,228 @@
+package drafts
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+const (
+	maxImage  = 10 << 20 // Lark's own limit
+	maxImages = 9
+	imageMark = "{{image}}"
+	imageRef  = "sha256:" // stands where Lark's image key goes until the picture is uploaded
+)
+
+// Image is a picture in a draft. The approval covers it through its hash.
+type Image struct {
+	SHA  string `json:"sha256"`
+	Name string `json:"name,omitempty"` // its file name, only shown
+}
+
+var (
+	sha         = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	errBigImage = problem(413, "A picture can be at most 10 MB.")
+)
+
+func (s *Store) imagePath(sha string) string {
+	return filepath.Join(filepath.Dir(s.path), "images", sha)
+}
+
+// KeepImage stores a picture for a draft that will name it. Sweep forgets it if
+// none does.
+func (s *Store) KeepImage(raw []byte) (*Image, error) {
+	if len(raw) > maxImage {
+		return nil, errBigImage
+	}
+	if !slices.Contains([]string{"image/png", "image/jpeg", "image/gif", "image/webp"}, http.DetectContentType(raw)) {
+		return nil, problem(400, "That is not a PNG, JPEG, GIF or WebP picture.")
+	}
+	sum := sha256.Sum256(raw)
+	kept := &Image{SHA: hex.EncodeToString(sum[:])}
+	path := s.imagePath(kept.SHA)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".new-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(raw)
+	if closed := f.Close(); err == nil {
+		err = closed
+	}
+	if err != nil {
+		return nil, err
+	}
+	return kept, os.Rename(f.Name(), path)
+}
+
+// image reads a picture and makes sure it is still the one its name says.
+func (s *Store) image(name string) (raw []byte, kind string, err error) {
+	if !sha.MatchString(name) {
+		return nil, "", fmt.Errorf("not a picture: %q", name)
+	}
+	if raw, err = os.ReadFile(s.imagePath(name)); err != nil {
+		return nil, "", err
+	}
+	if sum := sha256.Sum256(raw); hex.EncodeToString(sum[:]) != name {
+		return nil, "", fmt.Errorf("picture %s has changed", name)
+	}
+	return raw, http.DetectContentType(raw), nil
+}
+
+func (s *Store) checkImages(images []Image) ([]Image, error) {
+	if len(images) > maxImages {
+		return nil, problem(400, "A message can have at most %d pictures.", maxImages)
+	}
+	images = slices.Clone(images)
+	for i := range images {
+		if _, _, err := s.image(images[i].SHA); err != nil {
+			return nil, problem(400, "Picture %d is not here. Upload it again.", i+1)
+		}
+		images[i].Name = shorten(images[i].Name, 120)
+	}
+	return images, nil
+}
+
+func imageRefs(images []Image) (refs []string) {
+	for _, i := range images {
+		refs = append(refs, imageRef+i.SHA)
+	}
+	return refs
+}
+
+// withMarks puts pictures the text does not place at its end.
+func withMarks(text string, images int) string {
+	for n := strings.Count(text, imageMark); n < images; n++ {
+		text += "\n" + imageMark
+	}
+	return text
+}
+
+// sweepImages deletes pictures no undecided draft shows. A new one gets an hour
+// to be named by a draft.
+func (s *Store) sweepImages() {
+	used := map[string]bool{}
+	for _, d := range s.data.Drafts {
+		if d.Decided.IsZero() {
+			for _, i := range d.Images {
+				used[i.SHA] = true
+			}
+		}
+	}
+	files, _ := os.ReadDir(filepath.Dir(s.imagePath("x")))
+	for _, f := range files {
+		if info, err := f.Info(); err == nil && !used[f.Name()] && s.now().Sub(info.ModTime()) > time.Hour {
+			if err := os.Remove(s.imagePath(f.Name())); err != nil {
+				log.Printf("a picture stays: %v", err)
+			}
+		}
+	}
+}
+
+// destination says where a draft goes, as Lark describes it now. A draft for
+// one person goes to the private group with them, which may not exist yet.
+func (s *Store) destination(d *Draft) (Place, map[string]string, error) {
+	if d.Person != "" {
+		if s.cfg.OwnerID == "" || s.cfg.OwnerName == "" {
+			return Place{}, nil, problem(400, "This service is not set up for private groups. Give a chat id (oc_…).")
+		}
+		if d.Person == s.cfg.OwnerID {
+			return Place{}, nil, problem(400, "For the owner, use 'me'.")
+		}
+		if d.Payload.ParentID != "" {
+			return Place{}, nil, problem(400, "To reply to a message, give its chat id (oc_…).")
+		}
+		name, err := s.lark.Person(d.Person)
+		if err != nil {
+			return Place{}, nil, problem(400, "Lark does not say who that person is: %v", err)
+		}
+		group := Group{Name: name + " & " + s.cfg.OwnerName, People: []string{s.cfg.OwnerID, d.Person}}
+		d.Payload.ChatID, err = s.privateGroup(group)
+		if err != nil {
+			return Place{}, nil, problem(502, "Lark could not be asked for the private group: %v", err)
+		}
+		if d.Payload.ChatID == "" {
+			d.Payload.Group = &group
+			return Place{ID: d.Person, Name: group.Name, Members: 2, People: []string{name, s.cfg.OwnerName}, New: true},
+				map[string]string{d.Person: name, s.cfg.OwnerID: s.cfg.OwnerName}, nil
+		}
+		d.Payload.Group = nil
+	}
+	place, names, err := s.lark.Place(d.Payload.ChatID)
+	if err != nil {
+		return place, nil, problem(400, "%s cannot open that chat: %v", s.cfg.SenderName, err)
+	}
+	return place, names, nil
+}
+
+// privateGroup finds a chat with this name and nobody else in it.
+func (s *Store) privateGroup(g Group) (string, error) {
+	fits := func(id string) (bool, error) {
+		place, names, err := s.lark.Place(id)
+		if err != nil || place.Direct || place.Name != g.Name || place.Members != len(g.People) || len(names) != len(g.People) {
+			return false, err
+		}
+		for _, id := range g.People {
+			if names[id] == "" {
+				return false, nil
+			}
+		}
+		return true, nil
+	}
+	s.mu.Lock()
+	made := s.data.Groups[g.People[1]] // Lark's search may not know a new group yet
+	s.mu.Unlock()
+	if made != "" {
+		if ok, err := fits(made); ok && err == nil {
+			return made, nil
+		}
+	}
+	found, err := s.lark.Groups(g.Name)
+	if err != nil {
+		return "", err
+	}
+	for _, id := range found {
+		if ok, err := fits(id); ok || err != nil {
+			return id, err
+		}
+	}
+	return "", nil
+}
+
+// deliver does what was approved: uploads the pictures, makes the group if it is
+// still missing, and posts the message. Before the post, any error means that
+// nothing was sent.
+func (s *Store) deliver(d *Draft) (chat string, sent SentMessage, err error) {
+	p := d.Payload
+	for _, i := range d.Images {
+		if _, _, err := s.image(i.SHA); err != nil {
+			return "", sent, err
+		}
+		key, err := s.lark.Upload(s.imagePath(i.SHA))
+		if err != nil {
+			return "", sent, fmt.Errorf("a picture could not be uploaded: %v", err)
+		}
+		p.Content = strings.ReplaceAll(p.Content, `"image_key":"`+imageRef+i.SHA+`"`, `"image_key":"`+key+`"`)
+	}
+	if p.Group != nil {
+		if p.ChatID, err = s.privateGroup(*p.Group); err == nil && p.ChatID == "" {
+			p.ChatID, err = s.lark.CreateGroup(*p.Group, d.ID)
+		}
+		if err != nil {
+			return "", sent, fmt.Errorf("the private group could not be created: %v", err)
+		}
+	}
+	sent, err = s.lark.Send(p, d.ID)
+	return p.ChatID, sent, err
+}

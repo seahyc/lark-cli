@@ -37,6 +37,7 @@ lark msg send --to oc_12345 --file ./demo.mp4 --cover ./poster.jpg
 ```bash
 lark draft add --to oc_12345 --why "One or two sentences for the owner: why this, why now." --text "..."
 lark draft add --to oc_12345 --parent-id om_abcdef --why "..." --text - < reply.md   # reply in the thread
+lark draft add --to ou_abc --image a.png --image b.png --why "..." --text "...{{image}}..."   # private group with one person
 lark draft show d-abc                                         # state, feedback, message id
 lark draft replace d-abc --text "..."                         # new version, for example after feedback
 lark draft withdraw d-abc                                     # no longer needed
@@ -44,8 +45,10 @@ lark draft withdraw d-abc                                     # no longer needed
 The owner reads it on a page, then approves, edits, rejects or leaves feedback. The service sends exactly what was
 approved, so never send it yourself as well. The outcome comes to the session that wrote it: end the turn, don't poll.
 `changes wanted` means feedback: write a new version with `replace`; feedback is not an approval. `unsure` means
-Lark gave no clear answer: check the chat before writing it again. `--text` works as in `msg send`, without images or
-files. `--to me` is the owner's own chat with the bot.
+Lark gave no clear answer: check the chat before writing it again. `--text` works as in `msg send`; files are not
+supported. Pictures go at each `{{image}}`, or at the end; `replace` keeps them unless given new ones. `--to` with a
+person's open id is the private group of the owner, them and the bot; if there is none, approving makes it. `--to me` is
+the owner's own chat with the bot. Give the owner the draft's `page` link instead of pasting the text.
 
 **Read / search / forward:**
 ```bash

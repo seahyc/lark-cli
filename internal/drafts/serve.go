@@ -65,7 +65,7 @@ func (s *Store) Remind() error {
 	}
 	var failed error
 	if post {
-		msgType, content, err := s.lark.Build("Messages are waiting for your approval: [open the page](" + s.cfg.Origin + ")")
+		msgType, content, err := s.lark.Build("Messages are waiting for your approval: [open the page]("+s.cfg.Origin+")", nil)
 		if err != nil {
 			return err
 		}

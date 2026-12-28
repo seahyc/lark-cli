@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"strconv"
@@ -25,7 +26,11 @@ func (s *Store) AgentHandler() http.Handler {
 				answer(w, nil, problem(401, "This machine's credential is not accepted."))
 				return
 			}
-			r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
+			limit := int64(256 << 10)
+			if pattern == "POST /agent/images" {
+				limit = maxImage + 1
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
 			got, err := do(c, r)
 			answer(w, got, err)
 		})
@@ -53,12 +58,19 @@ func (s *Store) AgentHandler() http.Handler {
 		}
 		return s.brief(s.Add(q))
 	})
+	handle("POST /agent/images", func(c Client, r *http.Request) (any, error) {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			return nil, errBigImage
+		}
+		return s.KeepImage(raw)
+	})
 	handle("POST /agent/drafts/{id}/replace", func(c Client, r *http.Request) (any, error) {
 		q, err := read(c, r)
 		if err != nil {
 			return nil, err
 		}
-		return s.brief(s.Replace(r.PathValue("id"), q.Origin.ID, q.Text, strings.TrimSpace(q.Why)))
+		return s.brief(s.Replace(r.PathValue("id"), q.Origin.ID, q.Text, strings.TrimSpace(q.Why), q.Images))
 	})
 	handle("POST /agent/drafts/{id}/withdraw", func(c Client, r *http.Request) (any, error) {
 		q, err := read(c, r)
@@ -112,6 +124,7 @@ type Brief struct {
 	Reply     *Quote    `json:"reply,omitempty"`
 	Why       string    `json:"why"`
 	Text      string    `json:"text"`
+	Images    []Image   `json:"images,omitempty"`
 	Warnings  []string  `json:"warnings,omitempty"`
 	Note      string    `json:"note,omitempty"`
 	Feedback  []string  `json:"feedback,omitempty"`
@@ -129,7 +142,7 @@ func (s *Store) brief(d *Draft, err error) (any, error) {
 		feedback = append(feedback, f.Text)
 	}
 	return &Brief{Feedback: feedback, ID: d.ID, State: d.State, Origin: d.Origins[0].ID, Title: d.Origins[0].Title, To: d.To, Reply: d.Reply, Why: d.Why,
-		Text: d.Readable(), Warnings: d.Warnings, Note: d.Note, MessageID: d.MessageID, Expires: d.Expires,
+		Text: d.Readable(), Images: d.Images, Warnings: d.Warnings, Note: d.Note, MessageID: d.MessageID, Expires: d.Expires,
 		Page: s.cfg.Origin + "/#" + d.ID}, nil
 }
 

@@ -20,6 +20,8 @@ type Config struct {
 	Origin     string   `json:"origin"`      // the page's https origin
 	RPID       string   `json:"rp_id"`       // the host name the passkeys were made for: the origin's, or a parent of it
 	OwnerChat  string   `json:"owner_chat"`  // the owner's direct chat with the bot
+	OwnerID    string   `json:"owner_id"`    // the owner's open_id, for private groups with one person
+	OwnerName  string   `json:"owner_name"`  // as those groups' names end: "<person> & <owner>"
 	SenderName string   `json:"sender_name"` // what the bot is called
 	Web        string   `json:"web"`         // address of the page
 	Agent      string   `json:"agent"`       // address of the agent door
