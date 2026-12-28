@@ -45,6 +45,8 @@ lark draft add --to oc_12345 --send-at 09:00 --why "..." --text "..."   # propos
 lark draft hold d-abc --until "the fix is live"                # must not go out before that
 lark draft withdraw d-abc                                     # no longer needed
 ```
+
+Tag each person with `@{their full name}` or `@{ou_…}`; one message can tag several people. A plain `@Name` notifies nobody and blocks the approval: if the answer has `unsettled`, fix those names with `lark draft replace`.
 The owner reads it on a page and does one of two things: sends it, or shares feedback. Feedback can also mean “drop it”
 (then `lark draft withdraw`) or “wait until …” (then `lark draft hold`). The service sends exactly what was
 approved, so never send it yourself as well. The outcome comes to the session that wrote it: end the turn, don't poll.

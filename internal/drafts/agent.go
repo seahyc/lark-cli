@@ -249,6 +249,8 @@ type Brief struct {
 	Answer    *Answer   `json:"answer,omitempty"`
 	Outside   *Outside  `json:"outside,omitempty"`
 	ReplyTo   string    `json:"parent_id,omitempty"`
+	Tags      []string  `json:"tags,omitempty"`      // who it mentions
+	Unsettled []string  `json:"unsettled,omitempty"` // names that tag nobody: it cannot be sent until they are settled
 }
 
 func (s *Store) brief(d *Draft, err error) (any, error) {
@@ -259,7 +261,22 @@ func (s *Store) brief(d *Draft, err error) (any, error) {
 	for _, f := range d.Feedback {
 		feedback = append(feedback, f.Text)
 	}
-	return &Brief{Question: d.Question, Answer: d.Answer, Feedback: feedback, ID: d.ID, State: d.State, Origin: d.Origins[0].ID, Title: d.Origins[0].Title, To: d.To, Reply: d.Reply, Why: d.Why,
+	var tags, unsettled []string
+	s.mu.Lock()
+	for _, t := range s.tags(d) {
+		tags = append(tags, t.Name)
+	}
+	if d.open() {
+		for _, l := range s.loose(d) {
+			if l.ID != "" {
+				unsettled = append(unsettled, l.Name+" is tagged but is not in this chat")
+			} else {
+				unsettled = append(unsettled, "@"+l.Name+" is plain text; to tag somebody write @{their full name} or @{ou_…}")
+			}
+		}
+	}
+	s.mu.Unlock()
+	return &Brief{Tags: tags, Unsettled: unsettled, Question: d.Question, Answer: d.Answer, Feedback: feedback, ID: d.ID, State: d.State, Origin: d.Origins[0].ID, Title: d.Origins[0].Title, To: d.To, Reply: d.Reply, Why: d.Why,
 		Text: d.Readable(), Images: d.Images, Warnings: d.Warnings, Note: d.Note, Until: d.Until, SendAt: d.SendAt, Stopped: d.Stopped, MessageID: d.MessageID, Expires: d.Expires,
 		Outside: d.Payload.Outside, ReplyTo: d.Payload.ParentID, Page: s.cfg.Origin + "/#" + d.ID}, nil
 }

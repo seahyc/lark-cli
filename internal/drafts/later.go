@@ -183,6 +183,10 @@ func (s *Store) sendDue(was *Draft) error {
 		s.mu.Unlock()
 		return err
 	}
+	if err := s.settled(d); err != nil { // somebody tagged has left the chat since
+		defer s.mu.Unlock()
+		return s.stop(d, err.Error())
+	}
 	d.State = Sending
 	if err := s.save(); err != nil {
 		d.State = Scheduled

@@ -167,7 +167,10 @@ function segment(s) {
     picture.onerror = () => node.replaceWith(make("span", { className: "warn", textContent: `${s.name} could not be shown.${find(chosen)?.decided ? "" : " Reload the page before you approve this."}` }));
     return node;
   }
-  if (s.at) return make("span", { className: "at", textContent: "@" + s.at });
+  if (s.at) {
+    const t = find(chosen)?.tags?.find((t) => t.id === s.who);
+    return make("span", { className: "at" + (t?.away ? " away" : t?.you ? " you" : ""), textContent: "@" + s.at, title: t?.away ? "Not in this chat, so Lark tells them nothing" : "" });
+  }
   if (s.href) {
     const safe = /^https?:\/\//i.test(s.href);
     const link = make("a", { textContent: s.text, rel: "noreferrer", target: "_blank" });
@@ -324,11 +327,93 @@ function recipients(d) {
   if (d.vault) return make("p", { textContent: `Vault request${d.why ? " by " + d.why : ""}, ${d.vault.machine}` });
   if (d.question) return make("p", {}, "Asked by ", threadLink(d.threads[0]));
   if (d.outside) return elsewhere(d);
-  const t = d.to, where = `${d.app}, ${d.kind.toLowerCase()}`;
+  const t = d.to, where = `${d.app} ${t.members <= 2 ? "private group" : "group"}`;
   if (t.new) return make("p", { textContent: `New private group. Approving creates it with ${t.people.join(", ")} and ${d.sender}.` });
   if (t.direct) return make("p", { textContent: `Your own chat with ${d.sender}` });
   if (t.members <= 3) return make("p", { textContent: `${where} with ${t.people.join(", ")}` });
   return make("details", {}, make("summary", { textContent: `${where}, ${t.members} people` }), t.people.join(", "));
+}
+
+// Where in the chat it lands: a new post, or which thread. What Lark did not say is
+// said to be missing, never guessed.
+function landing(d) {
+  if (d.question || d.vault || d.outside) return [];
+  const line = (...parts) => make("p", { className: "lands" }, ...parts), out = [];
+  const words = (m) => { const all = [...(m.text || "a picture").replace(/\s+/g, " ").trim()]; return `“${all.slice(0, 60).join("")}${all.length > 60 ? "…" : ""}”`; };
+  const opens = (m) => (m.link ? make("a", { href: m.link, target: "_blank", rel: "noreferrer", title: `Open it in ${d.app}` }, words(m), outside()) : words(m));
+  if (d.lost) out.push(make("p", { className: "lands wait", textContent: `Lark can’t confirm this chat just now. Its name and people are from ${clock(d.updated)}.` }));
+  if (!d.parent && !d.reply) return [...out, line(make("strong", { textContent: "New post" }), d.to.direct || d.to.new ? "" : ", not in a thread")];
+  const root = d.said?.find((m) => m.began), answered = d.said?.find((m) => m.id === d.parent) || d.reply;
+  const answers = answered ? ["answers ", make("strong", { textContent: answered.from }), ": ", opens(answered)] : ["Lark doesn’t show the message it answers"];
+  if (root && root.id === d.parent) return [...out, line(make("strong", { textContent: "Thread" }), " under ", make("strong", { textContent: root.from }), "’s message: ", opens(root))];
+  if (root) return [...out, line(make("strong", { textContent: "Thread" }), " started by ", make("strong", { textContent: root.from }), ": ", opens(root)), line("Here it ", ...answers)];
+  const missing = d.decided ? "" : !d.looked ? "Looking up who started the thread…" : "Lark can’t show how the thread began.";
+  return [...out, line(make("strong", { textContent: "In a thread" }), ", ", ...answers), ...(missing ? [make("p", { className: d.looked ? "lands wait" : "lands", textContent: missing })] : [])];
+}
+
+// ---- who it tags ----
+
+const retag = (d, button, change) => during(button, "…", async () => {
+  try { await call("/api/tags", { id: d.id, rev: d.rev, ...change }); } finally { await refresh(true); }
+  say("Changed. Read the message again before you send it.", true);
+});
+function tagged(d) {
+  const mine = d.group === "needs", all = d.tags || [];
+  if (d.question || d.vault || d.outside || (!mine && !all.length)) return "";
+  const chips = all.map((t) => {
+    const chip = make("span", { className: "tag" + (t.away ? " away" : t.you ? " you" : "") }, make("span", { textContent: "@" + t.name }), t.you ? " (you)" : t.more ? make("small", { textContent: " " + t.more }) : "");
+    if (mine) {
+      const drop = make("button", { type: "button", textContent: "×", ariaLabel: `Remove the tag of ${t.name}`, title: "Remove this tag" });
+      drop.onclick = () => retag(d, drop, { remove: [t.id] });
+      chip.append(drop);
+    }
+    return chip;
+  });
+  const more = mine && make("button", { type: "button", className: "text", textContent: all.length ? "Change" : "Tag people" });
+  if (more) { more.onclick = () => choosePeople(d, more); more.disabled = !d.people?.length; more.title = more.disabled ? "Lark can’t say just now who is in this chat" : ""; }
+  return make("div", { className: "tags" }, make("span", { className: "soft", textContent: all.length ? "Tags" : "Tags nobody" }), ...chips, more || "");
+}
+
+// Everybody in the chat. Several at once, or with `name` the one person a plain @Name means.
+function choosePeople(d, button, name) {
+  const had = new Set((d.tags || []).map((t) => t.id)), now = new Set(had);
+  const find = make("input", { type: "search", placeholder: "Find somebody", ariaLabel: "Find somebody in this chat" });
+  const save = make("button", { type: "button", className: "primary" }), close = make("button", { type: "button", className: "quiet", textContent: "Cancel" });
+  const list = make("div", { className: "people" });
+  const changed = () => ({ add: [...now].filter((id) => !had.has(id)), remove: [...had].filter((id) => !now.has(id)) });
+  const light = () => { const { add, remove } = changed(); save.disabled = !add.length && !remove.length; save.textContent = [add.length && `Tag ${add.length} more`, remove.length && `${add.length ? "remove" : "Remove"} ${remove.length}`].filter(Boolean).join(", ") || "Nothing changed"; };
+  const rows = d.people.map((t) => {
+    const label = [make("span", {}, t.name, t.you ? " (you)" : "", t.more ? make("small", { textContent: t.more }) : "")];
+    if (name) { const b = make("button", { type: "button" }, ...label); b.onclick = () => { box.close(); retag(d, button, { name: { [name]: t.id } }); }; return [t, b]; }
+    const tick = make("input", { type: "checkbox", checked: had.has(t.id) });
+    tick.onchange = () => { if (tick.checked) now.add(t.id); else now.delete(t.id); light(); };
+    return [t, make("label", {}, tick, ...label)];
+  });
+  const none = make("p", { className: "none", textContent: "Nobody in this chat has that name.", hidden: true });
+  const flat = (s) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/gi, "d").toLowerCase();
+  find.oninput = () => { for (const [t, row] of rows) row.hidden = !flat(t.name + " " + (t.more || "")).includes(flat(find.value.trim())); none.hidden = rows.some(([, row]) => !row.hidden); };
+  find.onkeydown = (e) => { const first = rows.find(([, row]) => !row.hidden); if (e.key === "Enter" && !held(e) && !e.isComposing && first && find.value.trim()) { e.preventDefault(); first[1].click(); find.select(); } };
+  list.append(...rows.map(([, row]) => row), none);
+  save.onclick = () => { box.close(); retag(d, button, changed()); };
+  const box = make("dialog", { className: "pick" }, make("h2", { textContent: name ? `Who is “@${name}”?` : `Tag people in ${d.to.name}` }), find, list, make("div", { className: "does" }, close, name ? "" : save));
+  box.onkeydown = (e) => { if (!name && e.key === "Enter" && held(e) && !e.repeat && !save.disabled) { e.preventDefault(); save.click(); } };
+  light();
+  dialog(box, close);
+  if (!finger.matches) find.focus();
+}
+
+// A name that reaches nobody, or could be several people: he says who is meant first.
+function settle(d) {
+  if (d.group !== "needs" || !d.loose?.length) return "";
+  const more = d.loose.length > 1 ? make("p", { className: "left", textContent: `1 of ${d.loose.length} names to settle` }) : "";
+  return make("div", { className: "settle", role: "group", ariaLabel: "Names to settle before sending" }, more, ...d.loose.slice(0, 1).map((l) => {
+    const go = (label, change, more) => { const b = make("button", { type: "button" }, label, more ? make("small", { textContent: more }) : ""); b.onclick = () => retag(d, b, change); return b; };
+    if (l.id) return make("section", {}, make("p", {}, make("strong", { textContent: `${l.name} is not in this chat` }), ", so Lark would not tell them."), make("div", {}, go("Remove this tag", { remove: [l.id] })));
+    const fits = l.fits || [], other = make("button", { type: "button" }, fits.length ? "Somebody else" : "Choose who it is");
+    other.onclick = () => choosePeople(d, other, l.name);
+    const why = fits.length > 1 ? ` could be ${fits.length} people here.` : fits.length ? " is only text, so it tells nobody." : d.people?.length ? " matches nobody in this chat." : " is only text, so it tells nobody.";
+    return make("section", {}, make("p", {}, make("strong", { textContent: `“@${l.name}”` }), why), make("div", {}, ...fits.slice(0, 4).map((t) => go(`Tag ${t.name}`, { name: { [l.name]: t.id } }, t.more)), d.people?.length ? other : "", go("Keep as text", { name: { [l.name]: "" } })));
+  }));
 }
 
 // In another app he writes as himself, so the account is named as well as everybody who gets it.
@@ -544,9 +629,9 @@ function message(d) {
   else if (d.reply) node.append(make("section", { className: "said" }, make("div", {}, make("p", { className: "by" }, make("strong", { textContent: d.reply.from })), make("p", { textContent: d.reply.text }))));
   if (d.unread) node.append(make("p", { className: "unread", textContent: d.offline ? "" : `${d.app} can’t be read just now, so newer messages may be missing here.` }));
 
-  const state = { needs: () => (d.parent || d.reply ? "not sent yet" : d.outside?.subject ? "new email, not a reply" : "new message, not a reply"), changing: () => "being rewritten, not sent", held: () => "on hold, not sent", scheduled: () => `goes out ${when(d.send_at).replace(/^(?=\d)/, "at ")}`,
+  const state = { needs: () => (d.parent || d.reply || !d.outside ? "not sent yet" : d.outside.subject ? "new email, not a reply" : "new message, not a reply"), changing: () => "being rewritten, not sent", held: () => "on hold, not sent", scheduled: () => `goes out ${when(d.send_at).replace(/^(?=\d)/, "at ")}`,
     sent: () => `sent ${clock(d.decided)}`, closed: () => (d.state === "unsure" ? "unclear if sent" : (ended[d.state] || d.state).toLowerCase() + ", not sent") }[d.group]();
-  node.append(make("p", { className: "by" }, make("strong", { textContent: d.sender }), `, ${state}`));
+  node.append(make("p", { className: "by" }, make("strong", { textContent: d.sender }), `, ${state}`), tagged(d));
   node.append(make("div", { className: "bubble" }, d.outside?.subject ? make("p", { className: "subject" }, make("strong", { textContent: d.outside.subject })) : "", ...d.lines.map((line) => make("p", {}, ...line.map((s) => segment(s.image ? { ...s, name: d.images?.find((i) => i.sha256 === s.image)?.name || "Picture" } : s))))));
 
   const seen = (d.linked || []).filter((m) => !m.id || !d.said?.some((s) => s.id === m.id));
@@ -612,16 +697,17 @@ function dock(d) {
   const go = d.group === "needs" ? action(coming(d) ? `Send ${when(d.send_at)}` : "Send message", (b) => approve(d, b, coming(d) ? d.send_at : "")) : d.group === "held" ? action("Take off hold", (b) => release(d, b)) : null;
   const more = d.group === "needs" ? action(arrow("m5 7 4 4 4-4"), () => later(d, go)) : null;
   if (more) more.title = more.ariaLabel = "Send later";
+  const stop = d.group === "needs" && d.loose?.length > 0;
   const b = box(d, { value: typed.get(d.id) || "", label: "Feedback", hint: d.group === "changing" ? "Add to your feedback" : "What should change, or “drop it”", first: share, second: go, now: () => {
     const has = said(d);
-    if (more) { more.disabled = has; more.className = has ? "quiet more" : "primary more"; }
+    if (more) { more.disabled = has || stop; more.className = has ? "quiet more" : "primary more"; }
     share.disabled = !has;
-    if (go) { go.disabled = has; go.title = has ? "Share or clear your feedback first" : ""; }
+    if (go) { go.disabled = has || stop; go.title = has ? "Share or clear your feedback first" : stop ? "Settle the names above first" : ""; }
     return has || !go ? share : go;
   } });
   if (d.group === "needs") { if (!d.outside) b.node.querySelector(".does").prepend(ownership(d)); go.after(more); }
   const why = d.group === "held" && make("p", { className: "until" }, d.until ? make("strong", { textContent: d.question ? "On hold until " : "Can’t be sent until " }) : "", d.until ? d.until + ". New versions stay on hold too." : "You put this aside.");
-  return make("div", { className: "dock" }, why || "", b.node);
+  return make("div", { className: "dock" }, why || "", settle(d), b.node);
 }
 // Feedback with its comments. What he wrote is kept until it has arrived.
 async function back(d, text, done) {
@@ -780,8 +866,8 @@ function render(force) {
   const node = d.vault ? vault(d) : d.question ? decision(d) : message(d), log = make("div", { id: "log" }, node);
   $("main").replaceChildren(...[header(d), reason(d), log, dock(d)].filter(Boolean));
   // A long one opens with all of our message in view, or its start, and what it answers above it.
-  const ours = node.querySelector(".bubble"), top = ours && ours.offsetTop - log.offsetTop;
-  const start = ours ? Math.min(top - 60, top + ours.offsetHeight + 70 - log.clientHeight) : 0;
+  const ours = node.querySelector(".bubble"), tags = node.querySelector(".tags") || ours, top = ours && tags.offsetTop - log.offsetTop;
+  const start = ours ? Math.min(top - 60, ours.offsetTop - log.offsetTop + ours.offsetHeight + 70 - log.clientHeight) : 0;
   log.scrollTop = at === false || at === undefined ? (d.question || d.vault ? 0 : start) : at;
   if (placed !== d.id || idle) ready();
   placed = d.id;
@@ -850,7 +936,7 @@ function header(d) {
     return b;
   };
   const where = (d.parent && d.said?.[0]?.link) || d.chat, name = make("h1", {}, where ? make("a", { href: where, target: "_blank", rel: "noreferrer", title: `Open in ${d.app}` }, d.to.name, outside()) : d.to.name);
-  return make("header", { className: "top" }, everything(), face(d), make("div", { className: "name" }, name, recipients(d)),
+  return make("header", { className: "top" }, everything(), face(d), make("div", { className: "name" }, name, recipients(d), ...landing(d)),
     make("div", { className: "pager" }, make("span", { className: "place", textContent: `${among.indexOf(d) + 1} of ${among.length} ${own.name.toLowerCase()}` }), go(`Previous message (${chord("previous")})`, "M11 4 6 9l5 5", -1), go(`Next message (${chord("next")})`, "m7 4 5 5-5 5", 1)));
 }
 

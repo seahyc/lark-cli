@@ -126,6 +126,13 @@ func (p *Page) Handler() http.Handler {
 		_, err := p.store.Edit(q.ID, q.Rev, q.Text)
 		return ok, err
 	})
+	handle(p, mux, "POST /api/tags", func(q struct {
+		Pick
+		Tagging
+	}) (any, error) {
+		_, err := p.store.Tag(q.ID, q.Rev, q.Tagging)
+		return ok, err
+	})
 	handle(p, mux, "POST /api/reject", func(q struct {
 		Pick
 		Note string `json:"note"`
@@ -346,7 +353,11 @@ func (p *Page) beginApproval(w http.ResponseWriter, r *http.Request) {
 		newest, err = p.store.Baseline(q.ID, q.Seen)
 	default:
 		when = q.At.UTC().Format(time.RFC3339Nano)
+		p.store.listen(q.ID, talkFresh)
 		newest, err = p.store.Baseline(q.ID, q.Seen)
+	}
+	if err == nil { // the chat was just read again: somebody tagged may have left it
+		err = p.store.Check(q.ID, q.Rev, q.Hash, q.Own)
 	}
 	if err != nil {
 		answer(w, nil, err)
@@ -403,6 +414,7 @@ type Segment struct {
 	Text   string `json:"text"`
 	Href   string `json:"href,omitempty"`
 	At     string `json:"at,omitempty"`
+	Who    string `json:"who,omitempty"` // the open_id of At
 	Bold   bool   `json:"bold,omitempty"`
 	Italic bool   `json:"italic,omitempty"`
 	Image  string `json:"image,omitempty"` // SHA-256
@@ -445,7 +457,7 @@ func lines(p Payload, names map[string]string) [][]Segment {
 				if name == "" {
 					name = e.UserID
 				}
-				segments = append(segments, Segment{At: name})
+				segments = append(segments, Segment{At: name, Who: e.UserID})
 			case "img":
 				segments = append(segments, Segment{Image: strings.TrimPrefix(e.ImageKey, imageRef)})
 			case "media":
@@ -503,6 +515,11 @@ type view struct {
 	Said     []Said        `json:"said,omitempty"`      // the conversation it joins
 	Unread   bool          `json:"unread,omitempty"`    // Lark could not be asked just now
 	Parent   string        `json:"parent,omitempty"`    // the message it answers
+	Tags     []Tag         `json:"tags,omitempty"`      // who it mentions
+	Loose    []Loose       `json:"loose,omitempty"`     // names to settle before it can go out
+	People   []Tag         `json:"people,omitempty"`    // who can be tagged
+	Lost     bool          `json:"lost,omitempty"`      // Lark did not say just now what chat this is
+	Looked   bool          `json:"looked,omitempty"`    // Lark was asked about the chat and the thread
 	Newer    int           `json:"newer,omitempty"`     // how many of those came after it was written
 	Stale    string        `json:"stale,omitempty"`     // why it may no longer fit
 	Question *Question     `json:"question,omitempty"`
@@ -597,6 +614,9 @@ func (p *Page) view(d *Draft, around *talk) view {
 		}
 	}
 	v.Linked = p.linked(d)
+	if d.Question == nil && d.Payload.Outside == nil {
+		p.address(&v, d, around)
+	}
 	if d.pending() && d.Question == nil && d.Payload.Outside == nil {
 		v.Replies = d.replier()
 	} else if d.State == Scheduled {
@@ -609,6 +629,30 @@ func (p *Page) view(d *Draft, around *talk) view {
 		v.State = d.State
 	}
 	return v
+}
+
+// address says exactly where a message goes and whom it mentions.
+func (p *Page) address(v *view, d *Draft, around *talk) {
+	p.store.mu.Lock()
+	defer p.store.mu.Unlock()
+	v.Tags = p.store.tags(d)
+	if !d.open() {
+		return
+	}
+	v.Loose, v.Looked = p.store.loose(d), around != nil || d.To.New
+	if around != nil {
+		v.Lost = around.lost
+		if around.where != nil {
+			avatar := v.To.Avatar
+			v.To = around.where.place
+			v.To.Avatar = avatar
+		}
+	}
+	names := p.store.people(d)
+	for id := range names {
+		v.People = append(v.People, p.store.tag(id, d, names))
+	}
+	slices.SortFunc(v.People, func(a, b Tag) int { return strings.Compare(strings.ToLower(a.Name)+a.ID, strings.ToLower(b.Name)+b.ID) })
 }
 
 // linked are the messages the links in a draft point to, each once, without those

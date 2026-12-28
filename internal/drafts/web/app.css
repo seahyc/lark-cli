@@ -127,7 +127,39 @@ kbd { font: inherit; font-size: 12px; opacity: .5; }
 .bubble { margin-top: 5px; padding: 13px 17px 14px; border-radius: 5px 16px 16px; background: var(--said); font-size: 16px; line-height: 1.52; width: fit-content; max-width: 100%; }
 .bubble > p { min-height: 1.52em; }
 .changing .bubble { color: var(--soft); }
-.at { color: var(--link); }
+.at { color: var(--link); font-weight: 500; }
+.at.you, .tag.you { padding: 0 5px; border-radius: 6px; background: var(--link); color: var(--paper); }
+.at.away, .tag.away { color: var(--bad); }
+.at.away, .tag.away span { text-decoration: line-through; }
+.tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 7px 0 2px; font-size: 13.5px; }
+.tags .soft { color: var(--soft); }
+.tag { display: inline-flex; align-items: center; padding: 0 9px; min-height: 28px; border-radius: 8px; background: color-mix(in srgb, var(--link) 11%, transparent); color: var(--link); font-weight: 500; overflow-wrap: anywhere; }
+.tag.you { padding: 0 9px; border-radius: 8px; }
+.tag.away { background: color-mix(in srgb, var(--bad) 11%, transparent); }
+.tag small { margin-left: 5px; font-size: inherit; font-weight: 400; opacity: .8; }
+.tag button { margin: 0 -9px 0 2px; width: 28px; min-height: 28px; font-size: 16px; opacity: .75; }
+.tag button:hover { opacity: 1; }
+.tags .text { min-height: 28px; padding: 0 6px; }
+.name .lands { color: var(--ink); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.name .lands strong { font-weight: 600; }
+.name .lands.wait, .lands .wait { color: var(--wait); }
+.name .lands a { color: var(--link); }
+
+/* Names he settles before it can go out. */
+.settle { display: grid; gap: 10px; margin-bottom: 9px; padding: 11px 14px 13px; border: 1px solid color-mix(in srgb, var(--wait) 45%, transparent); border-radius: 13px; background: color-mix(in srgb, var(--wait) 8%, var(--paper)); font-size: 14.5px; max-height: 34vh; overflow-y: auto; }
+.settle .left { margin-bottom: -6px; color: var(--soft); font-size: 13px; }
+.settle section > div { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 7px; }
+.settle button { min-height: 34px; padding: 3px 12px; border: 1px solid var(--edge); border-radius: 9px; background: var(--paper); font-size: 14px; text-align: left; }
+.settle button:hover { background: var(--hover); }
+.settle button small { display: block; color: var(--soft); font-size: 12.5px; }
+.pick { width: min(420px, calc(100vw - 24px)); padding: 16px 8px 8px; }
+.pick h2 { margin: 0 12px 10px; font-size: 16px; font-weight: 640; overflow-wrap: anywhere; }
+.pick > input { display: block; width: calc(100% - 24px); margin: 0 12px 8px; min-height: 40px; padding: 0 11px; border: 1px solid var(--edge); border-radius: 9px; background: var(--paper); color: var(--ink); font: inherit; font-size: 16px; }
+.people { height: min(46dvh, 380px); overflow-y: auto; overscroll-behavior: contain; }
+.people label, .people button { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 44px; padding: 4px 12px; border-radius: 9px; text-align: left; font-size: 15px; cursor: pointer; }
+.people label:hover, .people button:hover { background: var(--hover); }
+.people input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--primary); }
+.people small { display: block; color: var(--soft); font-size: 13px; }
 .url { color: var(--soft); font-size: 13.5px; }
 .picture { display: block; width: calc(100% + 34px); margin: 9px -17px; text-align: left; cursor: zoom-in; color: var(--soft); font-size: 13px; }
 .picture img { display: block; width: 100%; height: auto; min-height: 60px; background: var(--paper); }
@@ -271,6 +303,9 @@ dialog::backdrop { background: #0007; }
   #log { flex: 1; }
   .thumbs img { height: 76px; }
   .quiet { min-height: 40px; }
+  .tag, .tags .text { min-height: 34px; }
+  .tag button { width: 36px; min-height: 34px; }
+  .settle button { min-height: 42px; }
   .does button { min-height: 44px; }
   .dock .does button { flex: 1; justify-content: center; }
   .dock .does .more { flex: none; width: 44px; }

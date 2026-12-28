@@ -52,7 +52,7 @@ func cardLines(content string, names map[string]string) [][]Segment {
 					if name == "" {
 						name = id
 					}
-					segments = append(segments, Segment{At: name})
+					segments = append(segments, Segment{At: name, Who: id})
 				case m[4] >= 0:
 					segments = append(segments, Segment{Text: line[m[4]:m[5]], Bold: true})
 				default:

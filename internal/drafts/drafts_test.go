@@ -46,11 +46,15 @@ type fakeLark struct {
 	made       []Group
 	talk       []Said
 	deaf       error
+	blind      bool
 }
 
 func (*fakeLark) AppID() string { return "cli_bot" }
 
 func (f *fakeLark) Place(id string) (Place, map[string]string, error) {
+	if f.blind {
+		return Place{}, nil, errors.New("Lark is slow")
+	}
 	if people, ok := f.groups[id]; ok {
 		names := map[string]string{}
 		for _, p := range people {
@@ -92,6 +96,8 @@ func (*fakeLark) Person(id string) (string, error) {
 	}
 	return "", errors.New("unknown")
 }
+
+func (f *fakeLark) Detail(id string) string { return id + "@example.com" }
 
 func (f *fakeLark) Groups(name string) (ids []string, err error) {
 	for id := range f.groups {
@@ -849,7 +855,7 @@ func TestCard(t *testing.T) {
 	if err != nil || !strings.Contains(content, "at id=ou_ann") {
 		t.Fatal(content, err)
 	}
-	want := `[[{"text":"On call","bold":true}],[{"text":"","at":"Ann Lee"},{"text":": "},{"text":"WhatsApp","href":"https://wa.me/1"},{"text":" *now*"}]]`
+	want := `[[{"text":"On call","bold":true}],[{"text":"","at":"Ann Lee","who":"ou_ann"},{"text":": "},{"text":"WhatsApp","href":"https://wa.me/1"},{"text":" *now*"}]]`
 	if raw, _ := json.Marshal(lines(Payload{MsgType: "interactive", Content: content}, names)); string(raw) != want {
 		t.Fatal(string(raw))
 	}
@@ -879,7 +885,7 @@ func TestCard(t *testing.T) {
 
 func TestLinesShowWhatIsSent(t *testing.T) {
 	got := lines(Payload{MsgType: "post", Content: `{"en_us":{"content":[[{"tag":"at","user_id":"ou_ann"},{"tag":"text","text":" hi","style":["bold"]},{"tag":"a","text":"bank","href":"https://evil.example"}]]}}`}, map[string]string{ann: "Ann Lee"})
-	want := `[[{"text":"","at":"Ann Lee"},{"text":" hi","bold":true},{"text":"bank","href":"https://evil.example"}]]`
+	want := `[[{"text":"","at":"Ann Lee","who":"ou_ann"},{"text":" hi","bold":true},{"text":"bank","href":"https://evil.example"}]]`
 	if raw, _ := json.Marshal(got); string(raw) != want {
 		t.Fatal(string(raw))
 	}
