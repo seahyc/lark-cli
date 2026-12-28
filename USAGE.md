@@ -767,7 +767,7 @@ Output:
 ./lark draft withdraw d-xxx
 ```
 
-The owner can also select a passage, or mark an area of a picture, and comment on it; all comments arrive in one message.
+The owner can also select a passage, or mark an area of a picture, and comment on it. Enter saves a comment on the page, also one about the whole message, and nothing is sent until the owner shares them. All comments arrive in one message; one about text that a newer version does not have says "(in the earlier version)".
 
 A question for the owner goes on the same page. He picks a choice, writes his own answer, or asks for more:
 

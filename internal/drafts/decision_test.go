@@ -234,7 +234,7 @@ func TestCommentsReachTheThreadWithWhatTheyAreAbout(t *testing.T) {
 	send := func(notes ...Note) int {
 		return w.post("/api/feedback", map[string]any{"id": d.ID, "rev": d.Rev, "text": "Shorter please.", "notes": notes}, nil)
 	}
-	for _, bad := range []Note{{Quote: "Thursday"}, {Comment: "about nothing"}, {Image: "zzz", Comment: "x"}} {
+	for _, bad := range []Note{{Quote: "Thursday"}, {Quote: "x", Comment: " "}, {Image: "zzz", Comment: "x"}} {
 		if code := send(bad); code != 400 {
 			t.Fatalf("%+v got %d", bad, code)
 		}

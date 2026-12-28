@@ -6,12 +6,13 @@ import (
 	"unicode/utf8"
 )
 
-// Note is the owner's comment on one passage, or on a part of a picture.
+// Note is the owner's comment on one passage, on a part of a picture, or on the whole.
 type Note struct {
 	Quote   string `json:"quote,omitempty"`
 	Image   string `json:"image,omitempty"` // SHA-256
 	Area    *Area  `json:"area,omitempty"`
 	Comment string `json:"comment"`
+	Earlier bool   `json:"earlier,omitempty"` // about a version that has been replaced
 }
 
 // Area is a part of a picture, in its own pixels.
@@ -41,6 +42,9 @@ func (d *Draft) annotated(text string, notes []Note) (string, error) {
 					about = fmt.Sprintf("picture %d, %s", i+1, image.Name)
 				}
 			}
+			if about == "" && n.Earlier {
+				about = "a picture of the earlier version"
+			}
 			if about == "" {
 				return "", problem(400, "That picture is not in this message any more.")
 			}
@@ -49,8 +53,12 @@ func (d *Draft) annotated(text string, notes []Note) (string, error) {
 			}
 		case quote != "":
 			about = "“" + quote + "”"
+			if n.Earlier {
+				about += " (in the earlier version)"
+			}
 		default:
-			return "", problem(400, "A comment is about nothing.")
+			out = append(out, comment)
+			continue
 		}
 		out = append(out, "On "+about+":\n"+comment)
 	}
