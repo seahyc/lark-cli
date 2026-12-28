@@ -579,7 +579,7 @@ async function approve(d, button, at) {
     button.textContent = at ? "Scheduling…" : "Sending…";
     let sent;
     try { sent = await call("/api/approve/finish", { ticket: asking.ticket, credential }); } finally { stays(d); await refresh(true); }
-    if (sent.warning) say(sent.warning); else if (!at && sent.state !== "sent") say(`Approved. ${d.app} has not confirmed it yet; it stays under Working.`, true); else say(at ? `Goes to ${d.to.name} ${when(at).replace(/^(?=\d)/, "at ")}.` : `Sent to ${d.to.name}.`, true);
+    if (sent.warning) say(sent.warning); else if (!at && sent.state !== "sent") say(`Approved. ${d.app} has not confirmed it yet; it stays under Working.`, true); else if (at) say(`Goes to ${d.to.name} ${when(at).replace(/^(?=\d)/, "at ")}.`, true); // else the message itself says so
   });
 }
 // The passkey is asked for as soon as he picks a time, for this text at that time.
@@ -663,10 +663,9 @@ function answering(d) {
       sent(d.id);
       stays(d);
       await refresh(true);
-      say("Answered. The thread is told.", true);
     });
   });
-  const ask = action("Ask the thread", (b) => during(b, "Asking…", () => back(d, words(), "Sent to the thread. The question comes back here.")));
+  const ask = action("Ask the thread", (b) => during(b, "Asking…", () => back(d, words())));
   const yes = make("span");
   answer.replaceChildren(yes);
   const b = box(d, { value: words(), label: "Note", hint: "", first: ask, second: answer, now: () => {
@@ -774,7 +773,7 @@ function dock(d) {
   if (d.decided) return make("div", { className: "dock" }, settled(d), of(d).length ? make("div", { className: "box" }, make("label", {}, "Never sent", make("em", { textContent: "This was settled before you shared these." })), pinned(d)) : "");
   if (d.question && d.group === "needs") return make("div", { className: "dock" }, answering(d));
   if (d.group === "scheduled") return scheduled(d);
-  const share = action("Share feedback", (b) => during(b, "Sharing…", () => back(d, typed.get(d.id) || "", "Feedback sent, a new version is coming.")));
+  const share = action("Share feedback", (b) => during(b, "Sharing…", () => back(d, typed.get(d.id) || "")));
   const go = d.group === "needs" ? action(coming(d) ? `Send ${when(d.send_at)}` : "Send message", (b) => approve(d, b, coming(d) ? d.send_at : "")) : d.group === "held" ? action("Take off hold", (b) => release(d, b)) : null;
   const more = d.group === "needs" ? action(arrow("m5 7 4 4 4-4"), () => later(d, go)) : null;
   if (more) more.title = more.ariaLabel = "Send later";
@@ -791,12 +790,11 @@ function dock(d) {
   return make("div", { className: "dock" }, why || "", d.group === "changing" ? settled(d) : "", settle(d), b.node);
 }
 // Feedback with its comments. What he wrote is kept until it has arrived.
-async function back(d, text, done) {
+async function back(d, text) {
   await call("/api/feedback", { id: d.id, rev: d.rev, text, notes: outgoing(d) });
   sent(d.id);
   stays(d);
   await refresh(true);
-  say(done, true);
 }
 const sent = (id) => { typed.delete(id); notes.delete(id); save(); };
 // All he wrote, on every draft: each thread gets its own in one message.
@@ -929,7 +927,7 @@ function sidebar() {
     return chip;
   }))] : [];
   const mine = written().length;
-  if (mine > 1) filter.push(make("div", { className: "all" }, action(`Share your feedback on ${mine} messages`, (b) => during(b, "Sharing…", shareAll))));
+  if (mine > 1) filter.push(make("div", { className: "shareall" }, action(`Share your feedback on ${mine} messages`, (b) => during(b, "Sharing…", shareAll))));
   $("side").replaceChildren(...filter, ...LISTS.map((l) => {
     const list = listed(l.key), many = l.key !== "settled" && new Set(list.map((d) => d.app)).size > 1;
     const rows = list.length ? list.flatMap((d, i) => [many && d.app !== list[i - 1]?.app ? make("h3", { textContent: d.app }) : "", row(d)]).filter(Boolean) : [make("p", { className: "none", textContent: l.empty })];
