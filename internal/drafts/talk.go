@@ -56,12 +56,24 @@ func (d *Draft) since(said []Said) (out []Said) {
 	return out
 }
 
+// talkOf is the conversation a message would join, as Lark has it now.
+func (s *Store) talkOf(p Payload) ([]Said, error) {
+	said, err := s.lark.Talk(p.ChatID, p.ParentID)
+	said = slices.Clone(said)
+	for i := range said {
+		if said[i].From == "" {
+			said[i].From = s.cfg.SenderName
+		}
+	}
+	return said, err
+}
+
 // listen reads the conversation around a draft again if that was not done within
 // maxAge. When Lark does not answer in time, what was known stands.
 func (s *Store) listen(id string, maxAge time.Duration) []Said {
 	s.mu.Lock()
 	d, have := s.data.Drafts[id], s.talks[id]
-	if d == nil || !d.pending() || d.Payload.ChatID == "" {
+	if d == nil || !d.open() || d.Payload.ChatID == "" {
 		s.mu.Unlock()
 		return nil
 	}
@@ -69,12 +81,12 @@ func (s *Store) listen(id string, maxAge time.Duration) []Said {
 		s.mu.Unlock()
 		return have.said
 	}
-	chat, parent := d.Payload.ChatID, d.Payload.ParentID
+	payload := d.Payload
 	s.mu.Unlock()
 
 	done := make(chan []Said, 1)
 	go func() {
-		said, err := s.lark.Talk(chat, parent)
+		said, err := s.talkOf(payload)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		old := s.talks[id]
@@ -88,11 +100,6 @@ func (s *Store) listen(id string, maxAge time.Duration) []Said {
 				s.touch()
 			}
 		} else {
-			for i := range said {
-				if said[i].From == "" {
-					said[i].From = s.cfg.SenderName
-				}
-			}
 			s.talks[id] = &talk{said: said, at: s.now()}
 			if old == nil || old.failed || !reflect.DeepEqual(old.said, said) {
 				s.touch()
@@ -122,17 +129,24 @@ func last(said []Said) string {
 func (s *Store) Listen() {
 	s.mu.Lock()
 	ids := []string{}
-	for _, d := range s.in(Waiting, Held, Changes) {
+	for _, d := range s.in(Waiting, Held, Changes, Scheduled) {
 		ids = append(ids, d.ID)
 	}
 	for id := range s.talks {
-		if d := s.data.Drafts[id]; d == nil || !d.pending() {
+		if d := s.data.Drafts[id]; d == nil || !d.open() {
 			delete(s.talks, id)
 		}
 	}
 	s.mu.Unlock()
 	for _, id := range ids {
-		s.listen(id, talkEvery)
+		said := s.listen(id, talkEvery)
+		s.mu.Lock()
+		if d := s.data.Drafts[id]; d != nil && d.State == Scheduled {
+			if _, err := s.wroteFirst(d, said); err != nil {
+				log.Printf("error: %v", err)
+			}
+		}
+		s.mu.Unlock()
 	}
 }
 
@@ -143,7 +157,14 @@ func (s *Store) Overtaken(id, seen string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d := s.data.Drafts[id]
-	if d == nil || !d.close() {
+	if d == nil {
+		return nil
+	}
+	return d.overtaken(said, seen)
+}
+
+func (d *Draft) overtaken(said []Said, seen string) error {
+	if !d.close() {
 		return nil
 	}
 	after := d.since(said)

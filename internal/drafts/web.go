@@ -33,6 +33,8 @@ type approvalTicket struct {
 	id        string
 	rev       int
 	hash, own string
+	at        time.Time // to send it; zero for now
+	newest    time.Time // of the conversation, for one that goes out later
 	expires   time.Time
 }
 
@@ -131,6 +133,7 @@ func (p *Page) Handler() http.Handler {
 	}) (any, error) {
 		return ok, p.store.Hold(q.ID, q.Rev, q.Hold)
 	})
+	handle(p, mux, "POST /api/cancel", func(q Pick) (any, error) { return ok, p.store.Cancel(q.ID, q.Rev) })
 	handle(p, mux, "POST /api/feedback", func(q struct {
 		Pick
 		Text  string `json:"text"`
@@ -312,9 +315,10 @@ func (p *Page) signIn(w http.ResponseWriter, r *http.Request) {
 
 type approval struct {
 	Pick
-	Hash string `json:"hash"`
-	Own  string `json:"own"`
-	Seen string `json:"seen"` // the last message of the conversation on the page
+	Hash string    `json:"hash"`
+	Own  string    `json:"own"`
+	Seen string    `json:"seen"` // the last message of the conversation on the page
+	At   time.Time `json:"send_at,omitzero"`
 }
 
 func (p *Page) beginApproval(w http.ResponseWriter, r *http.Request) {
@@ -326,14 +330,24 @@ func (p *Page) beginApproval(w http.ResponseWriter, r *http.Request) {
 		answer(w, nil, err)
 		return
 	}
-	if err := p.store.Overtaken(q.ID, q.Seen); err != nil {
+	var newest time.Time
+	err, when := p.store.checkAt(q.At), "now"
+	switch {
+	case err != nil:
+	case q.At.IsZero():
+		err = p.store.Overtaken(q.ID, q.Seen)
+	default:
+		when = q.At.UTC().Format(time.RFC3339Nano)
+		newest, err = p.store.Baseline(q.ID, q.Seen)
+	}
+	if err != nil {
 		answer(w, nil, err)
 		return
 	}
 	// The passkey signs a digest of exactly what is approved.
-	statement, _ := json.Marshal(map[string]any{"approve": q.ID, "rev": q.Rev, "message_sha256": q.Hash, "replies": q.Own, "nonce": rand.Text()})
+	statement, _ := json.Marshal(map[string]any{"approve": q.ID, "rev": q.Rev, "message_sha256": q.Hash, "replies": q.Own, "send_at": when, "nonce": rand.Text()})
 	digest := sha256.Sum256(statement)
-	p.ask(w, p.approvals, approvalTicket{challenge: digest[:], statement: string(statement), id: q.ID, rev: q.Rev, hash: q.Hash, own: q.Own})
+	p.ask(w, p.approvals, approvalTicket{challenge: digest[:], statement: string(statement), id: q.ID, rev: q.Rev, hash: q.Hash, own: q.Own, at: q.At, newest: newest})
 }
 
 func (p *Page) finishApproval(q signed) (any, error) {
@@ -341,7 +355,15 @@ func (p *Page) finishApproval(q signed) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	d, err := p.store.Send(t.id, t.rev, t.hash, t.own, Proof{Statement: t.statement, Assertion: q.Credential, At: p.store.now()})
+	proof := Proof{Statement: t.statement, Assertion: q.Credential, At: p.store.now()}
+	if !t.at.IsZero() {
+		d, err := p.store.Schedule(t.id, t.rev, t.hash, t.own, t.at, t.newest, proof)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"state": d.State, "warning": ""}, nil
+	}
+	d, err := p.store.Send(t.id, t.rev, t.hash, t.own, proof)
 	if err != nil {
 		return nil, err
 	}
@@ -452,12 +474,15 @@ type view struct {
 	App      string        `json:"app"`
 	Kind     string        `json:"kind"`
 	Until    string        `json:"until,omitempty"`
-	Replies  string        `json:"replies"`          // who answers them; "" for the bot
-	Said     []Said        `json:"said,omitempty"`   // the conversation it joins
-	Unread   bool          `json:"unread,omitempty"` // Lark could not be asked just now
-	Parent   string        `json:"parent,omitempty"` // the message it answers
-	Newer    int           `json:"newer,omitempty"`  // how many of those came after it was written
-	Stale    string        `json:"stale,omitempty"`  // why it may no longer fit
+	SendAt   time.Time     `json:"send_at,omitzero"`
+	Stopped  string        `json:"stopped,omitempty"`
+	Later    bool          `json:"scheduled,omitempty"` // approved for SendAt; before that SendAt is a proposal
+	Replies  string        `json:"replies"`             // who answers them; "" for the bot
+	Said     []Said        `json:"said,omitempty"`      // the conversation it joins
+	Unread   bool          `json:"unread,omitempty"`    // Lark could not be asked just now
+	Parent   string        `json:"parent,omitempty"`    // the message it answers
+	Newer    int           `json:"newer,omitempty"`     // how many of those came after it was written
+	Stale    string        `json:"stale,omitempty"`     // why it may no longer fit
 	Question *Question     `json:"question,omitempty"`
 	Answer   *Answer       `json:"answer,omitempty"`
 	Vault    *VaultRequest `json:"vault,omitempty"`
@@ -506,11 +531,12 @@ func (p *Page) view(d *Draft, around *talk) view {
 		Lines: lines(d.Payload, d.Names), Text: d.Readable(), Images: d.Images, Sender: p.cfg.SenderName, Threads: d.Origins,
 		Expires: d.Expires, Warnings: d.Warnings, Edited: d.Edited, Merged: len(d.Sources) > 0,
 		Changes: d.State == Changes, Held: d.State == Held, Feedback: d.Feedback, Before: d.Before, Changed: d.Changed,
-		Due: d.Due, Updated: d.Updated, Decided: d.Decided, Note: d.Note, App: "Lark", Kind: d.kind(), Until: d.Until}
+		Due: d.Due, Updated: d.Updated, Decided: d.Decided, Note: d.Note, App: "Lark", Kind: d.kind(), Until: d.Until,
+		SendAt: d.SendAt, Stopped: d.Stopped, Later: d.State == Scheduled}
 	if d.Question != nil {
 		v.App, v.Kind, v.Question, v.Answer = "Decisions", "", d.Question, d.Answer
 	}
-	if d.pending() && d.Question == nil {
+	if d.open() && d.Question == nil {
 		if around != nil {
 			v.Said, v.Unread = around.said, around.failed
 		}
@@ -518,6 +544,7 @@ func (p *Page) view(d *Draft, around *talk) view {
 		after := d.since(v.Said)
 		v.Newer = len(after)
 		switch old := p.store.now().Sub(d.Updated); {
+		case d.State == Scheduled: // it stops by itself
 		case len(after) > 0 && d.close():
 			v.Stale = after[len(after)-1].From + " wrote there after this was written"
 		case old > oldAfter:
@@ -529,6 +556,8 @@ func (p *Page) view(d *Draft, around *talk) view {
 	}
 	if d.pending() && d.Question == nil {
 		v.Replies = d.replier()
+	} else if d.State == Scheduled {
+		v.Replies = d.Own
 	}
 	if !d.To.New && d.Question == nil {
 		v.Chat = "https://applink.larksuite.com/client/chat/open?openChatId=" + url.QueryEscape(d.To.ID)
@@ -565,7 +594,7 @@ func (p *Page) list(item string) any {
 		if d.ID != item {
 			out["instead"] = d.ID
 		}
-		if !d.pending() && !slices.ContainsFunc(past, func(v view) bool { return v.ID == d.ID }) {
+		if !d.open() && !slices.ContainsFunc(past, func(v view) bool { return v.ID == d.ID }) {
 			out["decided"] = append(past, p.view(d, nil))
 		}
 	}

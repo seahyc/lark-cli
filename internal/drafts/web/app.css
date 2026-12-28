@@ -69,6 +69,7 @@ kbd { font: inherit; font-size: 12px; opacity: .5; }
 .item.needs::before { background: var(--wait); }
 .item.changing::before { background: var(--work); }
 .item.held::before { box-shadow: inset 0 0 0 1.5px var(--faint); }
+.item.scheduled::before { background: var(--good); }
 .item.sent strong, .item.closed strong { color: var(--soft); font-weight: 500; }
 .help { margin: 22px 1px 0; }
 
@@ -195,6 +196,20 @@ textarea::placeholder { color: var(--faint); opacity: 1; }
 .does { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 6px 8px 8px; }
 .does button { min-height: 38px; min-width: 0; padding: 0 16px; font-size: 15px; }
 .does .quiet { flex: none; }
+.does button { white-space: nowrap; }
+.does:has(> .more) .more { flex: none; min-width: 0; width: 34px; margin-left: -5px; padding: 0; border-radius: 3px 9px 9px 3px; }
+.does button:has(+ .more) { border-radius: 9px 3px 3px 9px; }
+.more svg { width: 18px; }
+.set { padding: 6px 8px; }
+.later { width: min(360px, calc(100vw - 24px)); padding: 16px 10px 10px; }
+.later h2 { margin: 0 12px 8px; font-size: 16px; font-weight: 640; }
+.later > button:not(.quiet) { display: flex; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; align-items: center; padding: 0 12px; border-radius: 9px; font-size: 15px; }
+.later > button:not(.quiet):hover { background: var(--hover); }
+.later time { color: var(--soft); font-variant-numeric: tabular-nums; }
+.later form { display: flex; gap: 6px; margin: 6px 0 0; padding: 10px 4px 0 12px; border-top: 1px solid var(--line); }
+.later input { flex: 1; min-width: 0; min-height: 40px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 8px; background: var(--paper); color: var(--ink); font: inherit; font-size: 16px; }
+.later p { margin: 10px 12px 6px; color: var(--soft); font-size: 13px; line-height: 1.45; }
+.later > .quiet { margin-left: auto; display: flex; }
 
 .blank { margin: auto; padding: 0 24px 8vh; text-align: center; color: var(--soft); }
 .blank h1 { color: var(--ink); font-size: 18px; font-weight: 620; }
@@ -250,6 +265,10 @@ dialog::backdrop { background: #0007; }
   .quiet { min-height: 40px; }
   .does button { min-height: 44px; }
   .dock .does button { flex: 1; justify-content: center; }
+  .dock .does .more { flex: none; width: 44px; }
+  .dock .does:has(.more) button { flex: 1 1 auto; padding: 0 10px; }
+  .dock .does .more.more { flex: none; padding: 0; }
+  .dock .set button { padding: 0 8px; }
   .answers .does { flex-direction: column-reverse; align-items: stretch; }
   .answers .does button { flex: none; }
   .sides { grid-template-columns: 1fr; gap: 14px; }

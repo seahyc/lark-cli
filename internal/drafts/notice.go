@@ -217,7 +217,11 @@ func (s *Store) noticeCard(n *notice, replaced bool) string {
 			if !d.Due.IsZero() {
 				due = " (by " + clock(d.Due, s.now()) + ")"
 			}
-			text += fmt.Sprintf("\n- **%s**: %s%s [Open](%s/#%s)", cardText(d.whom(s.cfg.OwnerName)), cardText(words(d.Why, 12)), due, s.cfg.Origin, d.ID)
+			why := cardText(words(d.Why, 12))
+			if d.Stopped != "" {
+				why = cardText(d.Stopped)
+			}
+			text += fmt.Sprintf("\n- **%s**: %s%s [Open](%s/#%s)", cardText(d.whom(s.cfg.OwnerName)), why, due, s.cfg.Origin, d.ID)
 		}
 		if more := len(waiting) - noticeMost; more > 0 {
 			text += fmt.Sprintf("\n- [+%d more](%s/)", more, s.cfg.Origin)
@@ -265,6 +269,9 @@ func clock(at, now time.Time) string {
 
 // outcome says in a few words what became of a draft that does not wait for the owner.
 func (d *Draft) outcome(now time.Time) string {
+	if d.State == Scheduled {
+		return "sends " + clock(d.SendAt, now)
+	}
 	at := d.Decided
 	if at.IsZero() {
 		at = d.Updated

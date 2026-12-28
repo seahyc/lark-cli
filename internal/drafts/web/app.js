@@ -118,6 +118,16 @@ const clock = (iso) => {
   const d = new Date(iso), today = new Date().toDateString() === d.toDateString();
   return d.toLocaleString([], today ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" });
 };
+// When a message goes out: always Singapore time, whatever this device is set to.
+const SGT = 8 * 3600e3, DAY = 86400e3;
+const there = (at) => new Date(new Date(at).getTime() + SGT); // its UTC parts read as Singapore's
+const midnight = (days) => Math.floor((Date.now() + SGT) / DAY + days) * DAY - SGT;
+function when(at) {
+  const d = there(at), days = Math.round((new Date(at) - midnight(0)) / DAY - 0.5), time = `${d.getUTCHours()}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+  const day = days === 0 ? "" : days === 1 ? "tomorrow " : d.toLocaleDateString("en-GB", { timeZone: "UTC", weekday: "short", ...(days > 6 || days < 0 ? { day: "numeric", month: "short" } : {}) }) + " ";
+  return day + time + (new Date().getTimezoneOffset() === -480 ? "" : " Singapore time");
+}
+const coming = (d) => !!d.send_at && new Date(d.send_at) > Date.now() + 30000;
 function age(iso) {
   const m = Math.max(0, Math.round((Date.now() - new Date(iso)) / 60000));
   return m < 1 ? "now" : m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`;
@@ -388,15 +398,37 @@ function ownership(d) {
   return make("label", { className: "own" }, "Replies are answered by", pick);
 }
 
-async function approve(d, button) {
+async function approve(d, button, at) {
   await during(button, "Waiting for passkey…", async () => {
-    const asking = await call("/api/approve/begin", { id: d.id, rev: d.rev, hash: d.hash, own: d.replies || "", seen: d.said?.at(-1)?.id || "" });
+    const asking = await call("/api/approve/begin", { id: d.id, rev: d.rev, hash: d.hash, own: d.replies || "", seen: d.said?.at(-1)?.id || "", ...(at ? { send_at: at } : {}) });
     const credential = await passkey(asking.options);
-    button.textContent = "Sending…";
+    button.textContent = at ? "Scheduling…" : "Sending…";
     let sent;
     try { sent = await call("/api/approve/finish", { ticket: asking.ticket, credential }); } finally { next(d); await refresh(true); }
-    if (sent.warning) say(sent.warning); else say(`Sent to ${d.to.name}.`, true);
+    if (sent.warning) say(sent.warning); else say(at ? `Goes to ${d.to.name} ${when(at).replace(/^(?=\d)/, "at ")}.` : `Sent to ${d.to.name}.`, true);
   });
+}
+// The passkey is asked for as soon as he picks a time, for this text at that time.
+function later(d, button) {
+  const go = (at) => { box.close(); approve(d, button, at && new Date(at).toISOString()); };
+  const at = (days, hour) => midnight(days) + hour * 3600e3, day = there(Date.now()).getUTCDay();
+  const working = day === 5 ? 3 : day === 6 ? 2 : 1, hour = Math.ceil((Date.now() + 3600e3) / 60e3) * 60e3;
+  const times = [["In 1 hour", hour], Date.now() < at(0, 17.75) && ["This evening", at(0, 18)], ["Tomorrow", at(1, 9)], working > 1 && ["Next working day", at(working, 9)]].filter(Boolean);
+  if (coming(d) && !d.scheduled) {
+    const same = times.findIndex(([, t]) => t === new Date(d.send_at).getTime());
+    if (same >= 0) times.splice(same, 1);
+    times.unshift(["As the thread proposes", d.send_at]);
+  }
+  const rows = times.map(([label, t]) => { const b = make("button", { type: "button" }, label, make("time", { textContent: label === "Tomorrow" ? when(t).replace("tomorrow ", "") : when(t) })); b.onclick = () => go(t); return b; });
+  if (!d.scheduled && coming(d)) { const b = make("button", { type: "button" }, "Now"); b.onclick = () => go(); rows.unshift(b); }
+  const local = (t) => there(t).toISOString().slice(0, 16);
+  const own = make("input", { type: "datetime-local", value: local(coming(d) ? d.send_at : at(1, 9)), min: local(Date.now()), max: local(Date.now() + 30 * DAY), ariaLabel: "Another time, Singapore time" });
+  const set = make("button", { type: "submit", className: "quiet", textContent: "Send then" }), close = make("button", { type: "button", className: "quiet", textContent: "Close" });
+  const form = make("form", {}, own, set);
+  form.onsubmit = (e) => { e.preventDefault(); if (own.value) go(own.value + "+08:00"); };
+  const box = make("dialog", { className: "later" }, make("h2", { textContent: d.scheduled ? "Change time" : "Send later" }), ...rows, form,
+    make("p", { textContent: "Singapore time. If anyone writes in the conversation before then, it stops and asks you again." }), close);
+  dialog(box, close);
 }
 
 // ---- a question: everything it takes to decide, then the choices ----
@@ -499,13 +531,13 @@ function message(d) {
   else if (d.reply) node.append(make("section", { className: "said" }, make("div", {}, make("p", { className: "by" }, make("strong", { textContent: d.reply.from })), make("p", { textContent: d.reply.text }))));
   if (d.unread) node.append(make("p", { className: "unread", textContent: "Lark can’t be read just now, so newer messages may be missing here." }));
 
-  const state = { needs: () => (d.parent || d.reply ? "not sent yet" : "new message, not a reply"), changing: () => "being rewritten, not sent", held: () => "on hold, not sent",
+  const state = { needs: () => (d.parent || d.reply ? "not sent yet" : "new message, not a reply"), changing: () => "being rewritten, not sent", held: () => "on hold, not sent", scheduled: () => `goes out ${when(d.send_at).replace(/^(?=\d)/, "at ")}`,
     sent: () => `sent ${clock(d.decided)}`, closed: () => (d.state === "unsure" ? "unclear if sent" : (ended[d.state] || d.state).toLowerCase() + ", not sent") }[d.group]();
   node.append(make("p", { className: "by" }, make("strong", { textContent: d.sender }), `, ${state}`));
   node.append(make("div", { className: "bubble" }, ...d.lines.map((line) => make("p", {}, ...line.map((s) => segment(s.image ? { ...s, name: d.images?.find((i) => i.sha256 === s.image)?.name || "Picture" } : s))))));
 
   const about = make("div", { className: "about" }), note = (text, className = "") => about.append(make("p", { className }, ...[text].flat()));
-  if (d.stale) note(d.stale + ". Check that the message still fits.", "wait");
+  if (d.stale && !d.stopped) note(d.stale + ". Check that the message still fits.", "wait");
   for (const w of d.warnings || []) note(w, "bad");
   if (d.group === "changing") {
     const last = d.feedback.at(-1);
@@ -535,11 +567,19 @@ function message(d) {
 function reason(d) {
   if (d.question || d.vault) return "";
   const change = fresh(d) ? changes(d) : null, node = make("p", { className: "reason" });
+  if (d.stopped) node.append(make("strong", { className: "wait", textContent: d.stopped + " " }));
   if (d.group === "needs" && d.due) node.append(make("strong", { className: "wait", textContent: `Needed by ${clock(d.due)}. ` }));
   if (change) node.append(make("strong", { textContent: "New version: " }), d.changed || change.line, d.feedback?.length ? `. You asked: “${d.feedback.at(-1).text}”` : "");
   else node.append(d.why);
   node.append(" ", make("span", { className: "from" }, "From ", ...d.threads.flatMap((t, i) => [i ? ", " : "", threadLink(t)])));
   return node;
+}
+
+// Approved for later: nothing to do, unless he changes his mind.
+function scheduled(d) {
+  return make("div", { className: "dock" }, make("p", { className: "until" }, make("strong", { textContent: `Sends ${when(d.send_at)}. ` }), "If anyone writes there first, it stops and asks you again."),
+    make("div", { className: "box does set" }, action("Cancel", (b) => during(b, "Cancelling…", async () => { await call("/api/cancel", { id: d.id, rev: d.rev }); await refresh(true); say("Cancelled. It is back in Pending.", true); })),
+      action("Change time", (b) => later(d, b)), action("Send now", (b) => approve(d, b))));
 }
 
 // What he can do about it: send the message, or say what is wrong with it. While
@@ -549,15 +589,19 @@ function dock(d) {
   if (d.vault) return d.group === "needs" && /^https:/.test(d.vault.link || "") ? make("div", { className: "dock" }, make("a", { className: "primary wide", href: d.vault.link, target: "_blank", rel: "noreferrer" }, "Open in agent-vault", cap(chord("go")))) : "";
   if (d.decided) return "";
   if (d.question && d.group === "needs") return make("div", { className: "dock" }, answering(d));
+  if (d.group === "scheduled") return scheduled(d);
   const share = action("Share feedback", (b) => during(b, "Sharing…", () => back(d, typed.get(d.id) || "", "Feedback sent, a new version is coming.")));
-  const go = d.group === "needs" ? action("Send message", (b) => approve(d, b)) : d.group === "held" ? action("Take off hold", (b) => release(d, b)) : null;
+  const go = d.group === "needs" ? action(coming(d) ? `Send ${when(d.send_at)}` : "Send message", (b) => approve(d, b, coming(d) ? d.send_at : "")) : d.group === "held" ? action("Take off hold", (b) => release(d, b)) : null;
+  const more = d.group === "needs" ? action(arrow("m5 7 4 4 4-4"), () => later(d, go)) : null;
+  if (more) more.title = more.ariaLabel = "Send later";
   const b = box(d, { value: typed.get(d.id) || "", label: "Feedback", hint: d.group === "changing" ? "Add to your feedback" : "What should change, or “drop it”", first: share, second: go, now: () => {
     const has = said(d);
+    if (more) { more.disabled = has; more.className = has ? "quiet more" : "primary more"; }
     share.disabled = !has;
     if (go) { go.disabled = has; go.title = has ? "Share or clear your feedback first" : ""; }
     return has || !go ? share : go;
   } });
-  if (d.group === "needs") b.node.querySelector(".does").prepend(ownership(d));
+  if (d.group === "needs") { b.node.querySelector(".does").prepend(ownership(d)); go.after(more); }
   const why = d.group === "held" && make("p", { className: "until" }, d.until ? make("strong", { textContent: d.question ? "On hold until " : "Can’t be sent until " }) : "", d.until ? d.until + ". New versions stay on hold too." : "You put this aside.");
   return make("div", { className: "dock" }, why || "", b.node);
 }
@@ -657,8 +701,8 @@ function step(by) {
 }
 
 function row(d) {
-  const line = d.vault ? d.group === "needs" ? d.why || "Vault access" : vaultState[d.state] || d.state : { needs: () => (fresh(d) ? "New version. " : d.stale ? "Check again. " : "") + d.why,
-    changing: () => (d.feedback.at(-1)?.taken ? "Writing a new version" : "Waiting for the thread"), held: () => (d.until ? "On hold until " + d.until : "On hold"),
+  const line = d.vault ? d.group === "needs" ? d.why || "Vault access" : vaultState[d.state] || d.state : { needs: () => d.stopped || (fresh(d) ? "New version. " : d.stale ? "Check again. " : "") + d.why,
+    scheduled: () => `Sends ${when(d.send_at)}`, changing: () => (d.feedback.at(-1)?.taken ? "Writing a new version" : "Waiting for the thread"), held: () => (d.until ? "On hold until " + d.until : "On hold"),
     sent: () => d.why, closed: () => (d.answer?.label ? "Answered: " + d.answer.label : ended[d.state] || d.state) }[d.group]();
   const due = d.group === "needs" && d.due;
   const node = make("button", { type: "button", className: `item ${d.group}${d.question ? " asks" : ""}` }, make("strong", { textContent: d.to.name }),
@@ -834,7 +878,7 @@ function take(answer, force) {
   shown = now;
   const before = find(chosen);
   items = new Map(LISTS.map((l) => [l.key, []]));
-  for (const d of answer.drafts) { d.group = d.vault ? (d.state === "waiting" ? "needs" : "changing") : d.changes ? "changing" : d.held ? "held" : "needs"; items.get(d.group === "needs" ? "pending" : "working").push(d); }
+  for (const d of answer.drafts) { d.group = d.vault ? (d.state === "waiting" ? "needs" : "changing") : d.scheduled ? "scheduled" : d.changes ? "changing" : d.held ? "held" : "needs"; items.get(d.group === "needs" ? "pending" : "working").push(d); }
   for (const d of answer.decided) { d.group = d.state === "sent" ? "sent" : "closed"; items.get("settled").push(d); }
   for (const k of OPEN) items.set(k, arrange(items.get(k)));
   if (app && !answer.drafts.some((d) => d.app === app)) app = "";

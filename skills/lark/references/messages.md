@@ -40,6 +40,7 @@ lark draft add --to oc_12345 --parent-id om_abcdef --why "..." --text - < reply.
 lark draft add --to ou_abc --image a.png --image b.png --why "..." --text "...{{image}}..."   # private group with one person
 lark draft show d-abc                                         # state, feedback, message id
 lark draft replace d-abc --changed "Shorter" --text "..."     # new version, with one line on what is new
+lark draft add --to oc_12345 --send-at 09:00 --why "..." --text "..."   # proposes when it goes out
 lark draft hold d-abc --until "the fix is live"                # must not go out before that
 lark draft withdraw d-abc                                     # no longer needed
 ```
@@ -54,6 +55,10 @@ the owner's own chat with the bot. `--by 16:00` (or `--by "2026-01-31 16:00"`) m
 first. `--why` is the line the owner sees in the list: start with what the message does. `on hold` means it
 must wait: leave it; only the owner takes it off hold. The page shows the conversation around the draft and stops an
 approval when someone wrote there since, so write a new version if a reply changes what the message should say. Give the owner the draft's `page` link instead of pasting the text.
+`--send-at 09:00` (or `"2026-01-31 09:00"`) proposes a time, for example the start of their working day; the owner approves text
+and time together, or picks another time. Then the state is `scheduled`: it goes out by itself, and only its text may still
+change, which needs a new approval. If anyone writes in that conversation first, the owner and Chris included, or it would
+be more than 30 minutes late, it is not sent and the owner is asked again (`stopped` says why).
 Feedback may hold comments on passages: each is `On “passage”:` or `On picture 1, name (the area …):`, then the comment.
 Answer all of them in the new version.
 

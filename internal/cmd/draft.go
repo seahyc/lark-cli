@@ -47,7 +47,7 @@ drafts.origin_command, a command that prints this session as JSON
 var draftTo, draftParent, draftText, draftWhy string
 var draftCard bool
 var draftImages []string
-var draftBy, draftChanged, draftUntil string
+var draftBy, draftChanged, draftUntil, draftSendAt string
 var draftAll bool
 
 // draftOrigin asks the configured command which session this is.
@@ -134,21 +134,23 @@ func draftMessage() string {
 	return text
 }
 
-// draftDue reads --by: a time today, or a date and time.
-func draftDue() time.Time {
-	if draftBy == "" {
+// draftTime reads --by and --send-at: a time today, or a date and time.
+func draftDue() time.Time { return draftTime("--by", draftBy) }
+
+func draftTime(flag, at string) time.Time {
+	if at == "" {
 		return time.Time{}
 	}
 	now := time.Now()
-	if t, err := time.ParseInLocation("2006-01-02 15:04", now.Format("2006-01-02 ")+draftBy, time.Local); err == nil {
+	if t, err := time.ParseInLocation("2006-01-02 15:04", now.Format("2006-01-02 ")+at, time.Local); err == nil {
 		return t
 	}
 	for _, layout := range []string{time.RFC3339, "2006-01-02 15:04", "2006-01-02T15:04"} {
-		if t, err := time.ParseInLocation(layout, draftBy, time.Local); err == nil {
+		if t, err := time.ParseInLocation(layout, at, time.Local); err == nil {
 			return t
 		}
 	}
-	output.Fatalf("DRAFT_ERROR", "--by takes 16:00 or 2026-01-31 16:00, not %q", draftBy)
+	output.Fatalf("DRAFT_ERROR", "%s takes 16:00 or 2026-01-31 16:00, not %q", flag, at)
 	return time.Time{}
 }
 
@@ -208,7 +210,7 @@ var draftAddCmd = &cobra.Command{
 		}
 		text, images := draftMessage(), uploadDraftImages()
 		draftFor(func(o drafts.Origin) (string, string, any) {
-			return "POST", "/agent/drafts", drafts.Request{Origin: o, To: draftTo, ParentID: draftParent, Text: text, Card: draftCard, Why: draftWhy, Images: images, Due: draftDue()}
+			return "POST", "/agent/drafts", drafts.Request{Origin: o, To: draftTo, ParentID: draftParent, Text: text, Card: draftCard, Why: draftWhy, Images: images, Due: draftDue(), SendAt: draftTime("--send-at", draftSendAt)}
 		})
 	},
 }
@@ -220,7 +222,7 @@ var draftReplaceCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		text, images := draftMessage(), uploadDraftImages()
 		draftFor(func(o drafts.Origin) (string, string, any) {
-			return "POST", "/agent/drafts/" + args[0] + "/replace", drafts.Request{Origin: o, Text: text, Why: draftWhy, Images: images, Due: draftDue(), Changed: draftChanged}
+			return "POST", "/agent/drafts/" + args[0] + "/replace", drafts.Request{Origin: o, Text: text, Why: draftWhy, Images: images, Due: draftDue(), SendAt: draftTime("--send-at", draftSendAt), Changed: draftChanged}
 		})
 	},
 }
@@ -788,6 +790,7 @@ func init() {
 		c.Flags().StringVar(&draftText, "text", "", "Message, as in `lark msg send`; - reads standard input (required)")
 		c.MarkFlagRequired("text")
 		c.Flags().StringVar(&draftBy, "by", "", "When it should be out, as 16:00 or 2026-01-31 16:00: the owner sees the earliest first. Only for a real deadline")
+		c.Flags().StringVar(&draftSendAt, "send-at", "", "When it should go out, as 09:00 or 2026-01-31 09:00: a proposal, which the owner approves together with the text or changes")
 		c.Flags().StringArrayVar(&draftImages, "image", nil, "Picture or MP4 video to include (repeatable): at each {{image}} in the text, or at the end. A replacement without it keeps the pictures")
 	}
 	draftAddCmd.Flags().StringVar(&draftWhy, "why", "", "Why it is sent, for the owner: one or two sentences (required)")
