@@ -47,7 +47,7 @@ const (
 
 // wsEndpointResp is the /callback/ws/endpoint response.
 type wsEndpointResp struct {
-	Code int `json:"code"`
+	Code int    `json:"code"`
 	Msg  string `json:"msg"`
 	Data *struct {
 		URL          string `json:"URL,omitempty"`

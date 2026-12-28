@@ -69,6 +69,9 @@ A machine that writes drafts needs three settings (`lark config set`):
 - `drafts.url`: the service's agent address, such as `http://127.0.0.1:18741`. Reach it through a tunnel; it has no TLS.
 - `drafts.token_file`: a file with this machine's token.
 - `drafts.origin_command`: a command that prints the session writing the draft: `{"id", "title", "url"}`.
+- `drafts.said_command` (optional, for `lark draft answer`): reads `{"quote", "message", "session"}` on stdin and prints
+  the message with those words: `{"message_id", "author", "at", "url"}`. `author` must be `user` only when the tool's own
+  record says the owner typed it.
 
 The service reads a JSON configuration that only its administrator should be able to write:
 
@@ -730,6 +733,20 @@ Output:
 ./lark draft hold d-xxx --until "the fix is live"   # new versions stay on hold too; only the owner takes it off
 ./lark draft withdraw d-xxx
 ```
+
+A question for the owner goes on the same page. He picks a choice, writes his own answer, or asks for more:
+
+```bash
+./lark draft ask --title "Rotate the reporting key tonight?" --context "…" --risks "…" --effects "…" --trade-offs "…" \
+  --choice "Tonight: 22:00, about ten minutes" --choice "Monday: 10:00, with the team" --recommend 1 --because "…"
+./lark draft ask --replaces d-xxx --changed "Costs added" …   # a new version
+./lark draft answer d-xxx --choice 1 --quote "yes, do it tonight"   # he answered in the conversation instead
+```
+
+An answer settles one question, as it stood when he answered, and only once. `lark draft show` has the record: the
+choice, his words, when, and whether he answered on the page or in a message (with its id, link and who recorded it).
+The machine that records a spoken answer looks up who wrote the message; the service trusts that machine for it. An
+answer never approves a message or a vault request. Questions wait 30 days.
 
 `--to` is a group the bot is in, a person's open id for the private group of the owner, them and the bot (made on
 approval if there is none), or `me` for the owner's own chat with the bot. `--image` (repeatable, up to 9) puts a picture

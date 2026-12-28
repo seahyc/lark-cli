@@ -31,7 +31,7 @@ import (
 
 var draftCmd = &cobra.Command{
 	Use:   "draft",
-	Short: "Messages that wait for their owner's approval",
+	Short: "Messages and questions that wait for their owner",
 	Long: `Write a message as the bot and leave it for the owner to approve on a web page.
 
 The owner sees the chat, its members, the exact message and why it is sent. He
@@ -41,7 +41,7 @@ outcome. No command here can approve a draft.
 
 Settings (lark config set): drafts.url, drafts.token_file and
 drafts.origin_command, a command that prints this session as JSON
-{"id", "title", "url"}. See "Message drafts" in USAGE.md.`,
+{"id", "title", "url"}. To record answers also drafts.said_command. See "Message drafts" in USAGE.md.`,
 }
 
 var draftTo, draftParent, draftText, draftWhy string
@@ -599,7 +599,105 @@ func (l larkMessenger) Change(messageID, content string) error {
 	return resp.Err()
 }
 
+var draftTitle, draftContext, draftRisks, draftEffects, draftTradeOffs, draftBecause, draftReplaces, draftQuote, draftMessageID, draftThread string
+var draftChoices []string
+var draftRecommend, draftChoice int
+
+var draftAskCmd = &cobra.Command{
+	Use:   "ask",
+	Short: "Ask the owner to decide something",
+	Long: `Leave a question on the owner's page. He picks a choice or writes his own answer there, or tells a session.
+The session that asked hears the answer. It covers only the choice as it is written here.
+
+Each part takes markdown links, **bold** and "- " lists. Link the conversation, and the agent-vault request when the
+decision needs one: an answer here never opens the vault.`,
+	Example: `  lark draft ask --title "Rotate the reporting key tonight?" \
+    --context "The key was in a log for two days. [The conversation](https://…)" \
+    --risks "Reports stop if a job still uses the old key. Both keys work for an hour, so we can go back." \
+    --effects "The weekly report moves to 09:30 once." --trade-offs "Tonight is quiet; Monday has more people around." \
+    --choice "Tonight: 22:00, about ten minutes" --choice "Monday: 10:00, with the team" \
+    --recommend 1 --because "The key is exposed until then."`,
+	Args: cobra.NoArgs,
+	Run: func(cmd *cobra.Command, args []string) {
+		q := drafts.Question{Context: unescapeString(draftContext), Risks: unescapeString(draftRisks), Effects: unescapeString(draftEffects),
+			TradeOffs: unescapeString(draftTradeOffs), Recommend: draftRecommend, Because: unescapeString(draftBecause)}
+		for _, c := range draftChoices {
+			label, detail, _ := strings.Cut(c, ":")
+			q.Choices = append(q.Choices, drafts.Choice{Label: label, Detail: detail})
+		}
+		draftFor(func(o drafts.Origin) (string, string, any) {
+			return "POST", "/agent/questions", drafts.QuestionRequest{Origin: o, Title: draftTitle, Question: q, Due: draftDue(), Replaces: draftReplaces, Changed: draftChanged}
+		})
+	},
+}
+
+var draftAnswerCmd = &cobra.Command{
+	Use:   "answer <question id>",
+	Short: "Record an answer the owner typed to a session",
+	Long: `Record what the owner decided in a conversation, so that his page shows it settled. Quote his exact words.
+
+drafts.said_command finds the message with those words and says who wrote it. Only a message the owner typed himself,
+after this version of the question, settles it, and it settles this one question. Nobody can answer it again.`,
+	Example: `  lark draft answer d-xxx --choice 1 --quote "yes, do it tonight"
+  lark draft answer d-xxx --quote "neither, ask Ann first" --message <message id>`,
+	Args: cobra.ExactArgs(1),
+	Run: func(cmd *cobra.Command, args []string) {
+		draftFor(func(o drafts.Origin) (string, string, any) {
+			session := o.ID
+			if draftThread != "" {
+				prefix, _, _ := strings.Cut(o.ID, ":")
+				session = prefix + ":" + draftThread
+			}
+			said, err := draftSaid(draftQuote, draftMessageID, session)
+			if err != nil {
+				output.Fatal("DRAFT_ERROR", err)
+			}
+			said.Recorded = o
+			return "POST", "/agent/questions/" + args[0] + "/answer", map[string]any{"choice": draftChoice, "words": draftQuote, "said": said}
+		})
+	},
+}
+
+// draftSaid asks the configured command for the message with these words.
+func draftSaid(quote, message, session string) (said drafts.Spoken, err error) {
+	command := config.GetDrafts("said_command")
+	if command == "" {
+		return said, errors.New("drafts.said_command is not set (lark config set drafts.said_command …)")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	in, _ := json.Marshal(map[string]string{"quote": quote, "message": message, "session": session})
+	cmd := exec.CommandContext(ctx, "sh", "-c", command)
+	cmd.Stdin, cmd.Stderr = bytes.NewReader(in), os.Stderr
+	raw, err := cmd.Output()
+	if err != nil {
+		return said, errors.New("the owner's message was not found, so nothing was recorded")
+	}
+	if json.Unmarshal(raw, &said) != nil || said.MessageID == "" {
+		return said, errors.New("drafts.said_command did not name a message")
+	}
+	return said, nil
+}
+
 func init() {
+	for name, v := range map[string]*string{"title": &draftTitle, "context": &draftContext, "risks": &draftRisks, "effects": &draftEffects, "trade-offs": &draftTradeOffs, "because": &draftBecause} {
+		draftAskCmd.Flags().StringVar(v, name, "", map[string]string{"title": "The question in one line (required)", "context": "What happened and why it needs deciding now (required)",
+			"risks": "What can go wrong and how that is handled (required)", "effects": "Second-order effects: what else changes (required)",
+			"trade-offs": "What each way gives up (required)", "because": "Why you recommend that one (required)"}[name])
+		draftAskCmd.MarkFlagRequired(name)
+	}
+	draftAskCmd.Flags().StringArrayVar(&draftChoices, "choice", nil, `"Label: what happens then"; two to four times (required)`)
+	draftAskCmd.Flags().IntVar(&draftRecommend, "recommend", 0, "Number of the choice you recommend, from 1 (required)")
+	draftAskCmd.Flags().StringVar(&draftBy, "by", "", "When it must be decided, as 16:00 or 2026-01-31 16:00. Only for a real deadline")
+	draftAskCmd.Flags().StringVar(&draftReplaces, "replaces", "", "Id of the question this is a new version of")
+	draftAskCmd.Flags().StringVar(&draftChanged, "changed", "", "With --replaces: one line on what is new")
+	draftAskCmd.MarkFlagRequired("choice")
+	draftAskCmd.MarkFlagRequired("recommend")
+	draftAnswerCmd.Flags().IntVar(&draftChoice, "choice", 0, "Number of the choice his words pick; leave it out when his words are another answer")
+	draftAnswerCmd.Flags().StringVar(&draftQuote, "quote", "", "His exact words (required)")
+	draftAnswerCmd.Flags().StringVar(&draftMessageID, "message", "", "Id of his message, when it is not in this session")
+	draftAnswerCmd.Flags().StringVar(&draftThread, "thread", "", "Session he said it in, when it is not this one")
+	draftAnswerCmd.MarkFlagRequired("quote")
 	draftAddCmd.Flags().StringVar(&draftTo, "to", "", "Chat id (oc_…) of a group the bot is in; a person's open id (ou_…) for the private group of the owner, them and the bot, made on approval if there is none; or 'me' for the owner's own chat with the bot (required)")
 	draftAddCmd.Flags().StringVar(&draftParent, "parent-id", "", "Message to reply to, in its thread")
 	for _, c := range []*cobra.Command{draftAddCmd, draftReplaceCmd} {
@@ -621,5 +719,5 @@ func init() {
 	draftServeCmd.Flags().StringVar(&draftServeState, "state", "", "File that keeps the drafts (required)")
 	draftServeCmd.MarkFlagRequired("config")
 	draftServeCmd.MarkFlagRequired("state")
-	draftCmd.AddCommand(draftAddCmd, draftReplaceCmd, draftWithdrawCmd, draftHoldCmd, draftListCmd, draftShowCmd, draftServeCmd)
+	draftCmd.AddCommand(draftAskCmd, draftAnswerCmd, draftAddCmd, draftReplaceCmd, draftWithdrawCmd, draftHoldCmd, draftListCmd, draftShowCmd, draftServeCmd)
 }

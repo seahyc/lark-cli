@@ -17,10 +17,10 @@ import (
 )
 
 var docCmd = &cobra.Command{
-	Use:   "doc",
+	Use:     "doc",
 	Aliases: []string{"docs"},
-	Short: "Document commands",
-	Long:  "Query and retrieve Lark document content",
+	Short:   "Document commands",
+	Long:    "Query and retrieve Lark document content",
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
 		if as := cmd.Flags().Lookup("as"); as != nil && as.Value.String() == "bot" {
 			return // the bot has its own permissions; no user sign-in is needed

@@ -147,6 +147,9 @@ type Draft struct {
 	Note      string    `json:"note,omitempty"`
 	MessageID string    `json:"message_id,omitempty"`
 	RootID    string    `json:"root_id,omitempty"`
+
+	Question *Question `json:"question,omitempty"` // then there is no message; To.Name is its title
+	Answer   *Answer   `json:"answer,omitempty"`
 }
 
 // Event tells one origin what became of its draft.
@@ -164,6 +167,8 @@ type Event struct {
 	Text      string `json:"text"`             // the final text, mentions by name
 	Changed   bool   `json:"changed"`          // the owner edited or merged it
 	Merged    int    `json:"merged,omitempty"` // how many drafts went into it
+
+	Answer *Answer `json:"answer,omitempty"` // to a question
 }
 
 type file struct {
@@ -188,9 +193,10 @@ func problem(status int, format string, args ...any) error {
 }
 
 var (
-	errGone    = problem(404, "That draft is not waiting any more.")
-	errChanged = problem(409, "The message changed since you opened it. Read it again, then approve.")
-	errOrigin  = problem(403, "Another thread wrote that draft.")
+	errGone     = problem(404, "That draft is not waiting any more.")
+	errChanged  = problem(409, "The message changed since you opened it. Read it again, then approve.")
+	errQuestion = problem(400, "That is a question, not a message.")
+	errOrigin   = problem(403, "Another thread wrote that draft.")
 )
 
 // ErrUnsure marks a send whose outcome is unknown.
@@ -542,6 +548,14 @@ func clone(d *Draft) *Draft {
 	return &c
 }
 
+// life is how long it waits for the owner. A question does not go stale as a message does.
+func (d *Draft) life() time.Duration {
+	if d.Question != nil {
+		return holdFor
+	}
+	return Lifetime
+}
+
 func (d *Draft) pending() bool { return d.State == Waiting || d.State == Changes || d.State == Held }
 
 func waitingOnly(d *Draft) error {
@@ -579,6 +593,9 @@ func (s *Store) Replace(id string, r Request) (*Draft, error) {
 		return nil, err
 	}
 	return s.change(id, 0, by(origin), func(d *Draft) error {
+		if d.Question != nil {
+			return problem(400, "That is a question. Ask it again with --replaces.")
+		}
 		edited := d.Edited
 		if len(images) > 0 {
 			d.Images = images
@@ -647,6 +664,9 @@ func (s *Store) dissolve(id, origin string) error {
 
 func (s *Store) Edit(id string, rev int, text string) (*Draft, error) {
 	return s.change(id, rev, waitingOnly, func(d *Draft) error {
+		if d.Question != nil {
+			return errQuestion
+		}
 		d.Edited = true
 		text, d.Images = fromNames(text, d.Images)
 		return s.compose(d, text)
@@ -717,6 +737,9 @@ func (s *Store) picked(picks []Pick) ([]*Draft, error) {
 		if d.To.ID != s.data.Drafts[picks[0].ID].To.ID {
 			return nil, problem(400, "Only messages for the same chat can be merged.")
 		}
+		if d.Question != nil {
+			return nil, errQuestion
+		}
 		if d.Card {
 			return nil, problem(400, "A card goes out on its own.")
 		}
@@ -767,7 +790,7 @@ func (s *Store) Hold(id string, rev int, hold bool) error {
 	if d.Rev != rev {
 		return errChanged
 	}
-	d.State, d.Expires = to, s.now().Add(life)
+	d.State, d.Expires = to, s.now().Add(max(life, d.life()))
 	if d.Until != "" && !hold {
 		d.Warnings, d.Until = append(d.Warnings, "You took this off hold. It was waiting until: "+d.Until), ""
 	}
@@ -842,7 +865,7 @@ func (s *Store) Ask(id string, rev int, text string) error {
 		if t.State != Changes {
 			t.Before = t.Readable()
 		}
-		t.State, t.Expires = Changes, s.now().Add(Lifetime)
+		t.State, t.Expires = Changes, s.now().Add(t.life())
 		t.Rev++
 		s.tell(t, Event{State: Changes, To: t.To, Note: text, Text: about, Changed: d.Edited || merged > 0, Merged: merged})
 		t.Feedback = append(t.Feedback, Feedback{Text: text, At: s.now(), Seq: s.data.Seq})
@@ -864,6 +887,9 @@ func (s *Store) check(id string, rev int, hash, own string) (*Draft, error) {
 	d := s.data.Drafts[id]
 	if d == nil || d.State != Waiting || !s.now().Before(d.Expires) {
 		return nil, errGone
+	}
+	if d.Question != nil {
+		return nil, errQuestion
 	}
 	if d.Rev != rev || d.Payload.Hash() != hash {
 		return nil, errChanged
@@ -1035,7 +1061,7 @@ func (s *Store) Sweep() error {
 		case d.pending() && !s.now().Before(d.Expires):
 			s.finish(d, Expired, "")
 			changed = true
-		case !d.Decided.IsZero() && s.now().Sub(d.Decided) > keepFor:
+		case !d.Decided.IsZero() && s.now().Sub(d.Decided) > keepFor && (d.Answer == nil || s.now().Sub(d.Decided) > recordsFor):
 			delete(s.data.Drafts, id)
 			changed = true
 		}

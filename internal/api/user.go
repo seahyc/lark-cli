@@ -1,6 +1,5 @@
 package api
 
-
 // UserInfo represents the current user's information
 type UserInfo struct {
 	Name      string `json:"name"`

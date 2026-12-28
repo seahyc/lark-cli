@@ -5,7 +5,7 @@ type AttendanceUserTask struct {
 	ResultID     string `json:"result_id,omitempty"`
 	UserID       string `json:"user_id,omitempty"`
 	EmployeeName string `json:"employee_name,omitempty"`
-	Day          int    `json:"day,omitempty"`          // YYYYMMDD
+	Day          int    `json:"day,omitempty"` // YYYYMMDD
 	GroupID      string `json:"group_id,omitempty"`
 	ShiftID      string `json:"shift_id,omitempty"`
 	RecordID     string `json:"record_id,omitempty"`

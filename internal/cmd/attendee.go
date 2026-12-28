@@ -138,8 +138,8 @@ Examples:
 // --- Remove Attendee ---
 
 var (
-	removeAttendeeIDs     []string
-	removeAttendeeSelf    bool
+	removeAttendeeIDs      []string
+	removeAttendeeSelf     bool
 	removeAttendeeNoNotify bool
 )
 

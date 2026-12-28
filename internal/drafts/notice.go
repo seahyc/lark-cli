@@ -164,7 +164,7 @@ func (s *Store) openItems(n *notice) (open []noted) {
 func (s *Store) noticeCard(n *notice, replaced bool) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	waiting, lines := 0, []string{}
+	waiting, asked, lines := 0, 0, []string{}
 	for i := range n.Items {
 		item := &n.Items[i]
 		d := s.data.Drafts[item.ID]
@@ -173,6 +173,9 @@ func (s *Store) noticeCard(n *notice, replaced bool) string {
 		}
 		link := fmt.Sprintf("[%s](%s/#%s)", cardText(shorten(d.To.Name, 60)), s.cfg.Origin, d.ID)
 		if d.State == Waiting && !item.Done {
+			if d.Question != nil {
+				asked++
+			}
 			if waiting++; !replaced {
 				lines = append(lines, fmt.Sprintf("**%s** %s\n%s", link, clock(item.At, s.now()), cardText(shorten(d.Why, 160))))
 			}
@@ -181,14 +184,20 @@ func (s *Store) noticeCard(n *notice, replaced bool) string {
 		item.Done = true
 		lines = append(lines, fmt.Sprintf("~~%s~~ %s", link, d.outcome(s.now())))
 	}
+	what := "message"
+	if asked > 0 {
+		if what = "decision"; asked < waiting {
+			what = "item"
+		}
+	}
 	title := "Nothing waiting"
 	switch {
 	case replaced && waiting > 0:
 		title = "The rest is in the newer list below"
 	case waiting == 1:
-		title = "1 message waits for you"
+		title = "1 " + what + " waits for you"
 	case waiting > 1:
-		title = fmt.Sprintf("%d messages wait for you", waiting)
+		title = fmt.Sprintf("%d %ss wait for you", waiting, what)
 	}
 	elements := []any{map[string]any{"tag": "markdown", "content": "**" + title + "**"}}
 	for _, line := range lines {
@@ -217,6 +226,9 @@ func (d *Draft) outcome(now time.Time) string {
 	what := map[string]string{Changes: "back with the thread", Held: "on hold", Merged: "combined with another", Failed: "Lark refused it", Unsure: "unclear if sent, check the chat", Waiting: "back below"}[d.State]
 	if what == "" {
 		what = d.State
+	}
+	if a := d.Answer; a != nil && a.Choice > 0 {
+		what += ": " + cardText(a.Label)
 	}
 	if d.State == Waiting {
 		return what

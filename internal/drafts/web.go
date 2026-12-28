@@ -123,6 +123,13 @@ func (p *Page) Handler() http.Handler {
 	}) (any, error) {
 		return ok, p.store.Ask(q.ID, q.Rev, q.Text)
 	})
+	handle(p, mux, "POST /api/answer", func(q struct {
+		Pick
+		Choice int    `json:"choice"`
+		Words  string `json:"words"`
+	}) (any, error) {
+		return ok, p.store.Answer(q.ID, q.Rev, q.Choice, q.Words)
+	})
 	handle(p, mux, "POST /api/merge", func(q struct {
 		Drafts []Pick `json:"drafts"`
 	}) (any, error) {
@@ -418,6 +425,8 @@ type view struct {
 	Said     []Said      `json:"said,omitempty"`  // the conversation it joins
 	Newer    int         `json:"newer,omitempty"` // how many of those came after it was written
 	Stale    string      `json:"stale,omitempty"` // why it may no longer fit
+	Question *Question   `json:"question,omitempty"`
+	Answer   *Answer     `json:"answer,omitempty"`
 }
 
 func (d *Draft) kind() string {
@@ -464,7 +473,10 @@ func (p *Page) view(d *Draft, said []Said) view {
 		Expires: d.Expires, Warnings: d.Warnings, Edited: d.Edited, Merged: len(d.Sources) > 0,
 		Changes: d.State == Changes, Held: d.State == Held, Feedback: d.Feedback, Before: d.Before, Changed: d.Changed,
 		Due: d.Due, Updated: d.Updated, Decided: d.Decided, Note: d.Note, App: "Lark", Kind: d.kind(), Until: d.Until}
-	if d.pending() {
+	if d.Question != nil {
+		v.App, v.Kind, v.Question, v.Answer = "Decisions", "", d.Question, d.Answer
+	}
+	if d.pending() && d.Question == nil {
 		v.Said = said
 		after := d.since(said)
 		v.Newer = len(after)
@@ -478,7 +490,7 @@ func (p *Page) view(d *Draft, said []Said) view {
 			}
 		}
 	}
-	if !d.To.New {
+	if !d.To.New && d.Question == nil {
 		v.Chat = "https://applink.larksuite.com/client/chat/open?openChatId=" + url.QueryEscape(d.To.ID)
 	}
 	if !d.Decided.IsZero() {
