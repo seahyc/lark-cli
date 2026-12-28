@@ -116,7 +116,7 @@ $("sign-in").onclick = () => during($("sign-in"), "Waiting for passkey…", ente
 
 const clock = (iso) => {
   const d = new Date(iso), today = new Date().toDateString() === d.toDateString();
-  return d.toLocaleString([], today ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" });
+  return d.toLocaleString([], today ? { hour: "numeric", minute: "2-digit" } : { ...(Math.abs(Date.now() - d) < 6 * DAY ? { weekday: "short" } : { day: "numeric", month: "short" }), hour: "numeric", minute: "2-digit" });
 };
 // When a message goes out: always Singapore time, whatever this device is set to.
 const SGT = 8 * 3600e3, DAY = 86400e3;
@@ -322,11 +322,19 @@ function threadLink(t) {
 function recipients(d) {
   if (d.vault) return make("p", { textContent: `Vault request${d.why ? " by " + d.why : ""}, ${d.vault.machine}` });
   if (d.question) return make("p", {}, "Asked by ", threadLink(d.threads[0]));
+  if (d.outside) return elsewhere(d);
   const t = d.to, where = `${d.app}, ${d.kind.toLowerCase()}`;
   if (t.new) return make("p", { textContent: `New private group. Approving creates it with ${t.people.join(", ")} and ${d.sender}.` });
   if (t.direct) return make("p", { textContent: `Your own chat with ${d.sender}` });
   if (t.members <= 3) return make("p", { textContent: `${where} with ${t.people.join(", ")}` });
   return make("details", {}, make("summary", { textContent: `${where}, ${t.members} people` }), t.people.join(", "));
+}
+
+// In another app he writes as himself, so the account is named as well as everybody who gets it.
+function elsewhere(d) {
+  const o = d.outside, from = `${d.app}, ${d.kind.toLowerCase()}, from your account ${o.account}`;
+  if (o.to.length === 1) return make("p", { textContent: `${from}. ${o.to[0] === "Only you" ? "Only you read it." : "To " + o.to[0]}` });
+  return make("details", {}, make("summary", { textContent: `${from}, to ${o.to.length} people` }), o.to.join(", "));
 }
 
 // ---- what changed, by whole sentence ----
@@ -405,7 +413,7 @@ async function approve(d, button, at) {
     button.textContent = at ? "Scheduling…" : "Sending…";
     let sent;
     try { sent = await call("/api/approve/finish", { ticket: asking.ticket, credential }); } finally { next(d); await refresh(true); }
-    if (sent.warning) say(sent.warning); else say(at ? `Goes to ${d.to.name} ${when(at).replace(/^(?=\d)/, "at ")}.` : `Sent to ${d.to.name}.`, true);
+    if (sent.warning) say(sent.warning); else if (!at && sent.state !== "sent") say(`Approved. ${d.app} has not confirmed it yet; it stays under Working.`, true); else say(at ? `Goes to ${d.to.name} ${when(at).replace(/^(?=\d)/, "at ")}.` : `Sent to ${d.to.name}.`, true);
   });
 }
 // The passkey is asked for as soon as he picks a time, for this text at that time.
@@ -529,7 +537,7 @@ function message(d) {
   const change = fresh(d) ? changes(d) : null;
   if (d.said?.length) node.append(conversation(d));
   else if (d.reply) node.append(make("section", { className: "said" }, make("div", {}, make("p", { className: "by" }, make("strong", { textContent: d.reply.from })), make("p", { textContent: d.reply.text }))));
-  if (d.unread) node.append(make("p", { className: "unread", textContent: "Lark can’t be read just now, so newer messages may be missing here." }));
+  if (d.unread) node.append(make("p", { className: "unread", textContent: d.offline ? "" : `${d.app} can’t be read just now, so newer messages may be missing here.` }));
 
   const state = { needs: () => (d.parent || d.reply ? "not sent yet" : "new message, not a reply"), changing: () => "being rewritten, not sent", held: () => "on hold, not sent", scheduled: () => `goes out ${when(d.send_at).replace(/^(?=\d)/, "at ")}`,
     sent: () => `sent ${clock(d.decided)}`, closed: () => (d.state === "unsure" ? "unclear if sent" : (ended[d.state] || d.state).toLowerCase() + ", not sent") }[d.group]();
@@ -550,7 +558,7 @@ function message(d) {
   const links = make("div", { className: "links" });
   if (change) links.append(action(compare ? "Hide the earlier version" : "Compare with the earlier version", () => { compare = !compare; render(true); }, "text"));
   if (d.group === "needs") {
-    const alike = items.get("pending").filter((o) => o.to.id === d.to.id && !o.merged);
+    const alike = items.get("pending").filter((o) => o.to.id === d.to.id && !o.merged && !o.outside);
     if (alike.length > 1 && !d.merged) links.append(action(`Combine the ${alike.length} for this chat`, (b) => during(b, "Combining…", async () => {
       const made = await call("/api/merge", { drafts: alike.map((o) => ({ id: o.id, rev: o.rev })) });
       choose(made.id);
@@ -567,6 +575,7 @@ function message(d) {
 function reason(d) {
   if (d.question || d.vault) return "";
   const change = fresh(d) ? changes(d) : null, node = make("p", { className: "reason" });
+  if (d.offline) node.append(make("strong", { className: "wait", textContent: `The ${d.offline} is offline, and only it can send this. It waits here until then. ` }));
   if (d.stopped) node.append(make("strong", { className: "wait", textContent: d.stopped + " " }));
   if (d.group === "needs" && d.due) node.append(make("strong", { className: "wait", textContent: `Needed by ${clock(d.due)}. ` }));
   if (change) node.append(make("strong", { textContent: "New version: " }), d.changed || change.line, d.feedback?.length ? `. You asked: “${d.feedback.at(-1).text}”` : "");
@@ -601,7 +610,7 @@ function dock(d) {
     if (go) { go.disabled = has; go.title = has ? "Share or clear your feedback first" : ""; }
     return has || !go ? share : go;
   } });
-  if (d.group === "needs") { b.node.querySelector(".does").prepend(ownership(d)); go.after(more); }
+  if (d.group === "needs") { if (!d.outside) b.node.querySelector(".does").prepend(ownership(d)); go.after(more); }
   const why = d.group === "held" && make("p", { className: "until" }, d.until ? make("strong", { textContent: d.question ? "On hold until " : "Can’t be sent until " }) : "", d.until ? d.until + ". New versions stay on hold too." : "You put this aside.");
   return make("div", { className: "dock" }, why || "", b.node);
 }

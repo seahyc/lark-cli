@@ -146,7 +146,7 @@ func GetBotSendHook() string {
 }
 
 // GetDrafts returns a setting of `lark draft`: url, token_file,
-// origin_command or said_command.
+// origin_command, said_command, courier_command or owner_file.
 func GetDrafts(key string) string {
 	return strings.TrimSpace(viper.GetString("drafts." + key))
 }

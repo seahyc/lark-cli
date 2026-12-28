@@ -242,6 +242,8 @@ func (d *Draft) whom(owner string) string {
 	others := slices.DeleteFunc(slices.Clone(d.To.People), func(name string) bool { return name == owner })
 	name := shorten(d.To.Name, 60)
 	switch {
+	case d.Payload.Outside != nil:
+		return name + " (" + d.app() + ")"
 	case d.Question != nil || d.To.Direct:
 		return name
 	case d.Reply != nil && d.Reply.From != "" && d.Reply.From != d.To.Name:
@@ -269,14 +271,14 @@ func clock(at, now time.Time) string {
 
 // outcome says in a few words what became of a draft that does not wait for the owner.
 func (d *Draft) outcome(now time.Time) string {
-	if d.State == Scheduled {
+	if d.State == Scheduled && !d.atOnce() {
 		return "sends " + clock(d.SendAt, now)
 	}
 	at := d.Decided
 	if at.IsZero() {
 		at = d.Updated
 	}
-	what := map[string]string{Changes: "back with the thread", Held: "on hold", Merged: "combined with another", Failed: "Lark refused it", Unsure: "unclear if sent, check the chat", Waiting: "back below"}[d.State]
+	what := map[string]string{Changes: "back with the thread", Held: "on hold", Merged: "combined with another", Failed: "Lark refused it", Scheduled: "on its way", Unsure: "unclear if sent, check the chat", Waiting: "back below"}[d.State]
 	if what == "" {
 		what = d.State
 	}

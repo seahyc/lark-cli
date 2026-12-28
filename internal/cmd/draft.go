@@ -47,7 +47,7 @@ drafts.origin_command, a command that prints this session as JSON
 var draftTo, draftParent, draftText, draftWhy string
 var draftCard bool
 var draftImages []string
-var draftBy, draftChanged, draftUntil, draftSendAt string
+var draftBy, draftChanged, draftUntil, draftSendAt, draftApp string
 var draftAll bool
 
 // draftOrigin asks the configured command which session this is.
@@ -116,7 +116,7 @@ func draftCall(method, path string, body, result any) error {
 }
 
 // draftMessage is the text as it will be sent, with mentions resolved.
-func draftMessage() string {
+func draftMessage(outside bool) string {
 	text := draftText
 	if text == "-" {
 		raw, err := io.ReadAll(os.Stdin)
@@ -127,7 +127,7 @@ func draftMessage() string {
 	} else {
 		text = unescapeString(text)
 	}
-	if strings.Contains(text, "@{") {
+	if !outside && strings.Contains(text, "@{") {
 		client := api.NewClient()
 		text = resolveMessageMentions(newAPIRecipientDirectory(client, config.GetAppID()), text)
 	}
@@ -205,12 +205,15 @@ var draftAddCmd = &cobra.Command{
   lark draft add --to me --why "A test." --text "Hello"`,
 	Args: cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		if err := api.CheckBotReply(draftTo, draftParent); err != nil {
-			output.Fatal("DRAFT_ERROR", err)
+		outside := draftOutside()
+		if outside == nil {
+			if err := api.CheckBotReply(draftTo, draftParent); err != nil {
+				output.Fatal("DRAFT_ERROR", err)
+			}
 		}
-		text, images := draftMessage(), uploadDraftImages()
+		text, images := draftMessage(outside != nil), uploadDraftImages()
 		draftFor(func(o drafts.Origin) (string, string, any) {
-			return "POST", "/agent/drafts", drafts.Request{Origin: o, To: draftTo, ParentID: draftParent, Text: text, Card: draftCard, Why: draftWhy, Images: images, Due: draftDue(), SendAt: draftTime("--send-at", draftSendAt)}
+			return "POST", "/agent/drafts", drafts.Request{Origin: o, Outside: outside, To: draftTo, ParentID: draftParent, Text: text, Card: draftCard, Why: draftWhy, Images: images, Due: draftDue(), SendAt: draftTime("--send-at", draftSendAt)}
 		})
 	},
 }
@@ -220,9 +223,10 @@ var draftReplaceCmd = &cobra.Command{
 	Short: "Write a new version of a draft, for example after feedback",
 	Args:  cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
-		text, images := draftMessage(), uploadDraftImages()
+		outside := draftOutsideAgain(args[0])
+		text, images := draftMessage(outside != nil), uploadDraftImages()
 		draftFor(func(o drafts.Origin) (string, string, any) {
-			return "POST", "/agent/drafts/" + args[0] + "/replace", drafts.Request{Origin: o, Text: text, Why: draftWhy, Images: images, Due: draftDue(), SendAt: draftTime("--send-at", draftSendAt), Changed: draftChanged}
+			return "POST", "/agent/drafts/" + args[0] + "/replace", drafts.Request{Origin: o, Outside: outside, Text: text, Why: draftWhy, Images: images, Due: draftDue(), SendAt: draftTime("--send-at", draftSendAt), Changed: draftChanged}
 		})
 	},
 }
@@ -785,6 +789,7 @@ func init() {
 	draftAnswerCmd.Flags().StringVar(&draftThread, "thread", "", "Session he said it in, when it is not this one")
 	draftAnswerCmd.MarkFlagRequired("quote")
 	draftAddCmd.Flags().StringVar(&draftTo, "to", "", "Chat id (oc_…) of a group the bot is in; a person's open id (ou_…) for the private group of the owner, them and the bot, made on approval if there is none; or 'me' for the owner's own chat with the bot (required)")
+	draftAddCmd.Flags().StringVar(&draftApp, "app", "", "Send it as the owner in another app: whatsapp or telegram. --to is then that app's chat id. Only on a machine with a courier")
 	draftAddCmd.Flags().StringVar(&draftParent, "parent-id", "", "Message to reply to, in its thread")
 	for _, c := range []*cobra.Command{draftAddCmd, draftReplaceCmd} {
 		c.Flags().StringVar(&draftText, "text", "", "Message, as in `lark msg send`; - reads standard input (required)")
@@ -806,5 +811,5 @@ func init() {
 	draftServeCmd.Flags().StringVar(&draftServeState, "state", "", "File that keeps the drafts (required)")
 	draftServeCmd.MarkFlagRequired("config")
 	draftServeCmd.MarkFlagRequired("state")
-	draftCmd.AddCommand(draftAskCmd, draftAnswerCmd, draftAddCmd, draftReplaceCmd, draftWithdrawCmd, draftHoldCmd, draftListCmd, draftShowCmd, draftServeCmd)
+	draftCmd.AddCommand(draftAskCmd, draftAnswerCmd, draftAddCmd, draftReplaceCmd, draftWithdrawCmd, draftHoldCmd, draftListCmd, draftShowCmd, draftServeCmd, draftCourierCmd)
 }

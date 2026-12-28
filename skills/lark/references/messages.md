@@ -59,6 +59,9 @@ approval when someone wrote there since, so write a new version if a reply chang
 and time together, or picks another time. Then the state is `scheduled`: it goes out by itself, and only its text may still
 change, which needs a new approval. If anyone writes in that conversation first, the owner and Chris included, or it would
 be more than 30 minutes late, it is not sent and the owner is asked again (`stopped` says why).
+`--app whatsapp` or `--app telegram` drafts a message the owner sends as himself: write it in his voice, and give the chat id
+from the app's own tool as `--to`. It takes one picture or video, no `@{…}` mentions, and works only on a machine with a
+courier (`lark config get drafts.courier_command`). The page shows the account and everybody who gets it.
 Feedback may hold comments on passages: each is `On “passage”:` or `On picture 1, name (the area …):`, then the comment.
 Answer all of them in the new version.
 
