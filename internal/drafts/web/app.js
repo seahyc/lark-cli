@@ -451,6 +451,51 @@ function threadLink(t) {
   return make("a", { textContent: title(t), href: t.url, target: "_blank", rel: "noreferrer" });
 }
 
+// Whether he has written there before, said under where it goes. A look-alike of
+// somebody he does write to is shown beside them, and takes a second tap.
+const CHECKING = 90e3, sure = new Map(); // look-alikes he tapped once for, and when
+const lookalike = (d) => (d.recipient?.near?.length ? d.id + JSON.stringify(d.recipient.near) : "");
+function unsure(d, button) {
+  const key = lookalike(d), at = sure.get(key);
+  if (!key || (at && Date.now() - at > 600)) return false; // a double tap is one tap
+  if (!at) sure.set(key, Date.now());
+  if (button.classList.contains("primary") && button.textContent) button.textContent = "Send anyway";
+  say("This is not the one you usually write to. Tap again to send.");
+  return true;
+}
+// The letters of one that the other does not have, marked.
+function differing(one, other) {
+  const a = [...one], b = [...other], most = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) most[i][j] = a[i].toLowerCase() === b[j].toLowerCase() ? most[i + 1][j + 1] + 1 : Math.max(most[i + 1][j], most[i][j + 1]);
+  const out = [];
+  let run = "", odd = false;
+  const end = () => { if (run) out.push(odd ? make("mark", { textContent: run }) : run); run = ""; };
+  for (let i = 0, j = 0; i < a.length; ) {
+    const same = j < b.length && a[i].toLowerCase() === b[j].toLowerCase() && most[i][j] === most[i + 1][j + 1] + 1;
+    if (!same && j < b.length && most[i][j + 1] >= most[i + 1][j]) { j++; continue; }
+    if (odd === same) { end(); odd = !same; }
+    run += a[i++];
+    if (same) j++;
+  }
+  end();
+  return out;
+}
+function firstTime(d) {
+  const r = d.recipient;
+  if (!r) return "";
+  if (r.state === "unchecked") {
+    const left = new Date(r.since).getTime() + CHECKING - Date.now(), couldnt = "Couldn’t check this address";
+    const line = make("p", { className: "first", textContent: left > 0 ? "Checking this address…" : couldnt });
+    if (left > 0) setTimeout(() => (line.textContent = couldnt), left);
+    return line;
+  }
+  const whole = r.group && r.new.length === 1 && r.new[0] === d.to.name;
+  const many = !whole && (d.to.people?.length || 0) > 1;
+  return make("div", { className: "first" }, make("p", { textContent: whole ? "First message to this group" : many ? `First message to ${r.new.join(", ")}` : "First message to this address" }),
+    ...(r.near || []).map((n) => make("dl", {}, make("dt", { textContent: "This one" }), make("dd", {}, ...differing(n.to, n.usual)),
+      make("dt", { textContent: "You usually write to" }), make("dd", {}, ...differing(n.usual, n.to)))));
+}
+
 // Who will read it. Every name is one tap away.
 function recipients(d) {
   if (d.vault) return make("p", { textContent: `Vault request${d.why ? " by " + d.why : ""}, ${d.vault.machine}` });
@@ -567,6 +612,7 @@ function elsewhere(d) {
     return make("div", { className: "mail" }, make("p", { textContent: `${d.app}, from ${o.account}` }), list("To", o.to), list("Cc", o.cc), list("Bcc", o.bcc));
   }
   if (o.to.length === 1) return make("p", { textContent: `${from}. ${o.to[0] === "Only you" ? "Only you read it." : "To " + o.to[0]}` });
+  if (o.to.length <= 8) return make("p", { textContent: `${from}, to ${o.to.join(", ")}` });
   return make("details", {}, make("summary", { textContent: `${from}, to ${o.to.length} people` }), o.to.join(", "));
 }
 
@@ -652,6 +698,7 @@ function ownership(d) {
 
 async function approve(d, button, at) {
   if (Date.now() < shielded) return; // meant for what stood here a moment ago
+  if (unsure(d, button)) return;
   await during(button, "Waiting for passkey…", async () => {
     const asking = await call("/api/approve/begin", { id: d.id, rev: d.rev, hash: d.hash, own: d.replies || "", seen: d.said?.at(-1)?.id || "", ...(at ? { send_at: at } : {}) });
     const credential = await passkey(asking.options);
@@ -665,6 +712,7 @@ async function approve(d, button, at) {
 }
 // The passkey is asked for as soon as he picks a time, for this text at that time.
 function later(d, button) {
+  if (unsure(d, button)) return;
   const go = (at) => { box.close(); approve(d, button, at && new Date(at).toISOString()); };
   const at = (days, hour) => midnight(days) + hour * 3600e3, day = there(Date.now()).getUTCDay();
   const working = day === 5 ? 3 : day === 6 ? 2 : 1, hour = Math.ceil((Date.now() + 3600e3) / 60e3) * 60e3;
@@ -880,7 +928,7 @@ function dock(d) {
     return node;
   }
   const share = action("Share feedback", (b) => during(b, "Sharing…", () => back(d)));
-  const go = d.group === "needs" ? action(coming(d) ? `Send ${when(d.send_at)}` : "Send message", (b) => approve(d, b, coming(d) ? d.send_at : "")) : d.group === "held" ? action("Take off hold", (b) => release(d, b)) : null;
+  const go = d.group === "needs" ? action(sure.has(lookalike(d)) ? "Send anyway" : coming(d) ? `Send ${when(d.send_at)}` : "Send message", (b) => approve(d, b, coming(d) ? d.send_at : "")) : d.group === "held" ? action("Take off hold", (b) => release(d, b)) : null;
   const more = d.group === "needs" && !d.bot ? action(arrow("m5 7 4 4 4-4"), () => later(d, go)) : null;
   if (more) more.title = more.ariaLabel = "Send later";
   const none = d.group === "needs" && d.bot ? action("Don’t reply", (b) => during(b, "Closing…", () => decide(d, "/api/reject", { note: "" }, `${d.sender} won’t reply to this one.`)), "text none-of-it") : null;
@@ -1203,7 +1251,7 @@ function header(d) {
     return b;
   };
   const where = (d.parent && d.said?.[0]?.link) || d.chat, name = make("h1", {}, where ? make("a", { href: where, target: "_blank", rel: "noreferrer", title: `Open in ${d.app}` }, d.to.name, outside()) : d.to.name);
-  return make("header", { className: "top" }, everything(), face(d), make("div", { className: "name" }, name, recipients(d), ...landing(d)),
+  return make("header", { className: "top" }, everything(), face(d), make("div", { className: "name" }, name, recipients(d), firstTime(d), ...landing(d)),
     make("div", { className: "pager" }, make("span", { className: "place", textContent: stay?.id === d.id && d.group !== "needs" ? `${listed("pending").length} pending` : `${among.indexOf(d) + 1} of ${among.length}` }), go(`Previous (${chord("previous")})`, "M11 4 6 9l5 5", -1), go(`Next (${chord("next")})`, "m7 4 5 5-5 5", 1)));
 }
 
