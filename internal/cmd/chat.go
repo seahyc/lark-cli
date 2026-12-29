@@ -1,9 +1,13 @@
 package cmd
 
 import (
+	"fmt"
+	"log"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"github.com/yjwong/lark-cli/internal/api"
 	"github.com/yjwong/lark-cli/internal/config"
@@ -178,15 +182,41 @@ Examples:
 			UserIDList:  memberIDs,
 		}
 		// Create is tenant-only by Lark API design — always use bot identity
-		resp, err := client.CreateChat(req, false)
+		key := uuid.NewString()
+		create := func(avatar string) (string, error) {
+			req.Avatar = avatar
+			resp, err := client.CreateChatWithKey(req, key, false)
+			if err != nil {
+				return "", err
+			}
+			return resp.Data.ChatID, nil
+		}
+		chatID, err := createWithPicture(func() (string, error) { return newChatPicture(client, memberIDs) }, create, log.Printf)
 		if err != nil {
 			output.Fatal("API_ERROR", err)
 		}
 		output.JSON(map[string]interface{}{
 			"success": true,
-			"chat_id": resp.Data.ChatID,
+			"chat_id": chatID,
 		})
 	},
+}
+
+// newChatPicture is the picture for a new group of these members: "" unless they
+// are the signed-in user and one colleague.
+func newChatPicture(client *api.Client, members []string) (string, error) {
+	if ids := slices.Compact(slices.Sorted(slices.Values(members))); len(ids) != 2 {
+		return "", nil
+	}
+	me, err := client.GetCurrentUser()
+	if err != nil {
+		return "", fmt.Errorf("who you are could not be read: %w", err)
+	}
+	colleague, ok := colleagueOf(members, me.OpenID)
+	if !ok {
+		return "", nil
+	}
+	return threesomeKey(apiPictureLark{client}, colleague, me.OpenID)
 }
 
 var chatDeleteAs string

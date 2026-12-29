@@ -8,7 +8,16 @@ import (
 
 // CreateChat creates a new group chat
 func (c *Client) CreateChat(req *CreateChatRequest, asUser bool) (*CreateChatResponse, error) {
+	return c.CreateChatWithKey(req, "", asUser)
+}
+
+// CreateChatWithKey is CreateChat with an idempotency key: Lark makes one group
+// however often it is asked with the same one.
+func (c *Client) CreateChatWithKey(req *CreateChatRequest, key string, asUser bool) (*CreateChatResponse, error) {
 	path := "/im/v1/chats?set_bot_manager=false"
+	if key != "" {
+		path += "&uuid=" + url.QueryEscape(key)
+	}
 	var resp CreateChatResponse
 	if asUser {
 		if err := c.Post(path, req, &resp); err != nil {

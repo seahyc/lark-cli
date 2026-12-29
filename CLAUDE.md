@@ -91,6 +91,7 @@ See `USAGE.md` for full CLI documentation. Main commands:
 - `msg link <om_id>` - Shareable applink (`--method auto|copy|position`; position needs no browser)
 - `msg react` - Add/list/remove reactions
 - `chat search` - Find chats and groups
+- `chat picture <chat-id>|--all [--apply]` - Set the two-face picture of a private group of three (dry run by default)
 
 **Message Sending Features:**
 - Send text messages with line breaks (`\n` creates newlines)

@@ -203,18 +203,21 @@ func (c *Client) uploadImageWithToken(filePath string, token string) (string, er
 		return "", fmt.Errorf("failed to open image: %w", err)
 	}
 	defer file.Close()
+	return c.uploadImage(file, filepath.Base(filePath), "message", token)
+}
 
+func (c *Client) uploadImage(image io.Reader, name, imageType, token string) (string, error) {
 	var buf bytes.Buffer
 	writer := multipart.NewWriter(&buf)
-	if err := writer.WriteField("image_type", "message"); err != nil {
+	if err := writer.WriteField("image_type", imageType); err != nil {
 		return "", fmt.Errorf("failed to write image_type: %w", err)
 	}
 
-	part, err := writer.CreateFormFile("image", filepath.Base(filePath))
+	part, err := writer.CreateFormFile("image", name)
 	if err != nil {
 		return "", fmt.Errorf("failed to create image form: %w", err)
 	}
-	if _, err := io.Copy(part, file); err != nil {
+	if _, err := io.Copy(part, image); err != nil {
 		return "", fmt.Errorf("failed to read image: %w", err)
 	}
 	if err := writer.Close(); err != nil {
@@ -255,6 +258,14 @@ func (c *Client) uploadImageWithToken(filePath string, token string) (string, er
 	}
 
 	return uploadResp.Data.ImageKey, nil
+}
+
+// UploadAvatarImage uploads a PNG for use as a group picture, as the bot.
+func (c *Client) UploadAvatarImage(png []byte) (string, error) {
+	if err := auth.EnsureValidTenantToken(); err != nil {
+		return "", err
+	}
+	return c.uploadImage(bytes.NewReader(png), "avatar.png", "avatar", auth.GetTenantTokenStore().GetAccessToken())
 }
 
 // UploadMessageImage uploads an image for message sending using bot token
