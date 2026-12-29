@@ -11,9 +11,10 @@ import (
 
 // Client is a machine that may write drafts.
 type Client struct {
-	Name        string `json:"name"`         // shown to the owner
-	Prefix      string `json:"prefix"`       // its sessions' ids start with this
-	TokenSHA256 string `json:"token_sha256"` // hex
+	Name        string `json:"name"`          // shown to the owner
+	Prefix      string `json:"prefix"`        // its sessions' ids start with this
+	TokenSHA256 string `json:"token_sha256"`  // hex
+	Bot         bool   `json:"bot,omitempty"` // the bot's own proposals, not sessions; see claims.go
 }
 
 // Config is written by the administrator and only read here.

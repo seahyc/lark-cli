@@ -78,6 +78,9 @@ func (s *Store) Schedule(id string, rev int, hash, own string, at, newest time.T
 	if err != nil {
 		return nil, err
 	}
+	if d.Bot {
+		return nil, problem(400, "A reply that %s proposed goes out at once or not at all.", s.cfg.SenderName)
+	}
 	if d.Payload.Outside != nil && at.IsZero() {
 		at = proof.At // its courier takes it at once
 	} else if err := s.checkAt(at); err != nil {

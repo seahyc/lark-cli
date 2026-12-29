@@ -141,6 +141,7 @@ const ended = { sent: "Sent", rejected: "Rejected", withdrawn: "Withdrawn", expi
 function outcome(d) {
   const say = (mark, text, kind) => ({ mark, text, kind });
   if (d.group === "sent") return say("✓", `Sent ${clock(d.decided)}`, "good");
+  if (d.group === "changing" && d.bot) return say("↻", `Feedback sent, ${d.sender} is rewriting it`, "work");
   if (d.group === "changing") return say("↻", "Feedback sent, being reworked", "work");
   if (d.group !== "closed") return null;
   if (d.state === "sending") return say("…", ended.sending, "wait");
@@ -739,8 +740,8 @@ function message(d) {
   for (const w of d.warnings || []) note(w, "bad");
   if (d.group === "changing") {
     const last = d.feedback.at(-1);
-    note([make("strong", { textContent: last?.taken ? "The thread is writing a new version. " : "Your feedback has not reached the thread yet. " }), `You wrote: “${last?.text || ""}”`], "why");
-    note(last?.taken ? `Delivered ${clock(last.taken)}. The new version comes back to Pending by itself.` : `${d.threads[0].machine} may be asleep or offline. It goes out when it is back.`);
+    note([make("strong", { textContent: last?.taken ? `${d.bot ? d.sender : "The thread"} is writing a new version. ` : `Your feedback has not reached ${d.bot ? d.sender : "the thread"} yet. ` }), `You wrote: “${last?.text || ""}”`], "why");
+    note(last?.taken ? `Delivered ${clock(last.taken)}. The new version comes back to Pending by itself.` : d.bot ? "It goes out by itself in a moment." : `${d.threads[0].machine} may be asleep or offline. It goes out when it is back.`);
   } else if (d.group === "closed" && d.note) note((d.state === "rejected" ? "Your reason: " : "") + d.note, "why");
   if (about.childNodes.length) node.append(about);
   if (change && compare) node.append(change.sides());
@@ -748,8 +749,8 @@ function message(d) {
   const links = make("div", { className: "links" });
   if (change) links.append(action(compare ? "Hide the earlier version" : "Compare with the earlier version", () => { compare = !compare; render(true); }, "text"));
   if (d.group === "needs") {
-    const alike = items.get("pending").filter((o) => o.to.id === d.to.id && !o.merged && !o.outside);
-    if (alike.length > 1 && !d.merged) links.append(action(`Combine the ${alike.length} for this chat`, (b) => during(b, "Combining…", async () => {
+    const alike = items.get("pending").filter((o) => o.to.id === d.to.id && !o.merged && !o.outside && !o.bot);
+    if (alike.length > 1 && !d.merged && !d.bot) links.append(action(`Combine the ${alike.length} for this chat`, (b) => during(b, "Combining…", async () => {
       const made = await call("/api/merge", { drafts: alike.map((o) => ({ id: o.id, rev: o.rev })) });
       choose(made.id);
       await refresh(true);
@@ -770,7 +771,8 @@ function reason(d) {
   if (d.group === "needs" && d.due) node.append(make("strong", { className: "wait", textContent: `Needed by ${clock(d.due)}. ` }));
   if (change) node.append(make("strong", { textContent: "New version: " }), d.changed || change.line, d.feedback?.length ? `. You asked: “${d.feedback.at(-1).text}”` : "");
   else node.append(d.why);
-  node.append(" ", make("span", { className: "from" }, "From ", ...d.threads.flatMap((t, i) => [i ? ", " : "", threadLink(t)])));
+  if (d.bot) node.append(" ", make("span", { className: "from", textContent: `${d.sender} proposes this reply. Its card is in your Lark chat too; answering one closes both.` }));
+  else node.append(" ", make("span", { className: "from" }, "From ", ...d.threads.flatMap((t, i) => [i ? ", " : "", threadLink(t)])));
   return node;
 }
 
@@ -797,17 +799,19 @@ function dock(d) {
   if (d.group === "scheduled") return scheduled(d);
   const share = action("Share feedback", (b) => during(b, "Sharing…", () => back(d)));
   const go = d.group === "needs" ? action(coming(d) ? `Send ${when(d.send_at)}` : "Send message", (b) => approve(d, b, coming(d) ? d.send_at : "")) : d.group === "held" ? action("Take off hold", (b) => release(d, b)) : null;
-  const more = d.group === "needs" ? action(arrow("m5 7 4 4 4-4"), () => later(d, go)) : null;
+  const more = d.group === "needs" && !d.bot ? action(arrow("m5 7 4 4 4-4"), () => later(d, go)) : null;
   if (more) more.title = more.ariaLabel = "Send later";
+  const none = d.group === "needs" && d.bot ? action("Don’t reply", (b) => during(b, "Closing…", () => decide(d, "/api/reject", { note: "" }, `${d.sender} won’t reply to this one.`)), "text none-of-it") : null;
   const stop = d.group === "needs" && d.loose?.length > 0;
   const b = box(d, { value: typed.get(d.id) || "", label: "Feedback", hint: d.group === "changing" ? "Add to your feedback" : "What should change, or “drop it”", first: share, second: go, now: () => {
     const has = said(d);
     if (more) { more.disabled = has || stop; more.className = has ? "quiet more" : "primary more"; }
     share.disabled = !has;
+    if (none) none.disabled = has;
     if (go) { go.disabled = has || stop; go.title = has ? "Share or clear your feedback first" : stop ? "Settle the names above first" : ""; }
     return has || !go ? share : go;
   } });
-  if (d.group === "needs") { if (!d.outside) b.node.querySelector(".does").prepend(ownership(d)); go.after(more); }
+  if (d.group === "needs") { if (!d.outside) b.node.querySelector(".does").prepend(none || ownership(d)); if (more) go.after(more); }
   const why = d.group === "held" && make("p", { className: "until" }, d.until ? make("strong", { textContent: d.question ? "On hold until " : "Can’t be sent until " }) : "", d.until ? d.until + ". New versions stay on hold too." : "You put this aside.");
   return make("div", { className: "dock" }, why || "", d.group === "changing" ? settled(d) : "", settle(d), b.node);
 }
@@ -912,7 +916,7 @@ function step(by) {
 
 function row(d) {
   const line = d.vault ? d.group === "needs" ? d.why || "Vault access" : vaultState[d.state] || d.state : { needs: () => d.stopped || (fresh(d) ? "New version. " : d.stale ? "Check again. " : "") + d.why,
-    scheduled: () => `Sends ${when(d.send_at)}`, changing: () => (d.feedback.at(-1)?.taken ? "Writing a new version" : "Waiting for the thread"), held: () => (d.until ? "On hold until " + d.until : "On hold"),
+    scheduled: () => `Sends ${when(d.send_at)}`, changing: () => (d.feedback.at(-1)?.taken || d.bot ? "Writing a new version" : "Waiting for the thread"), held: () => (d.until ? "On hold until " + d.until : "On hold"),
     sent: () => d.why, closed: () => (d.answer?.label ? "Answered: " + d.answer.label : ended[d.state] || d.state) }[d.group]();
   const due = d.group === "needs" && d.due;
   const node = make("button", { type: "button", className: `item ${d.group}${d.question ? " asks" : ""}` }, make("strong", { textContent: d.to.name }),

@@ -153,8 +153,11 @@ type Draft struct {
 	Own       string    `json:"own,omitempty"`     // origin that may handle the replies, once approved
 	Replies   *string   `json:"replies,omitempty"` // who the owner chose for them so far: an origin, or "" for the bot
 	Proof     *Proof    `json:"proof,omitempty"`
-	Newest    time.Time `json:"newest,omitzero"`  // of its conversation, when he approved it for later
-	Claimed   time.Time `json:"claimed,omitzero"` // when a courier began to send it
+	Newest    time.Time `json:"newest,omitzero"`    // of its conversation, when he approved it for later
+	Claimed   time.Time `json:"claimed,omitzero"`   // when a courier began to send it
+	Bot       bool      `json:"bot,omitempty"`      // the bot's own proposal; see claims.go
+	Ref       string    `json:"ref,omitempty"`      // the bot's name for this version of it
+	Claiming  bool      `json:"claiming,omitempty"` // approved, and nothing sent yet: its request is being asked for
 	Decided   time.Time `json:"decided,omitzero"`
 	Note      string    `json:"note,omitempty"`
 	MessageID string    `json:"message_id,omitempty"`
@@ -290,7 +293,11 @@ func Open(path string, cfg *Config, lark Messenger) (*Store, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, d := range s.data.Drafts {
-		if d.State == Sending && d.Payload.Outside == nil {
+		if d.State == Sending && d.Claiming {
+			if err := s.unclaim(d, "The service restarted."); err != nil {
+				return nil, err
+			}
+		} else if d.State == Sending && d.Payload.Outside == nil {
 			s.finish(d, Unsure, "The service stopped while sending it.")
 		}
 	}
@@ -352,6 +359,8 @@ type Request struct {
 	Outside  *Described `json:"outside,omitempty"` // a place in another app, instead of To
 	SendAt   time.Time  `json:"send_at,omitzero"`  // proposed; the owner approves it with the text
 	Linked   []Said     `json:"linked,omitempty"`  // what the Lark links in Text and Why point to
+	Ref      string     `json:"ref,omitempty"`     // of the bot's own proposal; see claims.go
+	bot      bool
 }
 
 // What looks like a credential is refused: a draft is stored and shown.
@@ -418,7 +427,10 @@ func (s *Store) Add(r Request) (*Draft, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &Draft{ID: newID(), Rev: 1, State: Waiting, Origins: []Origin{r.Origin}, Why: r.Why, Card: r.Card, Person: person, People: people, Images: images, Linked: r.Linked, Due: r.Due, SendAt: r.SendAt, Created: s.now(), Updated: s.now(), Expires: s.now().Add(Lifetime)}
+	d := &Draft{ID: newID(), Rev: 1, State: Waiting, Origins: []Origin{r.Origin}, Why: r.Why, Card: r.Card, Person: person, People: people, Images: images, Linked: r.Linked, Bot: r.bot, Due: r.Due, SendAt: r.SendAt, Created: s.now(), Updated: s.now(), Expires: s.now().Add(Lifetime)}
+	if d.Bot {
+		d.Ref, d.SendAt = shorten(r.Ref, 64), time.Time{}
+	}
 	d.Payload = Payload{AppID: s.lark.AppID(), ChatID: r.To, ParentID: r.ParentID}
 	var err2 error
 	if r.Outside != nil {
@@ -698,6 +710,9 @@ func (s *Store) Replace(id string, r Request) (*Draft, error) {
 		if why != "" {
 			d.Why = why
 		}
+		if d.Bot {
+			d.Ref = shorten(r.Ref, 64)
+		}
 		d.Linked = append(slices.Clone(r.Linked), d.Linked...) // those not in it any more are not shown
 		if d.State == Waiting {
 			d.Before = "" // nothing was asked about the text this replaces
@@ -849,6 +864,9 @@ func (s *Store) picked(picks []Pick) ([]*Draft, error) {
 		if len(d.Sources) > 0 {
 			return nil, problem(400, "One of these is already a merged message. Undo that merge first.")
 		}
+		if d.Bot {
+			return nil, problem(400, "A reply that %s proposed answers one request, so it stays by itself.", s.cfg.SenderName)
+		}
 		if d.To.ID != s.data.Drafts[picks[0].ID].To.ID {
 			return nil, problem(400, "Only messages for the same chat can be merged.")
 		}
@@ -896,6 +914,9 @@ func (s *Store) restore(m *Draft) {
 // replier is who handles the replies unless the owner says otherwise: the session
 // that wrote the draft, or the first of several.
 func (d *Draft) replier() string {
+	if d.Bot {
+		return ""
+	}
 	if d.Replies != nil && (*d.Replies == "" || slices.ContainsFunc(d.Origins, func(o Origin) bool { return o.ID == *d.Replies })) {
 		return *d.Replies
 	}
@@ -907,7 +928,7 @@ func (s *Store) Choose(id, own string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d := s.data.Drafts[id]
-	if d == nil || !d.pending() || d.Question != nil {
+	if d == nil || !d.pending() || d.Question != nil || d.Bot {
 		return errGone
 	}
 	if own != "" && !slices.ContainsFunc(d.Origins, func(o Origin) bool { return o.ID == own }) {
@@ -1017,6 +1038,9 @@ func (s *Store) Ask(id string, rev int, text string) error {
 
 // tell queues an event for the session that wrote t.
 func (s *Store) tell(t *Draft, e Event) {
+	if t.Bot && e.State != Changes {
+		return // its program looks at the draft itself
+	}
 	s.data.Seq++
 	e.Seq, e.DraftID, e.Origin, e.Why = s.data.Seq, t.ID, t.Origins[0].ID, t.Why
 	s.data.Events = append(s.data.Events, e)
@@ -1036,7 +1060,7 @@ func (s *Store) check(id string, rev int, hash, own string) (*Draft, error) {
 	if d.Rev != rev || d.Payload.Hash() != hash {
 		return nil, errChanged
 	}
-	if own != "" && !slices.ContainsFunc(d.Origins, func(o Origin) bool { return o.ID == own }) {
+	if own != "" && (d.Bot || !slices.ContainsFunc(d.Origins, func(o Origin) bool { return o.ID == own })) {
 		return nil, problem(400, "That thread did not write this message.")
 	}
 	if err := s.settled(d); err != nil {
@@ -1061,7 +1085,7 @@ func (s *Store) Send(id string, rev int, hash, own string, proof Proof) (*Draft,
 		return nil, err
 	}
 	was := *d
-	d.State, d.Own, d.Proof, d.SendAt, d.Stopped = Sending, own, &proof, time.Time{}, ""
+	d.State, d.Own, d.Proof, d.SendAt, d.Stopped, d.Claiming = Sending, own, &proof, time.Time{}, "", d.Bot
 	if err := s.save(); err != nil {
 		*d = was
 		s.mu.Unlock()
@@ -1069,6 +1093,13 @@ func (s *Store) Send(id string, rev int, hash, own string, proof Proof) (*Draft,
 	}
 	approved := clone(d)
 	s.mu.Unlock()
+	if d.Bot {
+		if yes, err := s.claim(d); !yes || err != nil {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return clone(d), err
+		}
+	}
 	return s.post(d, approved, false)
 }
 
@@ -1093,6 +1124,9 @@ func (s *Store) post(d, approved *Draft, later bool) (*Draft, error) {
 		s.finish(d, Sent, "")
 	case errors.Is(err, ErrUnsure):
 		s.finish(d, Unsure, "Lark gave no clear answer.")
+	case d.Bot: // its request is open again as well
+		err = s.stop(d, "Lark refused this: "+shorten(err.Error(), 300))
+		return clone(d), err
 	case later:
 		return clone(d), s.stop(d, fmt.Sprintf("Lark refused this at %s: %s", clock(d.SendAt, s.now()), shorten(err.Error(), 300)))
 	default:
@@ -1195,7 +1229,7 @@ func (s *Store) Events(prefix string) ([]Event, <-chan struct{}) {
 	defer s.mu.Unlock()
 	out := []Event{}
 	for _, e := range s.data.Events {
-		if strings.HasPrefix(e.Origin, prefix) && s.cfg.Wakes == nil {
+		if strings.HasPrefix(e.Origin, prefix) && (s.cfg.Wakes == nil || s.isBot(prefix)) {
 			out = append(out, e)
 		}
 	}

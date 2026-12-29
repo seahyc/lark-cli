@@ -49,6 +49,9 @@ func (s *Store) Remind() error {
 	var news []noted
 	var newest time.Time
 	for _, d := range s.in(Waiting) {
+		if d.Bot { // its own card is in the same chat
+			continue
+		}
 		if have != nil && slices.ContainsFunc(have.Items, func(n noted) bool { return n.ID == d.ID && !n.Done }) {
 			continue
 		}
