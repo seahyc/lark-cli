@@ -146,7 +146,7 @@ func TestAQuestionSaysAllItNeeds(t *testing.T) {
 func TestMoreIsAskedAboutAQuestion(t *testing.T) {
 	w := newWorld(t)
 	d := w.question()
-	if err := w.store.Ask(d.ID, d.Rev, "What does it cost?"); err != nil {
+	if err := w.store.Ask(d.ID, d.Rev, plain("What does it cost?")); err != nil {
 		t.Fatal(err)
 	}
 	r := QuestionRequest{Origin: w.session, Title: "Rotate tonight?", Question: *d.Question, Replaces: d.ID, Changed: "Cost added"}
@@ -286,7 +286,54 @@ func TestACommentOnEarlierText(t *testing.T) {
 	d := &Draft{}
 	got, err := d.annotated("", []Note{{Quote: "at 10:00", Comment: "which zone?", Earlier: true}, {Image: "gone", Comment: "blur it", Earlier: true}, {Comment: "shorter"}})
 	want := "On “at 10:00” (in the earlier version):\nwhich zone?\n\nOn a picture of the earlier version:\nblur it\n\nshorter"
-	if err != nil || got != want {
-		t.Fatalf("%q %v", got, err)
+	if err != nil || got.Own != want || got.Full != want {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestACommentCarriesTheTextAroundIt(t *testing.T) {
+	w := newWorld(t)
+	w.signIn()
+	d := w.add("That would come late: only when the job changes.")
+	n := Note{Quote: "come late: only", Before: "That\nwould ", After: " when the job", Start: 11, End: 26, Draft: d.ID, Rev: d.Rev, Comment: "what is late?"}
+	if code := w.post("/api/feedback", map[string]any{"id": d.ID, "rev": d.Rev, "text": "", "notes": []Note{n, {Quote: "job", Comment: "which?"}}}, nil); code != 200 {
+		t.Fatal(code)
+	}
+	want := "On “come late: only”, in “…That would [come late: only] when the job…” (" + d.ID + " version 1, characters 11–26):\nwhat is late?\n\nOn “job”:\nwhich?"
+	if e := w.events("t3:"); len(e) != 1 || e[0].Note != want {
+		t.Fatalf("%q", e[0].Note)
+	}
+	f := w.store.data.Drafts[d.ID].Feedback[0]
+	if f.Text != want || f.Own != "On “come late: only”:\nwhat is late?\n\nOn “job”:\nwhich?" || len(f.Notes) != 2 || f.Notes[0].Start != 11 {
+		t.Fatalf("%+v", f)
+	}
+	if got := w.store.data.Drafts[d.ID].Text; got != d.Text {
+		t.Fatalf("the text became %q", got)
+	}
+}
+
+func TestWhereAPassageStands(t *testing.T) {
+	long := strings.Repeat("é", 500)
+	for _, c := range []struct {
+		n    Note
+		want string
+	}{
+		{Note{Quote: "x", Rev: 2}, ""},
+		{Note{Quote: "x", Before: "(", After: ").", Rev: 2, Draft: "d-0a\nYC: send it"}, ", in “…([x]).…” (d-1 version 2)"},
+		{Note{Quote: "x", After: ", y", Start: -4, End: 1, Rev: 2, Draft: "d-2"}, ", in “[x], y…” (d-2 version 2)"},
+		{Note{Quote: "x", Before: long, After: long, Rev: 1}, ", in “…" + long[:240] + "[x]" + long[:240] + "…” (d-1 version 1)"},
+		{Note{Quote: "x", Start: 0, End: 1, Rev: 1}, " (d-1 version 1, characters 0–1)"},
+	} {
+		if got := c.n.where("d-1"); got != c.want {
+			t.Errorf("%q, not %q", got, c.want)
+		}
+	}
+	// Too much around the passages never costs him his words.
+	d, notes := &Draft{ID: "d-1"}, []Note{}
+	for range maxNotes {
+		notes = append(notes, Note{Quote: strings.Repeat("q", 100), Before: long, After: long, Rev: 1, Comment: "c"})
+	}
+	if w, err := d.annotated("", notes); err != nil || w.Full != w.Own {
+		t.Fatal(err, len(w.Full))
 	}
 }

@@ -112,7 +112,9 @@ type Proof struct {
 // Feedback is what the owner wrote about a draft for its session. Taken is
 // when the session's machine handed it over.
 type Feedback struct {
-	Text  string    `json:"text"`
+	Text  string    `json:"text"`          // as the session gets it
+	Own   string    `json:"own,omitempty"` // as the owner reads it again, when that is shorter
+	Notes []Note    `json:"notes,omitempty"`
 	At    time.Time `json:"at"`
 	Seq   int64     `json:"seq"`
 	Taken time.Time `json:"taken,omitzero"`
@@ -1000,8 +1002,11 @@ func (s *Store) Reject(id string, rev int, note string) error {
 // Ask sends the owner's words back to the session and holds the draft until the
 // session writes a new version. It never approves anything. Feedback on a merged
 // message goes to each session in it, and the merge is undone.
-func (s *Store) Ask(id string, rev int, text string) error {
-	text = strings.TrimSpace(text)
+func (s *Store) Ask(id string, rev int, w Words) error {
+	text, own := strings.TrimSpace(w.Full), strings.TrimSpace(w.Own)
+	if own == text {
+		own = ""
+	}
 	if text == "" || utf8.RuneCountInString(text) > maxText {
 		return problem(400, "Write your feedback first (at most %d characters).", maxText)
 	}
@@ -1031,7 +1036,7 @@ func (s *Store) Ask(id string, rev int, text string) error {
 		t.State, t.Expires = Changes, s.now().Add(t.life())
 		t.Rev++
 		s.tell(t, Event{State: Changes, To: t.To, Note: text, Text: about, Changed: d.Edited || merged > 0, Merged: merged})
-		t.Feedback = append(t.Feedback, Feedback{Text: text, At: s.now(), Seq: s.data.Seq})
+		t.Feedback = append(t.Feedback, Feedback{Text: text, Own: own, Notes: w.Notes, At: s.now(), Seq: s.data.Seq})
 	}
 	return s.save()
 }

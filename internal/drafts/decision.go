@@ -1,6 +1,7 @@
 package drafts
 
 import (
+	"cmp"
 	"fmt"
 	"log"
 	"slices"
@@ -47,6 +48,8 @@ type Answer struct {
 	Choice int       `json:"choice,omitempty"` // counted from 1; none when his words are the answer
 	Label  string    `json:"label,omitempty"`
 	Words  string    `json:"words,omitempty"` // his own, exactly
+	Full   string    `json:"full,omitempty"`  // with where the passages he commented on stand
+	Notes  []Note    `json:"notes,omitempty"`
 	By     string    `json:"by"`
 	At     time.Time `json:"at"`
 	How    string    `json:"how"` // "page", or "said" to a session
@@ -171,7 +174,7 @@ func (s *Store) Question(r QuestionRequest) (*Draft, error) {
 }
 
 // Answer records the owner's choice from the page.
-func (s *Store) Answer(id string, rev, choice int, words string) error {
+func (s *Store) Answer(id string, rev, choice int, words Words) error {
 	_, err := s.settle(id, rev, choice, words, nil)
 	return err
 }
@@ -186,11 +189,11 @@ func (s *Store) Record(id string, choice int, words string, said Spoken) (*Draft
 	if said.MessageID == "" || strings.TrimSpace(words) == "" {
 		return nil, problem(400, "Name the message and quote the owner's words from it.")
 	}
-	return s.settle(id, 0, choice, words, &said)
+	return s.settle(id, 0, choice, plain(words), &said)
 }
 
-func (s *Store) settle(id string, rev, choice int, words string, said *Spoken) (*Draft, error) {
-	words = strings.TrimSpace(words)
+func (s *Store) settle(id string, rev, choice int, w Words, said *Spoken) (*Draft, error) {
+	words, full := strings.TrimSpace(w.Own), strings.TrimSpace(w.Full)
 	if utf8.RuneCountInString(words) > maxText {
 		return nil, problem(400, "The answer is longer than %d characters.", maxText)
 	}
@@ -219,6 +222,9 @@ func (s *Store) settle(id string, rev, choice int, words string, said *Spoken) (
 		return nil, problem(400, "That message is from the future.")
 	}
 	a := &Answer{Choice: choice, Words: words, By: s.cfg.ownerName(), At: s.now(), How: "page", Said: said}
+	if a.Notes = w.Notes; full != words {
+		a.Full = full
+	}
 	if choice > 0 {
 		a.Label = d.Question.Choices[choice-1].Label
 	}
@@ -235,13 +241,14 @@ func (s *Store) settle(id string, rev, choice int, words string, said *Spoken) (
 }
 
 func (a *Answer) brief() string {
+	words := cmp.Or(a.Full, a.Words)
 	switch {
 	case a.Choice == 0:
-		return a.Words
-	case a.Words == "":
+		return words
+	case words == "":
 		return fmt.Sprintf("%d. %s", a.Choice, a.Label)
 	}
-	return fmt.Sprintf("%d. %s\n%s", a.Choice, a.Label, a.Words)
+	return fmt.Sprintf("%d. %s\n%s", a.Choice, a.Label, words)
 }
 
 func (c *Config) ownerName() string {

@@ -44,7 +44,7 @@ func TestOutcomesGoToTheQueueUntilTheSessionWasTold(t *testing.T) {
 	ctx := context.Background()
 
 	d := w.add("hello")
-	w.store.Ask(d.ID, 1, "shorter")
+	w.store.Ask(d.ID, 1, plain("shorter"))
 	if _, err := w.store.passOn(ctx); err == nil {
 		t.Fatal("a queue that is down went unnoticed")
 	}
@@ -80,7 +80,7 @@ func TestOutcomesGoToTheQueueUntilTheSessionWasTold(t *testing.T) {
 		t.Fatal("something is still on its way")
 	}
 	// Told in vain: the page must not claim it arrived.
-	w.store.Ask(d.ID, w.store.data.Drafts[d.ID].Rev, "again")
+	w.store.Ask(d.ID, w.store.data.Drafts[d.ID].Rev, plain("again"))
 	w.store.passOn(ctx)
 	if posts[2].id == id {
 		t.Fatal("two outcomes share an id")
