@@ -40,7 +40,8 @@ lark draft add --to oc_12345 --parent-id om_abcdef --why "..." --text - < reply.
 lark draft add --to ou_abc --image a.png --image b.png --why "..." --text "...{{image}}..."   # private group with one person
 lark draft add --to ou_aaa,ou_bbb,ou_ccc --why "..." --text "@{ou_aaa} @{ou_bbb} @{ou_ccc} hello"   # private group with several people
 lark draft list                                               # every draft that waits, from any session on this machine; --mine: this session's
-lark draft show d-abc                                         # state, feedback, message id
+lark draft show d-abc                                         # anything on the page, any machine: state, feedback, message id, whose
+lark draft list --all                                         # everything on the page, from every machine, settled too
 lark draft replace d-abc --changed "Shorter" --text "..."     # new version, with one line on what is new
 lark draft add --to oc_12345 --send-at 09:00 --why "..." --text "..."   # proposes when it goes out
 lark draft hold d-abc --until "the fix is live"                # must not go out before that

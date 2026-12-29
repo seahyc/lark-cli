@@ -153,6 +153,22 @@ func (s *Store) AgentHandler() http.Handler {
 		}
 		return map[string]any{"drafts": out, "page": s.cfg.Origin, "waiting_on_other_machines": others}, nil
 	})
+	// Everything on the page, to read, for a machine of the owner's own sessions.
+	reader := func(c Client, id string) (any, error) {
+		if c.Bot || c.Only != "" {
+			return nil, problem(403, "This credential reads only its own.")
+		}
+		all := s.Everything(id)
+		if id != "" {
+			if len(all) == 0 {
+				return nil, problem(404, "The page has no item %s. Settled ones are kept for a month, answers for a year.", id)
+			}
+			return all[0], nil
+		}
+		return map[string]any{"items": all, "page": s.cfg.Origin}, nil
+	}
+	handle("GET /agent/items", func(c Client, r *http.Request) (any, error) { return reader(c, "") })
+	handle("GET /agent/items/{id}", func(c Client, r *http.Request) (any, error) { return reader(c, r.PathValue("id")) })
 	// The courier of a machine: what to read and send for the owner in other apps.
 	handle("GET /agent/errands", func(c Client, r *http.Request) (any, error) {
 		seconds, _ := strconv.Atoi(r.URL.Query().Get("wait"))
