@@ -65,7 +65,7 @@ func TestChatPictureOnlyForThree(t *testing.T) {
 	} {
 		f := three()
 		change(f)
-		if p := setChatPicture(f, "oc_1", owner, true, false); p.Action != "skipped" || p.Why == "" || len(f.set) != 0 {
+		if p := setChatPicture(f, "oc_1", owner, true, false, nil); p.Action != "skipped" || p.Why == "" || len(f.set) != 0 {
 			t.Errorf("%s: %+v, set %v", name, p, f.set)
 		}
 	}
@@ -73,21 +73,33 @@ func TestChatPictureOnlyForThree(t *testing.T) {
 
 func TestChatPictureDryRunThenApply(t *testing.T) {
 	f := three()
-	if p := setChatPicture(f, "oc_1", owner, false, false); p.Action != "would_set" || len(f.set) != 0 {
+	if p := setChatPicture(f, "oc_1", owner, false, false, nil); p.Action != "would_set" || len(f.set) != 0 {
 		t.Fatalf("dry run: %+v, set %v", p, f.set)
 	}
-	if p := setChatPicture(f, "oc_1", owner, true, false); p.Action != "set" || !slices.Equal(f.set, []string{"oc_1 img_1"}) {
+	if p := setChatPicture(f, "oc_1", owner, true, false, nil); p.Action != "set" || !slices.Equal(f.set, []string{"oc_1 img_1"}) {
 		t.Fatalf("apply: %+v, set %v", p, f.set)
 	}
 	f = three()
 	f.chat.Avatar = chosen
-	if p := setChatPicture(f, "oc_1", owner, true, true); p.Action != "set" {
+	if p := setChatPicture(f, "oc_1", owner, true, true, nil); p.Action != "set" {
 		t.Fatalf("force: %+v", p)
 	}
 	f = three()
 	f.noUpload = true
-	if p := setChatPicture(f, "oc_1", owner, true, false); p.Action != "failed" || len(f.set) != 0 {
+	if p := setChatPicture(f, "oc_1", owner, true, false, nil); p.Action != "failed" || len(f.set) != 0 {
 		t.Fatalf("failed upload: %+v", p)
+	}
+}
+
+func TestChatPictureGivenImage(t *testing.T) {
+	f := three()
+	if p := setChatPicture(f, "oc_1", owner, true, false, []byte("drawn")); p.Action != "set" || len(f.set) != 1 {
+		t.Fatalf("%+v, set %v", p, f.set)
+	}
+	f = three()
+	f.chat.UserCount = 3
+	if p := setChatPicture(f, "oc_1", owner, true, false, []byte("drawn")); p.Action != "skipped" || len(f.set) != 0 {
+		t.Fatalf("not three: %+v, set %v", p, f.set)
 	}
 }
 

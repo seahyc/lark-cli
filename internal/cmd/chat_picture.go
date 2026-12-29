@@ -151,12 +151,18 @@ func planChatPicture(l pictureLark, chatID, owner string, force bool) (chatPictu
 	return p, colleague, nil
 }
 
-// setChatPicture plans, and with apply sets, the picture of one chat.
-func setChatPicture(l pictureLark, chatID, owner string, apply, force bool) chatPicture {
+// setChatPicture plans, and with apply sets, the picture of one chat: given, or
+// without one, the two profile pictures.
+func setChatPicture(l pictureLark, chatID, owner string, apply, force bool, given []byte) chatPicture {
 	p, colleague, err := planChatPicture(l, chatID, owner, force)
 	if err == nil && apply && p.Action == "would_set" {
 		var key string
-		if key, err = threesomeKey(l, colleague, owner); err == nil {
+		if given != nil {
+			key, err = l.Upload(given)
+		} else {
+			key, err = threesomeKey(l, colleague, owner)
+		}
+		if err == nil {
 			if err = l.SetAvatar(chatID, key); err == nil {
 				p.Action = "set"
 			}
@@ -266,7 +272,7 @@ func (a apiPictureLark) SetAvatar(chatID, imageKey string) error {
 
 var (
 	chatPictureAll, chatPictureApply, chatPictureForce bool
-	chatPicturePreview                                 string
+	chatPicturePreview, chatPictureImage               string
 )
 
 var chatPictureCmd = &cobra.Command{
@@ -284,6 +290,7 @@ Examples:
   lark chat picture oc_…                        # what would happen
   lark chat picture oc_… --preview /tmp/a.png   # draw it to a file, change nothing
   lark chat picture oc_… --apply
+  lark chat picture oc_… --image drawn.png --apply   # a picture you made (PNG or JPEG)
   lark chat picture --all                       # every group of three, dry run
   lark chat picture --all --apply`,
 	Args: cobra.MaximumNArgs(1),
@@ -291,8 +298,15 @@ Examples:
 		if chatPictureAll == (len(args) == 1) {
 			output.Fatalf("VALIDATION_ERROR", "give one chat id, or --all")
 		}
-		if chatPictureAll && (chatPictureForce || chatPicturePreview != "") {
-			output.Fatalf("VALIDATION_ERROR", "--force and --preview work on one chat only")
+		if chatPictureAll && (chatPictureForce || chatPicturePreview != "" || chatPictureImage != "") {
+			output.Fatalf("VALIDATION_ERROR", "--force, --preview and --image work on one chat only")
+		}
+		var given []byte
+		if chatPictureImage != "" {
+			var err error
+			if given, err = os.ReadFile(chatPictureImage); err != nil {
+				output.Fatal("VALIDATION_ERROR", err)
+			}
 		}
 		client := api.NewClient()
 		me, err := client.GetCurrentUser()
@@ -319,7 +333,7 @@ Examples:
 			return
 		}
 		if !chatPictureAll {
-			output.JSON(setChatPicture(l, args[0], me.OpenID, chatPictureApply, chatPictureForce))
+			output.JSON(setChatPicture(l, args[0], me.OpenID, chatPictureApply, chatPictureForce, given))
 			return
 		}
 		ids, err := l.Chats()
@@ -328,7 +342,7 @@ Examples:
 		}
 		results, others := []chatPicture{}, 0
 		for _, id := range ids {
-			p := setChatPicture(l, id, me.OpenID, chatPictureApply, false)
+			p := setChatPicture(l, id, me.OpenID, chatPictureApply, false, nil)
 			if p.Action == "skipped" && p.Colleague == "" && !strings.Contains(p.Name, " & ") {
 				others++ // ordinary groups would bury the ones that matter
 				continue
@@ -344,5 +358,6 @@ func init() {
 	chatPictureCmd.Flags().BoolVar(&chatPictureApply, "apply", false, "Change the pictures (default: only say what would change)")
 	chatPictureCmd.Flags().BoolVar(&chatPictureForce, "force", false, "Replace a picture someone set (one chat)")
 	chatPictureCmd.Flags().StringVar(&chatPicturePreview, "preview", "", "Draw the picture to this PNG file and change nothing (one chat)")
+	chatPictureCmd.Flags().StringVar(&chatPictureImage, "image", "", "Set this PNG or JPEG instead of the two profile pictures (one chat)")
 	chatCmd.AddCommand(chatPictureCmd)
 }

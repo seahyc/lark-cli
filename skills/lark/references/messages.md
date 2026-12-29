@@ -707,6 +707,7 @@ The colleague's profile picture on the left, the signed-in user's on the right; 
 lark chat picture oc_xxx                        # dry run: what would happen
 lark chat picture oc_xxx --preview /tmp/a.png   # draw it to a file, change nothing
 lark chat picture oc_xxx --apply                # --force replaces a picture someone set
+lark chat picture oc_xxx --image a.png --apply  # a picture you made, e.g. a cartoon of the two
 lark chat picture --all [--apply]               # every such group the bot is in
 ```
 
