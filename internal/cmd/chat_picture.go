@@ -18,7 +18,7 @@ import (
 )
 
 // A private group of three (the owner, the bot and one colleague) shows the
-// colleague's and the owner's profile pictures side by side.
+// colleague's and the owner's profile pictures as yin and yang.
 
 // pictureLark is what group pictures need from Lark.
 type pictureLark interface {
@@ -273,7 +273,7 @@ var chatPictureCmd = &cobra.Command{
 	Use:   "picture [chat-id]",
 	Short: "Set the picture of a private group of three (you, the bot, one colleague)",
 	Long: `Set the picture of a private group of exactly you, the bot and one colleague:
-their profile picture on the left, yours on the right.
+both profile pictures interlocked as yin and yang, theirs above, yours below.
 
 Nothing changes without --apply. Always acts as the bot; "you" are the signed-in
 user. A group whose picture someone already set is left alone (--force replaces
