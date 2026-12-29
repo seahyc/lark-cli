@@ -91,6 +91,11 @@ with the bot; no other direct chat is accepted. Put a TLS proxy that keeps the `
 never expose `agent`. `owner_id` and `owner_name` are needed for drafts to one person: their private group is called
 "<person> & <owner_name>". A client's sessions must have ids that start with its `prefix`, and it sees only those.
 
+A client with `"only": "recipients"` is a checker: it may only ask where the waiting messages go (`GET
+/agent/recipients`) and say whom the owner has never written to and whom that looks like (`POST /agent/recipients`).
+With one configured, the page says "First message to this address", shows a look-alike beside the usual one and asks
+for a second tap before sending to it, and says when the check could not run.
+
 How it stays honest:
 
 - The service asks Lark for the chat's name, its members and the message replied to. The page draws the message from
