@@ -337,3 +337,47 @@ func TestWhereAPassageStands(t *testing.T) {
 		t.Fatal(err, len(w.Full))
 	}
 }
+
+func TestSomethingToRead(t *testing.T) {
+	w := newWorld(t)
+	w.signIn()
+	ask := func(q Question, replaces string) (*Draft, error) {
+		return w.store.Question(QuestionRequest{Origin: w.session, Title: "The January plan", Question: q, Replaces: replaces})
+	}
+	for _, bad := range []Question{
+		{Link: "http://example.com/a", Context: "x"}, {Link: "javascript:alert(1)", Context: "x"}, {Link: "https://a:b@example.com", Context: "x"}, {Link: "https://example.com"},
+		{Link: "https://example.com", Context: "x", Choices: []Choice{{"Yes", ""}, {"No", ""}}}, {Link: "https://example.com", Context: "x", Risks: "some"},
+		{Link: "https://example.com", Context: "x", Choices: []Choice{{strings.Repeat("a", 25), ""}}},
+	} {
+		if _, err := ask(bad, ""); err == nil {
+			t.Fatalf("%+v was taken", bad)
+		}
+	}
+	d, err := ask(Question{Link: "https://example.com/plan", Context: "Check **the dates** in\n[part 2](https://example.com/2).", Choices: []Choice{{"Looks good", ""}}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := NewPage(w.store).view(d, nil); v.App != "To read" || v.Question.Link != "https://example.com/plan" {
+		t.Fatalf("%+v", v)
+	}
+	if d.Why != "Check the dates in part 2." {
+		t.Fatalf("%q", d.Why)
+	}
+	if _, err := ask(w.question().withLink(""), d.ID); err == nil {
+		t.Fatal("a question took the place of something to read")
+	}
+	if code := w.post("/api/feedback", map[string]any{"id": d.ID, "rev": d.Rev, "text": "Part 2 is wrong."}, nil); code != 200 {
+		t.Fatal(code)
+	}
+	if d, err = ask(Question{Link: "https://example.com/plan2", Context: "Dates corrected."}, d.ID); err != nil || d.State != Waiting || d.Question.Choices[0].Label != "Done" {
+		t.Fatalf("%+v %v", d, err)
+	}
+	if code := w.post("/api/answer", map[string]any{"id": d.ID, "rev": d.Rev, "choice": 1}, nil); code != 200 {
+		t.Fatal(code)
+	}
+	if got := w.store.data.Drafts[d.ID]; got.State != Decided || got.Answer.Label != "Done" {
+		t.Fatalf("%+v", got.Answer)
+	}
+}
+
+func (d *Draft) withLink(link string) Question { q := *d.Question; q.Link = link; return q }

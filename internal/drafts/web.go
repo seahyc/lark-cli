@@ -601,6 +601,9 @@ func (p *Page) view(d *Draft, around *talk) view {
 	}
 	if d.Question != nil {
 		v.App, v.Kind, v.Question, v.Answer = "Decisions", "", d.Question, d.Answer
+		if d.Question.Link != "" {
+			v.App = "To read"
+		}
 	}
 	if d.open() && d.Question == nil {
 		if around != nil {
