@@ -41,14 +41,18 @@ func at(m image.Image, x, y int) color.RGBA {
 }
 
 func TestHalves(t *testing.T) {
-	red, blue := color.RGBA{255, 0, 0, 255}, color.RGBA{0, 0, 255, 255}
+	red, blue, white := color.RGBA{255, 0, 0, 255}, color.RGBA{0, 0, 255, 255}, color.RGBA{255, 255, 255, 255}
 	m := compose(t, Person{Name: "Ann", Picture: solid(100, 100, red)}, Person{Name: "Bo", Picture: solid(300, 200, blue)})
 	for _, p := range []struct {
-		x    int
+		x, y int
 		want color.RGBA
-	}{{10, red}, {310, red}, {320, color.RGBA{255, 255, 255, 255}}, {330, blue}, {630, blue}} {
-		if got := at(m, p.x, 320); got != p.want {
-			t.Errorf("at x=%d got %v, want %v", p.x, got, p.want)
+	}{
+		{10, 320, red}, {630, 320, blue}, // the two sides
+		{360, 160, red}, {280, 480, blue}, // the S swings right at the top and left at the bottom
+		{320, 320, white}, {375, 160, white}, {265, 480, white},
+	} {
+		if got := at(m, p.x, p.y); got != p.want {
+			t.Errorf("at %d,%d got %v, want %v", p.x, p.y, got, p.want)
 		}
 	}
 }
@@ -56,18 +60,18 @@ func TestHalves(t *testing.T) {
 func TestNoPictureShowsInitials(t *testing.T) {
 	m := compose(t, Person{Name: "Rizky Prawira Negoro"}, Person{Name: "王", Picture: []byte("not a picture")})
 	white := color.RGBA{255, 255, 255, 255}
-	for side, from := range []int{0, half + gap} {
-		ground, lit := at(m, from+5, 5), 0
+	for i, from := range []int{40, 400} {
+		ground, lit := at(m, from, 100), 0
 		if ground == white {
-			t.Errorf("half %d has no ground", side)
+			t.Errorf("half %d has no ground", i)
 		}
-		for x := from; x < from+half-gap; x++ {
+		for x := from; x < from+200; x++ {
 			if at(m, x, 320) == white || at(m, x, 290) == white {
 				lit++
 			}
 		}
 		if lit == 0 {
-			t.Errorf("half %d has no letters", side)
+			t.Errorf("half %d has no letters", i)
 		}
 	}
 }

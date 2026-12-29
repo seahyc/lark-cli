@@ -18,7 +18,7 @@ import (
 )
 
 // A private group of three (the owner, the bot and one colleague) shows the
-// colleague's and the owner's profile pictures side by side.
+// colleague's and the owner's profile pictures, with a gentle S between them.
 
 // pictureLark is what group pictures need from Lark.
 type pictureLark interface {

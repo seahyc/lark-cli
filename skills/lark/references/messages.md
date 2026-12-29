@@ -701,7 +701,7 @@ Notes:
 
 ### Group picture for a private group of three
 
-The colleague's profile picture on the left, the signed-in user's on the right; initials for someone without one.
+The colleague's profile picture on the left, the signed-in user's on the right, a gentle yin-yang S between them; initials for someone without one.
 
 ```bash
 lark chat picture oc_xxx                        # dry run: what would happen
