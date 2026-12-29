@@ -325,7 +325,7 @@ function comment(d, about, done) {
 function pinned(d) {
   if (!of(d).length) return "";
   return make("ul", { className: "pins" }, ...of(d).map((n) => {
-    const open = make("button", { type: "button", title: "Change this comment" }, n.quote || n.image ? make("em", {}, earlier(d, n) ? "Earlier version: " : "", ...(n.quote ? cited(n) : [n.name])) : "", make("span", { textContent: n.comment }));
+    const open = make("button", { type: "button", title: "Change this comment" }, n.quote || n.image ? make("em", {}, earlier(d, n) ? "Earlier version: " : "", n.quote ? `“${n.quote}”` : n.name) : "", make("span", { textContent: n.comment }));
     const drop = make("button", { type: "button", className: "drop", textContent: "×", ariaLabel: "Remove this comment" });
     open.onclick = () => comment(d, n);
     drop.onclick = () => { pin(d.id, of(d).filter((o) => o.id !== n.id)); render(true); };
@@ -471,13 +471,14 @@ function landing(d) {
   const words = (m) => { const all = [...(m.text || "a picture").replace(/\s+/g, " ").trim()]; return `“${all.slice(0, 52).join("")}${all.length > 52 ? "…" : ""}”`; };
   const opens = (m) => (m.link ? make("a", { href: m.link, target: "_blank", rel: "noreferrer", title: `Open it in ${d.app}` }, words(m), outside()) : words(m));
   if (d.lost) out.push(make("p", { className: "lands wait", textContent: `Lark can’t confirm this chat just now. Its name and people are from ${clock(d.known)}.` }));
-  if (!d.parent && !d.reply) return [...out, line(make("strong", { textContent: "New post" }), d.to.direct || d.to.new ? "" : ", not in a thread")];
-  const root = d.said?.find((m) => m.began), answered = d.said?.find((m) => m.id === d.parent) || d.reply;
+  if (!d.parent && !d.reply) return [...out, line("New post")];
+  const root = d.said?.find((m) => m.began), shown = d.said?.find((m) => m.id === d.parent), answered = shown || d.reply;
+  if (shown) return [...out, line("Reply to ", make("strong", { textContent: shown.from }), " in ", root && root.id !== d.parent ? `${root.from}’s thread` : "a thread")];
   const answers = answered ? ["answers ", make("strong", { textContent: answered.from }), ": ", opens(answered)] : ["Lark doesn’t show the message it answers"];
   if (root && root.id === d.parent) return [...out, line(make("strong", { textContent: "Thread" }), " under ", make("strong", { textContent: root.from }), "’s message: ", opens(root))];
   if (root) return [...out, line(make("strong", { textContent: "Thread" }), " started by ", make("strong", { textContent: root.from }), ": ", opens(root)), line("Here it ", ...answers)];
-  const missing = d.decided ? "" : !d.looked ? "Looking up who started the thread…" : "Lark can’t show how the thread began.";
-  return [...out, line(make("strong", { textContent: "In a thread" }), ", ", ...answers), ...(missing ? [make("p", { className: d.looked ? "lands wait" : "lands", textContent: missing })] : [])];
+  const missing = !d.decided && d.looked ? "Lark can’t show how the thread began." : "";
+  return [...out, line(make("strong", { textContent: "In a thread" }), ", ", ...answers), ...(missing ? [make("p", { className: "lands wait", textContent: missing })] : [])];
 }
 
 // ---- who it tags ----
@@ -486,9 +487,21 @@ const retag = (d, button, change) => during(button, "…", async () => {
   try { await call("/api/tags", { id: d.id, rev: d.rev, ...change }); } finally { await refresh(true); }
   say("Changed. Read the message again before you send it.", true);
 });
+// Offered among the links while nobody is tagged.
+function tagger(d) {
+  if (d.question || d.vault || d.outside || d.group !== "needs" || d.tags?.length) return null;
+  return pickTags(d, "Tag people");
+}
+function pickTags(d, label) {
+  const more = make("button", { type: "button", className: "text", textContent: label });
+  more.onclick = () => choosePeople(d, more);
+  more.disabled = !d.people?.length;
+  more.title = more.disabled ? "Lark can’t say just now who is in this chat" : "";
+  return more;
+}
 function tagged(d) {
   const mine = d.group === "needs", all = d.tags || [];
-  if (d.question || d.vault || d.outside || (!mine && !all.length)) return "";
+  if (d.question || d.vault || d.outside || !all.length) return "";
   const chips = all.map((t) => {
     const chip = make("span", { className: "tag" + (t.away ? " away" : t.you ? " you" : "") }, make("span", { textContent: "@" + t.name }), t.you ? " (you)" : t.more ? make("small", { textContent: " " + t.more }) : "");
     if (mine) {
@@ -498,11 +511,10 @@ function tagged(d) {
     }
     return chip;
   });
-  const more = mine && make("button", { type: "button", className: "text", textContent: all.length ? "Change" : "Tag people" });
-  if (more) { more.onclick = () => choosePeople(d, more); more.disabled = !d.people?.length; more.title = more.disabled ? "Lark can’t say just now who is in this chat" : ""; }
+  const more = mine && pickTags(d, "Change");
   const away = all.filter((t) => t.away && t.name !== t.id).map((t) => t.name);
   if (away.length) chips.push(make("p", { className: "wait", textContent: `${away.join(", ")} ${away.length > 1 ? "aren’t" : "isn’t"} in this chat, so Lark may not tell them.` }));
-  return make("div", { className: "tags" }, make("span", { className: "soft", textContent: all.length ? "Tags" : "Tags nobody" }), ...chips, more || "");
+  return make("div", { className: "tags", role: "group", ariaLabel: "Tags" }, ...chips, more || "");
 }
 
 // Everybody in the chat. Several at once, or with `name` the one person a plain @Name means.
@@ -591,16 +603,11 @@ const finger = matchMedia("(pointer: coarse)");
 // The box is ready to type in, except where that would push a keyboard over the message.
 const ready = () => { if (!finger.matches) $("box")?.focus({ preventScroll: true }); };
 
-const unsent = (d) => {
-  const n = of(d).length;
-  return n ? make("em", { textContent: `${count(n)} saved, not sent yet.` + (d.group === "needs" && !d.question ? " Share or remove " + (n === 1 ? "it" : "them") + " before you send the message." : "") }) : "";
-};
-
 // One box, always open, and two buttons. Only the lit one can be pressed, and ⌘↵ presses it.
 // `now` says which that is.
 function box(d, { value, label, hint, first, second, now }) {
   const area = make("textarea", { id: "box", rows: 1, value, placeholder: hint });
-  const fit = () => { area.style.height = "auto"; area.style.height = area.scrollHeight + "px"; };
+  const fit = () => { area.style.height = "auto"; area.style.height = area.scrollHeight + area.offsetHeight - area.clientHeight + "px"; };
   const light = () => {
     const main = now();
     for (const b of [first, second]) {
@@ -625,7 +632,7 @@ function box(d, { value, label, hint, first, second, now }) {
   area.onblur = () => setTimeout(() => { if (!typing() && !busy) render(false); }, 1000); // what came in meanwhile
   requestAnimationFrame(fit);
   light();
-  return { area, light, node: make("div", { className: "box" }, pinned(d), make("label", { htmlFor: "box" }, label, unsent(d)), area, keep, make("div", { className: "does" }, first, second || "")) };
+  return { area, light, node: make("div", { className: "box" }, pinned(d), make("label", { htmlFor: "box", className: "aside" }, label), area, keep, make("div", { className: "does" }, first, second || "")) };
 }
 const typing = () => (document.activeElement?.id === "box" && typed.has(chosen)) || !!document.querySelector("dialog[open]") || !!selected();
 
@@ -708,7 +715,7 @@ const picked = (d) => picks.get(d.id) ?? d.question.recommend;
 function decision(d) {
   const q = d.question, node = make("article", { id: "message", className: "question " + d.group + faded(d) });
   const part = (name, text) => make("section", {}, make("h2", { textContent: name }), ...rich(text));
-  if (fresh(d)) node.append(make("p", { className: "wait", textContent: `New version. ${d.changed || ""}` }), d.feedback?.length ? make("p", { className: "soft", textContent: `You had asked: “${wished(d)}”` }) : "");
+  if (fresh(d)) node.append(make("p", { className: "wait", textContent: `New version. ${d.changed || ""}` }));
   if (d.group === "needs" && d.due) node.append(make("p", { className: "wait", textContent: `${q.link ? "To read" : "Needs an answer"} by ${clock(d.due)}.` }));
   if (d.answer && stay?.id !== d.id) node.append(verdict(d.answer, !!q.link)); // else it stands below, where he answered
   if (q.link) {
@@ -716,13 +723,13 @@ function decision(d) {
     node.append(...rich(q.context), opens, q.about ? make("p", { className: "soft", textContent: `It is about ${q.about}.` }) : "");
     return ending(d, node);
   }
-  node.append(...rich(q.context), part("Risks, and how they are handled", q.risks), part("What else it changes", q.effects), part("Trade-offs", q.trade_offs), part(`Recommended: ${q.choices[q.recommend - 1].label}`, q.because), q.about ? make("p", { className: "soft", textContent: `The answer applies to ${q.about}.` }) : "");
+  node.append(...rich(q.context), part("Risks, and how they are handled", q.risks), part("What else it changes", q.effects), part("Trade-offs", q.trade_offs), q.about ? make("p", { className: "soft", textContent: `The answer applies to ${q.about}.` }) : "");
 
-  const box = make("fieldset", { className: "choices", disabled: d.group !== "needs" }, make("legend", { textContent: "Your choices" }));
-  [...q.choices, { label: "Something else", detail: "Write your own answer below" }].forEach((c, i, all) => {
+  const box = make("fieldset", { className: "choices", disabled: d.group !== "needs" }, make("legend", { className: "aside", textContent: "Your choices" }));
+  [...q.choices, { label: "Something else" }].forEach((c, i, all) => {
     const n = i === all.length - 1 ? 0 : i + 1, tick = make("input", { type: "radio", name: "choice", value: n, checked: (d.answer ? d.answer.choice || 0 : picked(d)) === n });
     tick.onchange = () => { picks.set(d.id, n); swap(d); if (!n) $("box")?.focus(); };
-    box.append(make("label", {}, tick, make("span", {}, make("strong", { textContent: c.label }), n === q.recommend ? make("em", { textContent: "Recommended" }) : "", c.detail ? make("small", { textContent: c.detail }) : "")));
+    box.append(make("label", {}, tick, make("span", {}, make("strong", { textContent: c.label }), n === q.recommend ? make("em", { textContent: "Recommended" }) : "", c.detail ? make("small", { textContent: c.detail }) : "", n === q.recommend ? make("small", { className: "because" }, ...rich(q.because)) : "")));
   });
   node.append(box);
   return ending(d, node);
@@ -730,7 +737,7 @@ function decision(d) {
 function ending(d, node) {
   if (d.group === "changing") {
     const last = d.feedback.at(-1);
-    node.append(make("p", { className: "soft", textContent: `You asked: “${wished(d)}” ${last?.taken ? "The thread is working on it, and this comes back to Pending." : "That has not reached the thread yet."}` }));
+    node.append(make("p", { className: "soft", textContent: `You asked: “${wished(d)}”${last?.taken ? "" : " That has not reached the thread yet."}` }));
   } else if (d.note && !d.answer) node.append(make("p", { className: "soft", textContent: `${ended[d.state]}: ${d.note}` }));
   return node;
 }
@@ -754,11 +761,12 @@ function answering(d) {
   answer.replaceChildren(yes);
   const b = box(d, { value: words(), label: "Note", hint: "", first: ask, second: answer, now: () => {
     const n = picked(d);
-    yes.textContent = d.question.link ? d.question.choices[0].label + (said(d) ? ", with this note" : "") : n ? `Answer “${d.question.choices[n - 1].label}”` + (said(d) ? " with this note" : "") : "Send my answer";
-    ask.disabled = !said(d);
-    return answer;
+    yes.textContent = d.question.link ? d.question.choices[0].label : n ? d.question.choices[n - 1].label : "Send my answer";
+    ask.disabled = ask.hidden = !said(d);
+    // What reads as a question is not sent off as part of an answer by the key.
+    return said(d) && /[?？]/.test([words(), ...of(d).map((o) => o.comment)].join(" ")) ? ask : answer;
   } });
-  swap = (q) => { b.area.placeholder = q.question.link ? "What should change, or what you think" : picked(q) ? "Add a note, or ask the thread something" : "Write your answer"; b.light(); };
+  swap = (q) => { b.area.placeholder = q.question.link ? "What should change, or what you think" : picked(q) ? "Add a note or a question" : "Write your answer"; b.light(); };
   swap(d);
   b.node.classList.add("answers");
   return b.node;
@@ -770,10 +778,10 @@ const vaultWord = { approved: "Approved", "partly approved": "Partly approved", 
 const vaultState = { waiting: "Waits for you", approved: "Approved, not used yet", "partly approved": "Partly approved, not used yet", denied: "You denied it", expired: "Expired", claimed: "Approved and in use", replaced: "A newer request took its place", revoked: "Revoked", "policy changed": "No longer valid: the vault’s rules changed" };
 function vault(d) {
   const v = d.vault, node = make("article", { id: "message", className: "question " + d.group + faded(d) }), waits = d.group === "needs";
-  node.append(make("h2", { textContent: vaultState[d.state] || d.state }), v.reason ? make("p", { textContent: v.reason }) : "");
+  node.append(waits ? "" : make("h2", { textContent: vaultState[d.state] || d.state }), v.reason ? make("p", { textContent: v.reason }) : "");
   const some = v.approved_operations && v.approved_operations < v.operations ? `${v.approved_operations} of ${v.operations} operations approved.` : v.operations ? `${v.operations} ${v.operations === 1 ? "operation" : "operations"}.` : "";
   node.append(make("p", { textContent: [some, waits ? `Expires ${clock(d.expires)}.` : ""].filter(Boolean).join(" ") }));
-  if (waits) node.append(make("p", { className: "soft", textContent: v.link ? "You see what it can do, and approve or deny it, on the vault’s page. This list only follows it." : "Its public address has closed. The thread that asked must send a new link." }));
+  if (waits && !v.link) node.append(make("p", { className: "soft", textContent: "Its public address has closed. The thread that asked must send a new link." }));
   return node;
 }
 
@@ -787,8 +795,8 @@ function message(d) {
   else if (d.reply) node.append(make("section", { className: "said" }, make("div", {}, make("p", { className: "by" }, make("strong", { textContent: d.reply.from })), make("p", { textContent: d.reply.text }))));
   if (d.unread) node.append(make("p", { className: "unread", textContent: d.offline ? "" : `${d.app} can’t be read just now, so newer messages may be missing here.` }));
 
-  const state = { needs: () => (d.parent || d.reply || !d.outside ? "not sent yet" : d.outside.subject ? "new email, not a reply" : "new message, not a reply"), held: () => "on hold, not sent", scheduled: () => `goes out ${when(d.send_at).replace(/^(?=\d)/, "at ")}` }[d.group];
-  node.append(make("p", { className: "by" }, make("strong", { textContent: d.sender }), ", ", state ? state() : stamp(d)), tagged(d));
+  const fresh_one = d.outside && !d.parent && !d.reply && d.group === "needs" ? (d.outside.subject ? ", new email, not a reply" : ", new message, not a reply") : "";
+  node.append(make("p", { className: "by" }, make("strong", { textContent: d.sender }), fresh_one), tagged(d));
   node.append(make("div", { className: "bubble" }, d.outside?.subject ? make("p", { className: "subject" }, make("strong", { textContent: d.outside.subject })) : "", ...d.lines.map((line) => make("p", {}, ...line.map((s) => segment(s.image ? { ...s, name: d.images?.find((i) => i.sha256 === s.image)?.name || "Picture" } : s))))));
 
   const seen = (d.linked || []).filter((m) => !m.id || !d.said?.some((s) => s.id === m.id));
@@ -800,8 +808,8 @@ function message(d) {
   for (const w of d.warnings || []) note(w, "bad");
   if (d.group === "changing") {
     const last = d.feedback.at(-1);
-    note([make("strong", { textContent: last?.taken ? `${d.bot ? d.sender : "The thread"} is writing a new version. ` : d.bot ? `${d.sender} is picking up your feedback. ` : "Your feedback has not reached the thread yet. " }), `You wrote: “${wished(d)}”`], "why");
-    note(last?.taken ? `Delivered ${clock(last.taken)}. The new version comes back to Pending by itself.` : d.bot ? "The new version comes back to Pending by itself." : `${d.threads[0].machine} may be asleep or offline. It goes out when it is back.`);
+    note(`You wrote: “${wished(d)}”`, "why");
+    if (!last?.taken) note(d.bot ? `${d.sender} is picking up your feedback.` : `Your feedback has not reached the thread yet. ${d.threads[0].machine} may be asleep or offline.`, "wait");
   } else if (d.group === "closed" && d.note) note((d.state === "rejected" ? "Your reason: " : "") + d.note, "why");
   if (about.childNodes.length) node.append(about);
   if (change && compare) node.append(change.sides());
@@ -817,7 +825,10 @@ function message(d) {
     }), "text"));
     if (d.merged) links.append(action("Separate them again", (b) => during(b, "Separating…", async () => { await call("/api/split", { id: d.id, rev: d.rev }); await refresh(true); }), "text"));
   }
-  links.append(make("small", { textContent: [`Written ${age(d.updated) === "now" ? "just now" : age(d.updated) + " ago"}`, !d.bot && d.threads[0].machine && `on ${d.threads[0].machine}`, d.edited && "edited by you", d.group === "needs" && `expires ${clock(d.expires)}`].filter(Boolean).join(", ") }));
+  const tag = tagger(d);
+  if (tag) links.prepend(tag);
+  const also = [d.edited && "Edited by you", d.group === "needs" && new Date(d.expires) - Date.now() < DAY && `Expires ${clock(d.expires)}`].filter(Boolean).join(". ");
+  if (also) links.append(make("small", { textContent: also }));
   node.append(links);
   return node;
 }
@@ -829,10 +840,10 @@ function reason(d) {
   if (d.offline) node.append(make("strong", { className: "wait", textContent: `The ${d.offline} is offline, and only it can send this. It waits here until then. ` }));
   if (d.stopped) node.append(make("strong", { className: "wait", textContent: d.stopped + " " }));
   if (d.group === "needs" && d.due) node.append(make("strong", { className: "wait", textContent: `Needed by ${clock(d.due)}. ` }));
-  if (change) node.append(make("strong", { textContent: "New version: " }), d.changed || change.line, d.feedback?.length ? `. You asked: “${wished(d)}”` : "");
+  if (change) node.append(make("strong", { textContent: "New version: " }), (d.changed || change.line).replace(/(?<![.!?])$/, "."));
   else node.append(d.why);
   if (d.bot) node.append(" ", make("span", { className: "from", textContent: `${d.sender} proposes this reply. Its card is in your Lark chat too; answering one closes both.` }));
-  else node.append(" ", make("span", { className: "from" }, "From ", ...d.threads.flatMap((t, i) => [i ? ", " : "", threadLink(t)])));
+  else node.append(" ", make("span", { className: "from" }, ...d.threads.flatMap((t, i) => [i ? ", " : "", threadLink(t)])));
   return node;
 }
 
@@ -878,12 +889,13 @@ function dock(d) {
     const has = said(d);
     if (more) { more.disabled = has || stop; more.className = has ? "quiet more" : "primary more"; }
     share.disabled = !has;
+    share.hidden = !has; // it comes with something to share
     if (none) none.disabled = has;
     if (go) { go.disabled = has || stop; go.title = has ? "Share or clear your feedback first" : stop ? "Settle the names above first" : ""; }
     return has || !go ? share : go;
   } });
   if (d.group === "needs") { if (!d.outside) b.node.querySelector(".does").prepend(none || ownership(d)); if (more) go.after(more); }
-  const why = d.group === "held" && make("p", { className: "until" }, d.until ? make("strong", { textContent: d.question ? "On hold until " : "Can’t be sent until " }) : "", d.until ? d.until + ". New versions stay on hold too." : "You put this aside.");
+  const why = d.group === "held" && make("p", { className: "until" }, d.until ? make("strong", { textContent: d.question ? "On hold until " : "Can’t be sent until " }) : "", d.until ? d.until + "." : "You put this aside.");
   return make("div", { className: "dock" }, why || "", d.group === "changing" ? settled(d) : "", settle(d), b.node);
 }
 // Feedback with its comments. What he wrote is kept until it has arrived.
@@ -913,7 +925,7 @@ function once(d, m, first) {
   const long = m.text.length > (first ? 160 : 320) || m.text.split("\n").length > (first ? 2 : 6), open = opened.has(m.id), answers = m.id === d.parent;
   const time = m.link ? make("a", { href: m.link, target: "_blank", rel: "noreferrer", title: `Open this message in ${d.app}`, textContent: clock(m.at) }) : clock(m.at);
   const text = m.pictures?.length ? m.text.replace(/\s*\[image\]\s*/g, "\n").trim() : m.text || "(no text)";
-  const node = make("div", { className: [answers && "answered", first && "began"].filter(Boolean).join(" ") }, make("p", { className: "by" }, make("strong", { textContent: m.from }), ", ", time, answers ? make("em", { textContent: "Answering this" }) : ""),
+  const node = make("div", { className: [answers && "answered", first && "began"].filter(Boolean).join(" ") }, make("p", { className: "by" }, make("strong", { textContent: m.from }), ", ", time, answers ? make("span", { className: "aside", textContent: ", the message this answers" }) : ""),
     text ? make("p", { className: long && !open ? (first ? "short first" : "short") : "", textContent: text }) : "");
   if (long) node.append(action(open ? "Show less" : "Show all", () => { if (open) opened.delete(m.id); else opened.add(m.id); render(true); }, "text"));
   if (m.pictures?.length) node.append(make("div", { className: "thumbs" }, ...m.pictures.map((key) => {
@@ -1058,13 +1070,14 @@ function step(by) {
 }
 
 function row(d) {
-  const line = d.vault ? d.group === "needs" ? d.vault.reason || (d.why ? "Asked by " + d.why : "Vault access") : vaultState[d.state] || d.state : { needs: () => d.stopped || (fresh(d) ? "New version. " : d.stale ? "Check again. " : "") + d.why,
+  const asks = d.question && !d.question.link ? title(d.threads[0]) : d.why;
+  const line = d.vault ? d.group === "needs" ? d.vault.reason || (d.why ? "Asked by " + d.why : "Vault access") : vaultState[d.state] || d.state : { needs: () => d.stopped || (fresh(d) ? "New version. " : d.stale ? "Check again. " : "") + asks,
     scheduled: () => `Sends ${when(d.send_at)}`, changing: () => (d.feedback.at(-1)?.taken || d.bot ? "Writing a new version" : "Waiting for the thread"), held: () => (d.until ? "On hold until " + d.until : "On hold"),
     sent: () => d.why, closed: () => (d.answer?.label ? (d.question?.link ? "" : "Answered: ") + d.answer.label : ended[d.state] || d.state) }[d.group]();
   const due = d.group === "needs" && d.due;
   const node = make("button", { type: "button", className: `item ${d.group}${d.question ? " asks" : ""}` }, make("strong", { textContent: d.to.name }),
     make("time", { className: due ? "due" : "", textContent: (kind(d) === "Outbound" ? d.app + " · " : "") + (due ? "by " + clock(d.due) : d.decided ? clock(d.decided) : age(d.updated)) }), make("span", { textContent: line }));
-  if (!d.decided && of(d).length) node.append(make("span", { className: "mine", textContent: `${count(of(d).length)} not sent` }));
+  if (!d.decided && of(d).length) node.append(make("span", { className: "mine", textContent: `${count(of(d).length)} unsent` }));
   if (d.id === chosen) node.setAttribute("aria-current", "true");
   node.onclick = () => { if (busy) return; choose(d.id); render(true); };
   return node;
@@ -1086,8 +1099,8 @@ function sidebar() {
     return chip;
   }))] : [];
   $("side").replaceChildren(...filter, ...LISTS.map((l) => {
-    const list = listed(l.key), many = l.key !== "settled" && new Set(list.map(kind)).size > 1;
-    const rows = list.length ? list.flatMap((d, i) => [many && (!i || kind(d) !== kind(list[i - 1])) ? make("h3", { textContent: kind(d) }) : "", row(d)]).filter(Boolean) : [make("p", { className: "none", textContent: l.empty })];
+    const list = listed(l.key);
+    const rows = list.length ? list.map(row) : [make("p", { className: "none", textContent: l.empty })];
     if (l.key !== "settled") return make("section", { className: l.key }, make("h2", {}, l.name, make("span", { className: "count", textContent: list.length || "" })), ...rows);
     const fold = make("details", { open: past, className: l.key }, make("summary", {}, l.name), ...rows);
     fold.ontoggle = () => { past = fold.open; };
@@ -1191,7 +1204,7 @@ function header(d) {
   };
   const where = (d.parent && d.said?.[0]?.link) || d.chat, name = make("h1", {}, where ? make("a", { href: where, target: "_blank", rel: "noreferrer", title: `Open in ${d.app}` }, d.to.name, outside()) : d.to.name);
   return make("header", { className: "top" }, everything(), face(d), make("div", { className: "name" }, name, recipients(d), ...landing(d)),
-    make("div", { className: "pager" }, make("span", { className: "place", textContent: stay?.id === d.id && d.group !== "needs" ? `${listed("pending").length} pending` : `${among.indexOf(d) + 1} of ${among.length} ${own.name.toLowerCase()}` }), go(`Previous (${chord("previous")})`, "M11 4 6 9l5 5", -1), go(`Next (${chord("next")})`, "m7 4 5 5-5 5", 1)));
+    make("div", { className: "pager" }, make("span", { className: "place", textContent: stay?.id === d.id && d.group !== "needs" ? `${listed("pending").length} pending` : `${among.indexOf(d) + 1} of ${among.length}` }), go(`Previous (${chord("previous")})`, "M11 4 6 9l5 5", -1), go(`Next (${chord("next")})`, "m7 4 5 5-5 5", 1)));
 }
 
 function shortcuts() {
