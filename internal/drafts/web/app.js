@@ -503,7 +503,7 @@ function recipients(d) {
   if (d.vault) return make("p", { textContent: `Vault request${d.why ? " by " + d.why : ""}, ${d.vault.machine}` });
   if (d.question) return make("p", {}, d.question.link ? "To read, from " : "Asked by ", threadLink(d.threads[0]));
   if (d.outside) return elsewhere(d);
-  const t = d.to, where = `${d.app} ${t.members <= 2 ? "private group" : "group"}`; // of a small one, everybody is named
+  const t = { ...d.to, people: d.to.people || [] }, where = `${d.app} ${t.members <= 2 ? "private group" : "group"}`; // of a small one, everybody is named
   if (t.new) return make("p", { textContent: `New private group of ${t.people.length}, made when you approve: ${t.people.join(", ")}. ${d.sender} is in it too.` });
   if (t.direct) return make("p", { textContent: `Your own chat with ${d.sender}` });
   if (t.members <= 8) return make("p", { textContent: `${where} with ${t.people.join(", ")}` });
