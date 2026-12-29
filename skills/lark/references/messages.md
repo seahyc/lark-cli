@@ -697,6 +697,22 @@ Flags:
 Notes:
 - Bot identity is required by the Lark API for `create`.
 - Members must have interacted with the bot at least once before they can be added. If they haven't, create the chat empty and share the join link with `lark chat link <chat-id>`.
+- A group of exactly the signed-in user, one colleague and the bot gets a group picture: see below. `lark draft` does the same when approval makes such a group.
+
+### Group picture for a private group of three
+
+The colleague's profile picture on the left, the signed-in user's on the right; initials for someone without one.
+
+```bash
+lark chat picture oc_xxx                        # dry run: what would happen
+lark chat picture oc_xxx --preview /tmp/a.png   # draw it to a file, change nothing
+lark chat picture oc_xxx --apply                # --force replaces a picture someone set
+lark chat picture --all [--apply]               # every such group the bot is in
+```
+
+Lark posts "<bot> updated the group photo." in a chat whose picture changes (a new group made with its picture gets no
+such change), so treat `--apply` as something colleagues see. A picture someone set is left alone. If the picture cannot
+be made, the group is still made without it and stderr says why.
 
 ### Delete a Chat
 

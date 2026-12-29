@@ -2346,6 +2346,7 @@ type CreateChatRequest struct {
 	UserIDList  []string `json:"user_id_list,omitempty"`
 	ChatMode    string   `json:"chat_mode,omitempty"` // group
 	ChatType    string   `json:"chat_type,omitempty"` // private, public
+	Avatar      string   `json:"avatar,omitempty"`    // image_key uploaded as "avatar"
 }
 
 // CreateChatResponse is the API response for chat creation
@@ -2360,6 +2361,7 @@ type CreateChatResponse struct {
 type UpdateChatRequest struct {
 	Name        string `json:"name,omitempty"`
 	Description string `json:"description,omitempty"`
+	Avatar      string `json:"avatar,omitempty"` // image_key uploaded as "avatar"
 }
 
 // GetChatResponse is the API response for getting chat info

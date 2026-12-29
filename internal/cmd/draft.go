@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -627,8 +628,18 @@ func (l larkMessenger) Groups(name string) ([]string, error) {
 }
 
 func (l larkMessenger) CreateGroup(g drafts.Group, key string) (string, error) {
+	create := func(avatar string) (string, error) { return l.createGroup(g, key, avatar) }
+	if len(g.People) != 2 {
+		return create("")
+	}
+	// The owner comes first in a draft's group (drafts.Group.People).
+	picture := func() (string, error) { return threesomeKey(apiPictureLark{l.client}, g.People[1], g.People[0]) }
+	return createWithPicture(picture, create, log.Printf)
+}
+
+func (l larkMessenger) createGroup(g drafts.Group, key, avatar string) (string, error) {
 	var resp api.CreateChatResponse
-	body := api.CreateChatRequest{Name: g.Name, UserIDList: g.People, ChatMode: "group", ChatType: "private"}
+	body := api.CreateChatRequest{Name: g.Name, UserIDList: g.People, ChatMode: "group", ChatType: "private", Avatar: avatar}
 	if err := l.client.PostWithTenantToken("/im/v1/chats?user_id_type=open_id&set_bot_manager=false&uuid="+key, body, &resp); err != nil {
 		return "", err
 	}
@@ -665,19 +676,7 @@ func (l larkMessenger) Avatar(chatID, openID string) ([]byte, error) {
 		}
 		link = chat.Avatar
 	}
-	u, err := url.Parse(link)
-	if err != nil || u.Scheme != "https" || !strings.HasSuffix(u.Hostname(), ".larksuitecdn.com") && !strings.HasSuffix(u.Hostname(), ".larksuite.com") && !strings.HasSuffix(u.Hostname(), ".feishucdn.com") {
-		return nil, fmt.Errorf("no picture at Lark (%s)", u.Hostname())
-	}
-	resp, err := (&http.Client{Timeout: 5 * time.Second}).Get(link)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	return io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return fetchLarkPicture(link, 1<<20)
 }
 
 func (l larkMessenger) Upload(path string) (key string, err error) {
