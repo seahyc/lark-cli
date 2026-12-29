@@ -50,7 +50,7 @@ var draftCard bool
 var draftImages []string
 var draftBy, draftChanged, draftUntil, draftSendAt, draftApp, draftCc, draftBcc, draftSubject string
 var draftFiles []string
-var draftAll bool
+var draftAll, draftMine bool
 
 // draftOrigin asks the configured command which session this is.
 func draftOrigin() (drafts.Origin, error) {
@@ -263,10 +263,13 @@ var draftHoldCmd = &cobra.Command{
 	},
 }
 
-func draftList() (list struct {
-	Drafts []drafts.Brief `json:"drafts"`
-	Page   string         `json:"page"`
-}) {
+type draftsHere struct {
+	Drafts    []drafts.Brief `json:"drafts"`
+	Elsewhere int            `json:"waiting_on_other_machines,omitempty"`
+	Page      string         `json:"page"`
+}
+
+func draftList() (list draftsHere) {
 	if err := draftCall("GET", "/agent/drafts", nil, &list); err != nil {
 		output.Fatal("DRAFT_ERROR", err)
 	}
@@ -275,22 +278,19 @@ func draftList() (list struct {
 
 var draftListCmd = &cobra.Command{
 	Use:   "list",
-	Short: "This session's drafts (--all: every session on this machine)",
+	Short: "Every draft that waits, from any session on this machine (--mine: this session's, also decided ones; --all: both)",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		list := draftList()
-		if !draftAll {
+		if draftMine {
 			o, err := draftOrigin()
 			if err != nil {
 				output.Fatal("DRAFT_ERROR", err)
 			}
-			mine := []drafts.Brief{}
-			for _, d := range list.Drafts {
-				if d.Origin == o.ID {
-					mine = append(mine, d)
-				}
-			}
-			list.Drafts = mine
+			list.Elsewhere = 0
+			list.Drafts = slices.DeleteFunc(list.Drafts, func(d drafts.Brief) bool { return d.Origin != o.ID })
+		} else if !draftAll {
+			list.Drafts = slices.DeleteFunc(list.Drafts, func(d drafts.Brief) bool { return !d.Waits() })
 		}
 		output.JSON(list)
 	},
@@ -878,7 +878,9 @@ func init() {
 	draftAddCmd.MarkFlagRequired("why")
 	draftHoldCmd.Flags().StringVar(&draftUntil, "until", "", "What must happen before it can go out, shown to the owner (required)")
 	draftHoldCmd.MarkFlagRequired("until")
-	draftListCmd.Flags().BoolVar(&draftAll, "all", false, "Every session on this machine")
+	draftListCmd.Flags().BoolVar(&draftAll, "all", false, "Also drafts that are decided, from every session on this machine")
+	draftListCmd.Flags().BoolVar(&draftMine, "mine", false, "Only this session's drafts, also decided ones")
+	draftListCmd.MarkFlagsMutuallyExclusive("all", "mine")
 	draftServeCmd.Flags().StringVar(&draftServeConfig, "config", "", "Service configuration, JSON (required)")
 	draftServeCmd.Flags().StringVar(&draftServeState, "state", "", "File that keeps the drafts (required)")
 	draftServeCmd.MarkFlagRequired("config")

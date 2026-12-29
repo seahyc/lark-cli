@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -127,7 +128,15 @@ func (s *Store) AgentHandler() http.Handler {
 			b, _ := s.brief(d, nil)
 			out = append(out, *b.(*Brief))
 		}
-		return map[string]any{"drafts": out, "page": s.cfg.Origin}, nil
+		// Of other machines only how many wait, so a list is not taken for the whole page.
+		waiting, _ := s.Lists()
+		others := 0
+		for _, d := range waiting {
+			if !strings.HasPrefix(d.Origins[0].ID, c.Prefix) {
+				others++
+			}
+		}
+		return map[string]any{"drafts": out, "page": s.cfg.Origin, "waiting_on_other_machines": others}, nil
 	})
 	// The courier of a machine: what to read and send for the owner in other apps.
 	handle("GET /agent/errands", func(c Client, r *http.Request) (any, error) {
@@ -251,6 +260,12 @@ type Brief struct {
 	ReplyTo   string    `json:"parent_id,omitempty"`
 	Tags      []string  `json:"tags,omitempty"`      // who it mentions
 	Unsettled []string  `json:"unsettled,omitempty"` // names that tag nobody: it cannot be sent until they are settled
+}
+
+// Waits says that the draft is not decided and sent yet. A merged one waits as
+// part of another.
+func (b Brief) Waits() bool {
+	return slices.Contains([]string{Waiting, Changes, Held, Scheduled, Merged}, b.State)
 }
 
 func (s *Store) brief(d *Draft, err error) (any, error) {
