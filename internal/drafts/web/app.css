@@ -59,7 +59,8 @@ kbd { font: inherit; font-size: 12px; opacity: .5; }
 .item { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; width: 100%; padding: 7px 10px 8px 22px; border-radius: 9px; text-align: left; }
 .item:hover { background: var(--hover); }
 .item[aria-current] { background: var(--pick); }
-.item strong, .item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; line-height: 1.35; }
 .item strong { font-size: 14.5px; }
 .item time, .place, .count { font-variant-numeric: tabular-nums; }
 .item time { color: var(--faint); font-size: 12.5px; line-height: 22px; }
@@ -132,9 +133,14 @@ kbd { font: inherit; font-size: 12px; opacity: .5; }
 .stamp.work { color: var(--work); }
 .stamp.wait { color: var(--wait); }
 .stamp.bad { color: var(--bad); }
-.settled { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 2px 8px; }
-.settled button { border: 1px solid var(--edge); }
-.settled .stamp { font-size: 14.5px; padding: 4px 12px 5px; }
+.dock .settled { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 2px 8px; }
+.dock .settled button { border: 1px solid var(--edge); }
+.dock .settled > .soft { color: var(--soft); font-size: 14px; }
+.dock .settled .next { min-width: 92px; justify-content: center; border-color: var(--primary); background: var(--primary); color: var(--on-primary); font-weight: 570; }
+.dock .settled .next:hover:not(:disabled) { background: var(--primary); color: var(--on-primary); opacity: .86; }
+.aside { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.name h1:focus { outline: none; }
+.dock .settled .stamp { font-size: 14.5px; padding: 4px 12px 5px; }
 .at { color: var(--link); font-weight: 500; }
 .at.you, .tag.you { padding: 0 5px; border-radius: 6px; background: var(--link); color: var(--paper); }
 .at.away, .tag.away { color: var(--wait); }

@@ -140,6 +140,11 @@ const ended = { sent: "Sent", rejected: "Rejected", withdrawn: "Withdrawn", expi
 // How it ended, or who works on it now: a mark, words and a colour, and the message itself fades.
 function outcome(d) {
   const say = (mark, text, kind) => ({ mark, text, kind });
+  if (d.vault) {
+    if (d.group === "needs") return null;
+    return ["approved", "partly approved", "claimed"].includes(d.state) ? say("✓", vaultWord[d.state], "good") : say("×", vaultWord[d.state] || vaultState[d.state] || d.state, "gone");
+  }
+  if (d.group === "scheduled" && stay?.id === d.id) return say("✓", `Approved. Goes out ${when(d.send_at).replace(/^(?=\d)/, "at ")}`, "good");
   if (d.group === "sent") return say("✓", `Sent ${clock(d.decided)}`, "good");
   if (d.group === "changing" && d.bot) return say("↻", `Feedback sent, ${d.sender} is rewriting it`, "work");
   if (d.group === "changing") return say("↻", "Feedback sent, being reworked", "work");
@@ -639,6 +644,7 @@ function ownership(d) {
 }
 
 async function approve(d, button, at) {
+  if (Date.now() < shielded) return; // meant for what stood here a moment ago
   await during(button, "Waiting for passkey…", async () => {
     const asking = await call("/api/approve/begin", { id: d.id, rev: d.rev, hash: d.hash, own: d.replies || "", seen: d.said?.at(-1)?.id || "", ...(at ? { send_at: at } : {}) });
     const credential = await passkey(asking.options);
@@ -647,6 +653,7 @@ async function approve(d, button, at) {
     let sent;
     try { sent = await call("/api/approve/finish", { ticket: asking.ticket, credential }); } finally { stays(d); await refresh(true); }
     if (sent.warning) say(sent.warning); else if (!at && sent.state !== "sent") say(`Approved. ${d.app} has not confirmed it yet; it stays under Working.`, true); else if (at) say(`Goes to ${d.to.name} ${when(at).replace(/^(?=\d)/, "at ")}.`, true); // else the message itself says so
+    if (!sent.warning) moveOn(d.id);
   });
 }
 // The passkey is asked for as soon as he picks a time, for this text at that time.
@@ -739,6 +746,7 @@ function answering(d) {
       sent(d.id, all);
       stays(d);
       await refresh(true);
+      moveOn(d.id);
     });
   });
   const ask = action(d.question.link ? "Share feedback" : "Ask the thread", (b) => during(b, d.question.link ? "Sharing…" : "Asking…", () => back(d)));
@@ -758,12 +766,13 @@ function answering(d) {
 
 // ---- a vault request: decided on the vault's own page, only linked here ----
 
+const vaultWord = { approved: "Approved", "partly approved": "Partly approved", claimed: "Approved", denied: "Refused", expired: "Expired", replaced: "Replaced by a newer request", revoked: "Revoked", "policy changed": "No longer valid" };
 const vaultState = { waiting: "Waits for you", approved: "Approved, not used yet", "partly approved": "Partly approved, not used yet", denied: "You denied it", expired: "Expired", claimed: "Approved and in use", replaced: "A newer request took its place", revoked: "Revoked", "policy changed": "No longer valid: the vault’s rules changed" };
 function vault(d) {
-  const v = d.vault, node = make("article", { id: "message", className: "question " + d.group }), waits = d.group === "needs";
-  node.append(make("h2", { textContent: vaultState[d.state] || d.state }));
+  const v = d.vault, node = make("article", { id: "message", className: "question " + d.group + faded(d) }), waits = d.group === "needs";
+  node.append(make("h2", { textContent: vaultState[d.state] || d.state }), v.reason ? make("p", { textContent: v.reason }) : "");
   const some = v.approved_operations && v.approved_operations < v.operations ? `${v.approved_operations} of ${v.operations} operations approved.` : v.operations ? `${v.operations} ${v.operations === 1 ? "operation" : "operations"}.` : "";
-  node.append(make("p", { textContent: [some, waits ? `Expires ${clock(d.expires)}.` : "", v.reason || ""].filter(Boolean).join(" ") }));
+  node.append(make("p", { textContent: [some, waits ? `Expires ${clock(d.expires)}.` : ""].filter(Boolean).join(" ") }));
   if (waits) node.append(make("p", { className: "soft", textContent: v.link ? "You see what it can do, and approve or deny it, on the vault’s page. This list only follows it." : "Its public address has closed. The thread that asked must send a new link." }));
   return node;
 }
@@ -836,18 +845,29 @@ function scheduled(d) {
 
 // Where the buttons were: what became of it, and the way to the next one.
 function settled(d) {
-  const more = listed("pending").length;
-  return make("div", { className: "settled" }, stamp(d), more ? action("Next message", () => { if (order().at(-1)?.id !== d.id && stay?.id === d.id) step(1); else { choose(listed("pending")[0].id); render(true); } }) : "");
+  const to = following(d), now = stay?.id === d.id;
+  const next = to ? action("Next", () => move(following(d)?.id), now ? "quiet next" : "quiet") : now ? make("span", { className: "soft", textContent: "Nothing else is waiting." }) : "";
+  return make("div", { className: "settled" }, outcome(d) ? stamp(d) : make("span"), next);
 }
 
 // What he can do about it: send the message, or say what is wrong with it. While
 // there is feedback, the message cannot be sent, so what he typed is never lost
 // and never sends anything.
 function dock(d) {
-  if (d.vault) return d.group === "needs" && /^https:/.test(d.vault.link || "") ? make("div", { className: "dock" }, make("a", { className: "primary wide", href: d.vault.link, target: "_blank", rel: "noreferrer" }, "Open in agent-vault", cap(chord("go")))) : "";
+  if (d.vault) {
+    if (d.group !== "needs") return make("div", { className: "dock" }, settled(d));
+    if (!/^https:/.test(d.vault.link || "")) return "";
+    const open = make("a", { className: "primary wide", href: d.vault.link, target: "_blank", rel: "noreferrer" }, "Open in agent-vault", cap(chord("go")));
+    open.onclick = () => { sessionStorage.vaultOpened = d.id; }; // back here, its end is shown
+    return make("div", { className: "dock" }, open);
+  }
   if (d.decided || d.state === "sending") return make("div", { className: "dock" }, settled(d), said(d) ? make("div", { className: "box" }, make("label", {}, "Never shared", make("em", { textContent: "This was settled before you shared what you wrote." })), pinned(d), typed.has(d.id) ? make("p", { className: "left", textContent: typed.get(d.id) }) : "") : "");
   if (d.question && d.group === "needs") return make("div", { className: "dock" }, answering(d));
-  if (d.group === "scheduled") return scheduled(d);
+  if (d.group === "scheduled") {
+    const node = scheduled(d);
+    if (stay?.id === d.id) node.prepend(settled(d));
+    return node;
+  }
   const share = action("Share feedback", (b) => during(b, "Sharing…", () => back(d)));
   const go = d.group === "needs" ? action(coming(d) ? `Send ${when(d.send_at)}` : "Send message", (b) => approve(d, b, coming(d) ? d.send_at : "")) : d.group === "held" ? action("Take off hold", (b) => release(d, b)) : null;
   const more = d.group === "needs" && !d.bot ? action(arrow("m5 7 4 4 4-4"), () => later(d, go)) : null;
@@ -873,12 +893,14 @@ async function back(d) {
   sent(d.id, all);
   stays(d);
   await refresh(true);
+  moveOn(d.id);
 }
 async function decide(d, path, more, done) {
   await call(path, { id: d.id, rev: d.rev, ...more });
   stays(d);
   await refresh(true);
   say(done, true);
+  moveOn(d.id);
 }
 
 // What stands above the message in the chat, so the reader sees what it answers:
@@ -933,7 +955,10 @@ const release = (d, button) => during(button, "Taking back…", async () => {
 
 // ---- the list ----
 
-const listed = (key) => items.get(key).filter((d) => !app || d.app === app);
+// Every message that goes out is one kind, whatever app carries it.
+const OWN = ["Decisions", "To read", "Vault"];
+const kind = (d) => (OWN.includes(d.app) ? d.app : "Outbound");
+const listed = (key) => items.get(key).filter((d) => !app || kind(d) === app);
 // Swiping and the shortcuts go through everything that is not decided, or through the settled ones.
 function order() {
   const d = find(chosen), open = OPEN.flatMap(listed);
@@ -959,6 +984,73 @@ function stays(d) {
   const list = listed("pending").map((o) => o.id), i = list.indexOf(d.id);
   stay = { id: d.id, after: list.slice(i + 1), just: Date.now() };
 }
+// The next one that waits: what is due first, else what stood below the settled one.
+function following(d) {
+  const rest = listed("pending").filter((o) => o.id !== d.id);
+  return rest.find((o) => o.due) || rest.find((o) => stay?.id === d.id && stay.after.includes(o.id)) || rest[0];
+}
+
+// ---- moving on ----
+
+// After he has dealt with one, it says what became of it, rests a moment, and the next
+// one comes. Anything he does meanwhile keeps him where he is.
+const PAUSE = 2000, GUARD = 600;
+let going = null; // {id, timer} while it rests
+let shielded = 0; // until then a tap or a key was meant for what stood there before
+const busyHands = () => !!document.querySelector("dialog[open]") || !getSelection().isCollapsed;
+// Only an end that is certain. One that failed, or that nobody has confirmed, stays.
+const over = (d) => !!d && d.id === chosen && d.group !== "needs" && ["good", "work", "gone"].includes(outcome(d)?.kind) && !said(d);
+function halt() { clearTimeout(going?.timer); going = null; }
+function moveOn(id) {
+  halt();
+  const d = find(id);
+  if (!over(d) || !following(d) || busyHands()) return;
+  going = { id };
+  rest();
+}
+// The pause is counted only while the page is in front of him.
+function rest() {
+  if (!going) return;
+  clearTimeout(going.timer);
+  if (!document.hidden) going.timer = setTimeout(() => {
+    const { id } = going;
+    going = null;
+    const d = find(id);
+    if (over(d) && !busy && !busyHands() && !document.body.classList.contains("listing")) move(following(d)?.id);
+  }, PAUSE);
+}
+addEventListener("visibilitychange", rest);
+for (const type of ["pointerdown", "keydown", "wheel", "touchstart", "input"]) addEventListener(type, halt, { capture: true, passive: true });
+document.addEventListener("selectionchange", () => { if (!getSelection().isCollapsed) halt(); });
+// While the next one arrives, and a moment after, nothing on it can be pressed.
+addEventListener("keydown", (e) => { if (Date.now() < shielded && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+async function move(to) {
+  halt();
+  if (!find(to) || Date.now() < shielded) return;
+  const main = $("main"), from = chosen;
+  shielded = Infinity;
+  main.inert = true;
+  try {
+    if (!calm.matches) await $("message")?.animate([{ transform: "none", opacity: 1 }, { transform: "translateX(-40px)", opacity: 0 }], { duration: 180, easing: "ease-in", fill: "forwards" }).finished.catch(() => {});
+    if (chosen === from && find(to)) {
+      choose(to);
+      render(true);
+      arrive(1);
+      $("side").querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
+    }
+  } finally {
+    shielded = Date.now() + GUARD;
+    setTimeout(() => {
+      main.inert = false;
+      const d = find(chosen), head = main.querySelector("h1");
+      if (!d || !head) return;
+      head.tabIndex = -1;
+      head.focus({ preventScroll: true });
+      $("announce").textContent = `Next: ${d.to.name}. ${d.question ? d.title || d.why : d.why}`;
+    }, GUARD);
+  }
+}
+
 function step(by) {
   const all = order(), i = all.findIndex((d) => d.id === chosen);
   const to = all[i < 0 ? 0 : Math.min(all.length - 1, Math.max(0, i + by))];
@@ -966,12 +1058,12 @@ function step(by) {
 }
 
 function row(d) {
-  const line = d.vault ? d.group === "needs" ? d.why || "Vault access" : vaultState[d.state] || d.state : { needs: () => d.stopped || (fresh(d) ? "New version. " : d.stale ? "Check again. " : "") + d.why,
+  const line = d.vault ? d.group === "needs" ? d.vault.reason || (d.why ? "Asked by " + d.why : "Vault access") : vaultState[d.state] || d.state : { needs: () => d.stopped || (fresh(d) ? "New version. " : d.stale ? "Check again. " : "") + d.why,
     scheduled: () => `Sends ${when(d.send_at)}`, changing: () => (d.feedback.at(-1)?.taken || d.bot ? "Writing a new version" : "Waiting for the thread"), held: () => (d.until ? "On hold until " + d.until : "On hold"),
     sent: () => d.why, closed: () => (d.answer?.label ? (d.question?.link ? "" : "Answered: ") + d.answer.label : ended[d.state] || d.state) }[d.group]();
   const due = d.group === "needs" && d.due;
   const node = make("button", { type: "button", className: `item ${d.group}${d.question ? " asks" : ""}` }, make("strong", { textContent: d.to.name }),
-    make("time", { className: due ? "due" : "", textContent: due ? "by " + clock(d.due) : d.decided ? clock(d.decided) : age(d.updated) }), make("span", { textContent: line }));
+    make("time", { className: due ? "due" : "", textContent: (kind(d) === "Outbound" ? d.app + " · " : "") + (due ? "by " + clock(d.due) : d.decided ? clock(d.decided) : age(d.updated)) }), make("span", { textContent: line }));
   if (!d.decided && of(d).length) node.append(make("span", { className: "mine", textContent: `${count(of(d).length)} not sent` }));
   if (d.id === chosen) node.setAttribute("aria-current", "true");
   node.onclick = () => { if (busy) return; choose(d.id); render(true); };
@@ -980,7 +1072,7 @@ function row(d) {
 
 function sidebar() {
   const at = $("side").scrollTop;
-  const apps = [...new Set(OPEN.flatMap((k) => items.get(k)).map((d) => d.app))].sort();
+  const apps = [...new Set(OPEN.flatMap((k) => items.get(k)).map(kind))].sort();
   const filter = apps.length > 1 ? [make("div", { className: "apps" }, ...["", ...apps].map((name) => {
     const chip = make("button", { type: "button", className: "quiet", textContent: name || "All" });
     chip.setAttribute("aria-pressed", String(app === name));
@@ -994,8 +1086,8 @@ function sidebar() {
     return chip;
   }))] : [];
   $("side").replaceChildren(...filter, ...LISTS.map((l) => {
-    const list = listed(l.key), many = l.key !== "settled" && new Set(list.map((d) => d.app)).size > 1;
-    const rows = list.length ? list.flatMap((d, i) => [many && d.app !== list[i - 1]?.app ? make("h3", { textContent: d.app }) : "", row(d)]).filter(Boolean) : [make("p", { className: "none", textContent: l.empty })];
+    const list = listed(l.key), many = l.key !== "settled" && new Set(list.map(kind)).size > 1;
+    const rows = list.length ? list.flatMap((d, i) => [many && (!i || kind(d) !== kind(list[i - 1])) ? make("h3", { textContent: kind(d) }) : "", row(d)]).filter(Boolean) : [make("p", { className: "none", textContent: l.empty })];
     if (l.key !== "settled") return make("section", { className: l.key }, make("h2", {}, l.name, make("span", { className: "count", textContent: list.length || "" })), ...rows);
     const fold = make("details", { open: past, className: l.key }, make("summary", {}, l.name), ...rows);
     fold.ontoggle = () => { past = fold.open; };
@@ -1013,7 +1105,7 @@ let read = { of: "", at: 0 }; // the version on the page, and since when
 function render(force) {
   const d = find(chosen);
   sidebar();
-  const now = JSON.stringify([d, chosen]);
+  const now = JSON.stringify([d, chosen, d && d.group !== "needs" && !!following(d)]); // a settled one says whether more wait
   if (!force && now === drawn) return; // never redrawn under his fingers
   drawn = now;
   const need = items.get("pending").length;
@@ -1099,13 +1191,13 @@ function header(d) {
   };
   const where = (d.parent && d.said?.[0]?.link) || d.chat, name = make("h1", {}, where ? make("a", { href: where, target: "_blank", rel: "noreferrer", title: `Open in ${d.app}` }, d.to.name, outside()) : d.to.name);
   return make("header", { className: "top" }, everything(), face(d), make("div", { className: "name" }, name, recipients(d), ...landing(d)),
-    make("div", { className: "pager" }, make("span", { className: "place", textContent: stay?.id === d.id && d.group !== "needs" ? `${listed("pending").length} pending` : `${among.indexOf(d) + 1} of ${among.length} ${own.name.toLowerCase()}` }), go(`Previous message (${chord("previous")})`, "M11 4 6 9l5 5", -1), go(`Next message (${chord("next")})`, "m7 4 5 5-5 5", 1)));
+    make("div", { className: "pager" }, make("span", { className: "place", textContent: stay?.id === d.id && d.group !== "needs" ? `${listed("pending").length} pending` : `${among.indexOf(d) + 1} of ${among.length} ${own.name.toLowerCase()}` }), go(`Previous (${chord("previous")})`, "M11 4 6 9l5 5", -1), go(`Next (${chord("next")})`, "m7 4 5 5-5 5", 1)));
 }
 
 function shortcuts() {
   const close = make("button", { type: "button", className: "primary", textContent: "Close" });
   dialog(make("dialog", { className: "keys" }, make("h2", { textContent: "Keyboard shortcuts" }),
-    make("dl", {}, ...[["go", "The dark button: send the message, or share all your comments if you wrote some"], ["save", "Save a comment. Nothing is sent yet"], ["line", "New line in a comment"], ["next", "Next message"], ["previous", "Previous message"], ["help", "Show the shortcuts"]].flatMap(([k, label]) => [make("dt", {}, cap(chord(k))), make("dd", { textContent: label })])), close), close);
+    make("dl", {}, ...[["go", "The dark button: send the message, or share all your comments if you wrote some"], ["save", "Save a comment. Nothing is sent yet"], ["line", "New line in a comment"], ["next", "Next"], ["previous", "Previous"], ["help", "Show the shortcuts"]].flatMap(([k, label]) => [make("dt", {}, cap(chord(k))), make("dd", { textContent: label })])), close), close);
 }
 
 addEventListener("keydown", (e) => {
@@ -1116,7 +1208,7 @@ addEventListener("keydown", (e) => {
   } : e.shiftKey && e.code === "Period" ? () => step(1) : e.shiftKey && e.code === "Comma" ? () => step(-1) : e.code === "Slash" && !e.shiftKey ? shortcuts : null;
   if (!run) return;
   e.preventDefault();
-  if (!e.repeat && !busy) run();
+  if (!e.repeat && !busy && Date.now() >= shielded) run();
 });
 
 // ---- loading ----
@@ -1125,8 +1217,8 @@ addEventListener("keydown", (e) => {
 const soonest = (d) => (d.due ? new Date(d.due).getTime() : 9e15 + new Date(d.updated).getTime());
 function arrange(list) {
   const first = (key) => list.reduce((m, d) => m.set(key(d), Math.min(m.get(key(d)) ?? Infinity, soonest(d))), new Map());
-  const chat = (d) => d.app + d.to.id, apps = first((d) => d.app), chats = first(chat);
-  return list.sort((a, b) => apps.get(a.app) - apps.get(b.app) || (a.app < b.app ? -1 : a.app > b.app ? 1 : 0)
+  const chat = (d) => d.app + d.to.id, apps = first(kind), chats = first(chat);
+  return list.sort((a, b) => apps.get(kind(a)) - apps.get(kind(b)) || (kind(a) < kind(b) ? -1 : kind(a) > kind(b) ? 1 : 0)
     || chats.get(chat(a)) - chats.get(chat(b)) || (a.to.id < b.to.id ? -1 : a.to.id > b.to.id ? 1 : soonest(a) - soonest(b)));
 }
 const item = () => "item=" + encodeURIComponent(chosen);
@@ -1144,11 +1236,15 @@ function take(answer, force) {
   shown = now;
   const before = find(chosen), was = before?.id;
   if (before?.parts) parts.set(was, before.parts);
+  // A vault request ends on the vault's own page. Back here, that end is shown like any other.
+  const asked = [...answer.drafts, ...answer.decided].find((d) => d.id === chosen && d.vault), ended = !!asked && asked.state !== "waiting" && (before?.group === "needs" || sessionStorage.vaultOpened === chosen);
+  if (ended && before) stays(before);
+  if (ended) delete sessionStorage.vaultOpened;
   items = new Map(LISTS.map((l) => [l.key, []]));
   for (const d of answer.drafts) { d.group = d.vault ? (d.state === "waiting" ? "needs" : "changing") : d.scheduled ? "scheduled" : d.changes ? "changing" : d.held ? "held" : "needs"; items.get(d.group === "needs" ? "pending" : "working").push(d); }
   for (const d of answer.decided) { d.group = d.state === "sent" ? "sent" : "closed"; items.get("settled").push(d); }
   for (const k of OPEN) items.set(k, arrange(items.get(k)));
-  if (app && !answer.drafts.some((d) => d.app === app)) app = "";
+  if (app && !answer.drafts.some((d) => kind(d) === app)) app = "";
   goAlong();
   if (chosen && !find(chosen)) { // a combined one was separated: he stays with its first part
     const part = OPEN.flatMap((k) => items.get(k)).find((d) => before?.parts?.includes(d.id));
@@ -1159,7 +1255,9 @@ function take(answer, force) {
     choose("");
   }
   if (!chosen) choose(listed("pending")[0]?.id || "");
+  if (ended && stay?.id !== chosen) stays(find(chosen));
   if (!force && typing() && was === chosen) sidebar(); else render(force);
+  if (ended) moveOn(chosen);
 }
 addEventListener("hashchange", () => { chosen = location.hash.slice(1); if (!$("app").hidden) refresh(true).catch(() => {}); });
 
