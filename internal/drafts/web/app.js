@@ -904,7 +904,7 @@ function message(d) {
   if (change) links.append(action(compare ? "Hide the earlier version" : "Compare with the earlier version", () => { compare = !compare; render(true); }, "text"));
   if (d.group === "needs") {
     const alike = items.get("pending").filter((o) => o.to.id === d.to.id && !o.merged && !o.outside && !o.bot);
-    if (alike.length > 1 && !d.merged && !d.bot) links.append(action(`Combine the ${alike.length} for this chat`, (b) => during(b, "Combining…", async () => {
+    if (alike.length > 1 && !d.merged && !d.bot) links.append(action(`Make these ${alike.length} drafts one message`, (b) => during(b, "Joining…", async () => {
       const made = await call("/api/merge", { drafts: alike.map((o) => ({ id: o.id, rev: o.rev })) });
       choose(made.id);
       await refresh(true);
