@@ -246,6 +246,8 @@ textarea::placeholder { color: var(--faint); opacity: 1; }
 .pins em { display: block; color: var(--soft); font-style: normal; font-size: 13px; line-height: 1.4; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .note mark { color: var(--ink); }
 .pins span { overflow-wrap: anywhere; }
+.pins li { flex-wrap: wrap; }
+.pinned-links { flex-basis: 100%; min-width: 0; padding: 0 10px 6px; font-size: 13px; overflow-wrap: anywhere; }
 .drop { flex: none; width: 38px; min-height: 32px; color: var(--soft); font-size: 18px; }
 @media (hover: hover) and (pointer: fine) { .pins li:not(:hover):not(:focus-within) .drop { opacity: 0; } }
 #cite { position: fixed; z-index: 4; min-height: 34px; padding: 0 13px; font-size: 14px; box-shadow: var(--lift); }
