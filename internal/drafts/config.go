@@ -15,6 +15,8 @@ type Client struct {
 	Prefix      string `json:"prefix"`        // its sessions' ids start with this
 	TokenSHA256 string `json:"token_sha256"`  // hex
 	Bot         bool   `json:"bot,omitempty"` // the bot's own proposals, not sessions; see claims.go
+	// Only names the one thing this credential may do; it can do nothing else. See recipients.go.
+	Only string `json:"only,omitempty"`
 }
 
 // Config is written by the administrator and only read here.
@@ -72,6 +74,9 @@ func (c *Config) check() error {
 	for i, a := range c.Clients {
 		if a.Name == "" || a.Prefix == "" || len(a.TokenSHA256) != 64 {
 			return fmt.Errorf("client %d needs a name, a prefix and a token_sha256", i)
+		}
+		if a.Only != "" && (a.Only != recipientsOnly || a.Bot) {
+			return fmt.Errorf("client %d: only can be %q, without bot", i, recipientsOnly)
 		}
 		for _, b := range c.Clients[:i] {
 			if strings.HasPrefix(a.Prefix, b.Prefix) || strings.HasPrefix(b.Prefix, a.Prefix) {

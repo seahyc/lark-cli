@@ -27,6 +27,10 @@ func (s *Store) AgentHandler() http.Handler {
 				answer(w, nil, problem(401, "This machine's credential is not accepted."))
 				return
 			}
+			if (c.Only != "" || strings.HasSuffix(pattern, " /agent/recipients")) && !strings.HasSuffix(pattern, " /agent/"+c.Only) {
+				answer(w, nil, problem(403, "This credential is not for that."))
+				return
+			}
 			limit := int64(256 << 10)
 			if pattern == "POST /agent/images" { // or a file
 				limit = maxVideo + 1
@@ -91,6 +95,16 @@ func (s *Store) AgentHandler() http.Handler {
 			return nil, problem(400, "The request is not valid JSON.")
 		}
 		return ok, s.Vault(c, page)
+	})
+	handle("GET /agent/recipients", func(c Client, r *http.Request) (any, error) { return s.Goings(), nil })
+	handle("POST /agent/recipients", func(c Client, r *http.Request) (any, error) {
+		var q struct {
+			Checks []Check `json:"checks"`
+		}
+		if json.NewDecoder(r.Body).Decode(&q) != nil {
+			return nil, problem(400, "The request is not valid JSON.")
+		}
+		return struct{}{}, s.Looked(q.Checks)
 	})
 	handle("POST /agent/images", func(c Client, r *http.Request) (any, error) {
 		raw, err := io.ReadAll(r.Body)

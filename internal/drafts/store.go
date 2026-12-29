@@ -167,6 +167,8 @@ type Draft struct {
 
 	Question *Question `json:"question,omitempty"` // then there is no message; To.Name is its title
 	Answer   *Answer   `json:"answer,omitempty"`
+
+	Checked *Checked `json:"checked,omitempty"` // see recipients.go
 }
 
 // Event tells one origin what became of its draft.

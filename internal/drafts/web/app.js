@@ -199,7 +199,8 @@ function segment(s) {
     if (safe) link.href = s.href;
     return s.text === s.href ? link : make("span", {}, link, make("span", { className: "url", textContent: ` (${s.href})` }));
   }
-  let node = document.createTextNode(s.text);
+  const parts = inline(s.text);
+  let node = parts.length === 1 && typeof parts[0] === "string" ? document.createTextNode(s.text) : make("span", {}, ...parts);
   if (s.italic) node = make("em", {}, node);
   if (s.bold) node = make("strong", {}, node);
   return node;
@@ -325,11 +326,12 @@ function comment(d, about, done) {
 function pinned(d) {
   if (!of(d).length) return "";
   return make("ul", { className: "pins" }, ...of(d).map((n) => {
-    const open = make("button", { type: "button", title: "Change this comment" }, n.quote || n.image ? make("em", {}, earlier(d, n) ? "Earlier version: " : "", ...(n.quote ? cited(n) : [n.name])) : "", make("span", { textContent: n.comment }));
+    const open = make("button", { type: "button", title: "Change this comment" }, n.quote || n.image ? make("em", {}, earlier(d, n) ? "Earlier version: " : "", n.quote ? `“${n.quote}”` : n.name) : "", make("span", { textContent: n.comment }));
     const drop = make("button", { type: "button", className: "drop", textContent: "×", ariaLabel: "Remove this comment" });
     open.onclick = () => comment(d, n);
     drop.onclick = () => { pin(d.id, of(d).filter((o) => o.id !== n.id)); render(true); };
-    return make("li", {}, open, drop);
+    const links = inline(n.comment).filter((p) => typeof p !== "string");
+    return make("li", {}, open, drop, links.length ? make("p", { className: "pinned-links" }, ...links) : "");
   }));
 }
 
@@ -451,12 +453,57 @@ function threadLink(t) {
   return make("a", { textContent: title(t), href: t.url, target: "_blank", rel: "noreferrer" });
 }
 
+// Whether he has written there before, said under where it goes. A look-alike of
+// somebody he does write to is shown beside them, and takes a second tap.
+const CHECKING = 90e3, sure = new Map(); // look-alikes he tapped once for, and when
+const lookalike = (d) => (d.recipient?.near?.length ? d.id + JSON.stringify(d.recipient.near) : "");
+function unsure(d, button) {
+  const key = lookalike(d), at = sure.get(key);
+  if (!key || (at && Date.now() - at > 600)) return false; // a double tap is one tap
+  if (!at) sure.set(key, Date.now());
+  if (button.classList.contains("primary") && button.textContent) button.textContent = "Send anyway";
+  say("This is not the one you usually write to. Tap again to send.");
+  return true;
+}
+// The letters of one that the other does not have, marked.
+function differing(one, other) {
+  const a = [...one], b = [...other], most = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) most[i][j] = a[i].toLowerCase() === b[j].toLowerCase() ? most[i + 1][j + 1] + 1 : Math.max(most[i + 1][j], most[i][j + 1]);
+  const out = [];
+  let run = "", odd = false;
+  const end = () => { if (run) out.push(odd ? make("mark", { textContent: run }) : run); run = ""; };
+  for (let i = 0, j = 0; i < a.length; ) {
+    const same = j < b.length && a[i].toLowerCase() === b[j].toLowerCase() && most[i][j] === most[i + 1][j + 1] + 1;
+    if (!same && j < b.length && most[i][j + 1] >= most[i + 1][j]) { j++; continue; }
+    if (odd === same) { end(); odd = !same; }
+    run += a[i++];
+    if (same) j++;
+  }
+  end();
+  return out;
+}
+function firstTime(d) {
+  const r = d.recipient;
+  if (!r) return "";
+  if (r.state === "unchecked") {
+    const left = r.since ? new Date(r.since).getTime() + CHECKING - Date.now() : 0, couldnt = "Couldn’t check this address";
+    const line = make("p", { className: "first", textContent: left > 0 ? "Checking this address…" : couldnt });
+    if (left > 0) setTimeout(() => (line.textContent = couldnt), left);
+    return line;
+  }
+  const whole = r.group && r.new.length === 1 && r.new[0] === d.to.name;
+  const many = !whole && (d.to.people?.length || 0) > 1;
+  return make("div", { className: "first" }, make("p", { textContent: whole ? "First message to this group" : many ? `First message to ${r.new.join(", ")}` : "First message to this address" }),
+    ...(r.near || []).map((n) => make("dl", {}, make("dt", { textContent: "This one" }), make("dd", {}, ...differing(n.to, n.usual)),
+      make("dt", { textContent: "You usually write to" }), make("dd", {}, ...differing(n.usual, n.to)))));
+}
+
 // Who will read it. Every name is one tap away.
 function recipients(d) {
   if (d.vault) return make("p", { textContent: `Vault request${d.why ? " by " + d.why : ""}, ${d.vault.machine}` });
   if (d.question) return make("p", {}, d.question.link ? "To read, from " : "Asked by ", threadLink(d.threads[0]));
   if (d.outside) return elsewhere(d);
-  const t = d.to, where = `${d.app} ${t.members <= 2 ? "private group" : "group"}`; // of a small one, everybody is named
+  const t = { ...d.to, people: d.to.people || [] }, where = `${d.app} ${t.members <= 2 ? "private group" : "group"}`; // of a small one, everybody is named
   if (t.new) return make("p", { textContent: `New private group of ${t.people.length}, made when you approve: ${t.people.join(", ")}. ${d.sender} is in it too.` });
   if (t.direct) return make("p", { textContent: `Your own chat with ${d.sender}` });
   if (t.members <= 8) return make("p", { textContent: `${where} with ${t.people.join(", ")}` });
@@ -471,13 +518,14 @@ function landing(d) {
   const words = (m) => { const all = [...(m.text || "a picture").replace(/\s+/g, " ").trim()]; return `“${all.slice(0, 52).join("")}${all.length > 52 ? "…" : ""}”`; };
   const opens = (m) => (m.link ? make("a", { href: m.link, target: "_blank", rel: "noreferrer", title: `Open it in ${d.app}` }, words(m), outside()) : words(m));
   if (d.lost) out.push(make("p", { className: "lands wait", textContent: `Lark can’t confirm this chat just now. Its name and people are from ${clock(d.known)}.` }));
-  if (!d.parent && !d.reply) return [...out, line(make("strong", { textContent: "New post" }), d.to.direct || d.to.new ? "" : ", not in a thread")];
-  const root = d.said?.find((m) => m.began), answered = d.said?.find((m) => m.id === d.parent) || d.reply;
+  if (!d.parent && !d.reply) return [...out, line("New post")];
+  const root = d.said?.find((m) => m.began), shown = d.said?.find((m) => m.id === d.parent), answered = shown || d.reply;
+  if (shown) return [...out, line("Reply to ", make("strong", { textContent: shown.from }), " in ", root && root.id !== d.parent ? `${root.from}’s thread` : "a thread")];
   const answers = answered ? ["answers ", make("strong", { textContent: answered.from }), ": ", opens(answered)] : ["Lark doesn’t show the message it answers"];
   if (root && root.id === d.parent) return [...out, line(make("strong", { textContent: "Thread" }), " under ", make("strong", { textContent: root.from }), "’s message: ", opens(root))];
   if (root) return [...out, line(make("strong", { textContent: "Thread" }), " started by ", make("strong", { textContent: root.from }), ": ", opens(root)), line("Here it ", ...answers)];
-  const missing = d.decided ? "" : !d.looked ? "Looking up who started the thread…" : "Lark can’t show how the thread began.";
-  return [...out, line(make("strong", { textContent: "In a thread" }), ", ", ...answers), ...(missing ? [make("p", { className: d.looked ? "lands wait" : "lands", textContent: missing })] : [])];
+  const missing = !d.decided && d.looked ? "Lark can’t show how the thread began." : "";
+  return [...out, line(make("strong", { textContent: "In a thread" }), ", ", ...answers), ...(missing ? [make("p", { className: "lands wait", textContent: missing })] : [])];
 }
 
 // ---- who it tags ----
@@ -486,9 +534,21 @@ const retag = (d, button, change) => during(button, "…", async () => {
   try { await call("/api/tags", { id: d.id, rev: d.rev, ...change }); } finally { await refresh(true); }
   say("Changed. Read the message again before you send it.", true);
 });
+// Offered among the links while nobody is tagged.
+function tagger(d) {
+  if (d.question || d.vault || d.outside || d.group !== "needs" || d.tags?.length) return null;
+  return pickTags(d, "Tag people");
+}
+function pickTags(d, label) {
+  const more = make("button", { type: "button", className: "text", textContent: label });
+  more.onclick = () => choosePeople(d, more);
+  more.disabled = !d.people?.length;
+  more.title = more.disabled ? "Lark can’t say just now who is in this chat" : "";
+  return more;
+}
 function tagged(d) {
   const mine = d.group === "needs", all = d.tags || [];
-  if (d.question || d.vault || d.outside || (!mine && !all.length)) return "";
+  if (d.question || d.vault || d.outside || !all.length) return "";
   const chips = all.map((t) => {
     const chip = make("span", { className: "tag" + (t.away ? " away" : t.you ? " you" : "") }, make("span", { textContent: "@" + t.name }), t.you ? " (you)" : t.more ? make("small", { textContent: " " + t.more }) : "");
     if (mine) {
@@ -498,11 +558,10 @@ function tagged(d) {
     }
     return chip;
   });
-  const more = mine && make("button", { type: "button", className: "text", textContent: all.length ? "Change" : "Tag people" });
-  if (more) { more.onclick = () => choosePeople(d, more); more.disabled = !d.people?.length; more.title = more.disabled ? "Lark can’t say just now who is in this chat" : ""; }
+  const more = mine && pickTags(d, "Change");
   const away = all.filter((t) => t.away && t.name !== t.id).map((t) => t.name);
   if (away.length) chips.push(make("p", { className: "wait", textContent: `${away.join(", ")} ${away.length > 1 ? "aren’t" : "isn’t"} in this chat, so Lark may not tell them.` }));
-  return make("div", { className: "tags" }, make("span", { className: "soft", textContent: all.length ? "Tags" : "Tags nobody" }), ...chips, more || "");
+  return make("div", { className: "tags", role: "group", ariaLabel: "Tags" }, ...chips, more || "");
 }
 
 // Everybody in the chat. Several at once, or with `name` the one person a plain @Name means.
@@ -555,6 +614,7 @@ function elsewhere(d) {
     return make("div", { className: "mail" }, make("p", { textContent: `${d.app}, from ${o.account}` }), list("To", o.to), list("Cc", o.cc), list("Bcc", o.bcc));
   }
   if (o.to.length === 1) return make("p", { textContent: `${from}. ${o.to[0] === "Only you" ? "Only you read it." : "To " + o.to[0]}` });
+  if (o.to.length <= 8) return make("p", { textContent: `${from}, to ${o.to.join(", ")}` });
   return make("details", {}, make("summary", { textContent: `${from}, to ${o.to.length} people` }), o.to.join(", "));
 }
 
@@ -591,16 +651,11 @@ const finger = matchMedia("(pointer: coarse)");
 // The box is ready to type in, except where that would push a keyboard over the message.
 const ready = () => { if (!finger.matches) $("box")?.focus({ preventScroll: true }); };
 
-const unsent = (d) => {
-  const n = of(d).length;
-  return n ? make("em", { textContent: `${count(n)} saved, not sent yet.` + (d.group === "needs" && !d.question ? " Share or remove " + (n === 1 ? "it" : "them") + " before you send the message." : "") }) : "";
-};
-
 // One box, always open, and two buttons. Only the lit one can be pressed, and ⌘↵ presses it.
 // `now` says which that is.
 function box(d, { value, label, hint, first, second, now }) {
   const area = make("textarea", { id: "box", rows: 1, value, placeholder: hint });
-  const fit = () => { area.style.height = "auto"; area.style.height = area.scrollHeight + "px"; };
+  const fit = () => { area.style.height = "auto"; area.style.height = area.scrollHeight + area.offsetHeight - area.clientHeight + "px"; };
   const light = () => {
     const main = now();
     for (const b of [first, second]) {
@@ -625,7 +680,7 @@ function box(d, { value, label, hint, first, second, now }) {
   area.onblur = () => setTimeout(() => { if (!typing() && !busy) render(false); }, 1000); // what came in meanwhile
   requestAnimationFrame(fit);
   light();
-  return { area, light, node: make("div", { className: "box" }, pinned(d), make("label", { htmlFor: "box" }, label, unsent(d)), area, keep, make("div", { className: "does" }, first, second || "")) };
+  return { area, light, node: make("div", { className: "box" }, pinned(d), make("label", { htmlFor: "box", className: "aside" }, label), area, keep, make("div", { className: "does" }, first, second || "")) };
 }
 const typing = () => (document.activeElement?.id === "box" && typed.has(chosen)) || !!document.querySelector("dialog[open]") || !!selected();
 
@@ -645,6 +700,7 @@ function ownership(d) {
 
 async function approve(d, button, at) {
   if (Date.now() < shielded) return; // meant for what stood here a moment ago
+  if (unsure(d, button)) return;
   await during(button, "Waiting for passkey…", async () => {
     const asking = await call("/api/approve/begin", { id: d.id, rev: d.rev, hash: d.hash, own: d.replies || "", seen: d.said?.at(-1)?.id || "", ...(at ? { send_at: at } : {}) });
     const credential = await passkey(asking.options);
@@ -658,6 +714,7 @@ async function approve(d, button, at) {
 }
 // The passkey is asked for as soon as he picks a time, for this text at that time.
 function later(d, button) {
+  if (unsure(d, button)) return;
   const go = (at) => { box.close(); approve(d, button, at && new Date(at).toISOString()); };
   const at = (days, hour) => midnight(days) + hour * 3600e3, day = there(Date.now()).getUTCDay();
   const working = day === 5 ? 3 : day === 6 ? 2 : 1, hour = Math.ceil((Date.now() + 3600e3) / 60e3) * 60e3;
@@ -681,48 +738,88 @@ function later(d, button) {
 
 // ---- a question: everything it takes to decide, then the choices ----
 
-// Text as its thread wrote it: paragraphs, "- " lists, **bold** and links. A link always shows where it goes.
+// Addresses become links, and nothing else does: http and https only, and every word stays text.
+// With marks, what a thread wrote is read too: **bold**, *italic* and [words](address), one inside
+// another. Without them, as for a message, no character is added or taken away.
+const ADDRESS = /(https?:\/\/[^\s<>"“”「」（）。，、]+)/.source;
+const MARKS = [/\[((?:[^[\]]|\[[^[\]]*\])+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/.source, ADDRESS, /\*\*(?!\s)(.+?)\*\*/.source,
+  /(?<![\w*])\*(?![\s*])([^*\n]+?)(?<!\s)\*(?![\w*])/.source, /(?<!\w)_(?![\s_])([^\n]+?)(?<![\s_])_(?!\w)/.source].join("|");
+// An address without the punctuation and brackets of the sentence around it.
+function ending_of(url, before) {
+  for (;;) {
+    const last = url.at(-1), open = { ")": "(", "]": "[", "}": "{" }[last];
+    if (".,;:!?'’".includes(last) || (open && url.split(open).length < url.split(last).length) || ((last === "*" || last === "_") && before === last)) url = url.slice(0, -1);
+    else return url;
+  }
+}
+// A name that reads as a web address: not every dotted word, so "README.md" is left alone.
+const DOMAIN = /(?:https?:\/\/)?(?<![\p{L}\p{N}.-])((?:[\p{L}\p{N}-]+\.)+(?:com|org|net|io|co|sg|id|vn|cn|uk|au|my|ph|hk|tw|jp|de|dev|app|ai|me|xyz|info|biz|gov|edu|ly|gg|ru))(?![\p{L}\p{N}-])/giu;
+const host = (address) => { try { return new URL(address).host.replace(/^www\./, ""); } catch { return ""; } };
+function anchor(href, inside, words) {
+  const real = host(href);
+  if (!real) return null;
+  const a = make("a", { href, target: "_blank", rel: "noreferrer", title: href }, ...inside);
+  for (const inner of a.querySelectorAll("a")) inner.replaceWith(...inner.childNodes); // a link cannot hold another
+  // Words that read as another address, or an address that begins with a name before an @, hide where it goes.
+  const claimed = [...words.matchAll(DOMAIN)].map((m) => host("https://" + m[1]));
+  const hides = words === href ? !!new URL(href).username : claimed.some((h) => h && h !== real);
+  return hides ? make("span", {}, a, make("span", { className: "url", textContent: ` (goes to ${real})` })) : a;
+}
+function inline(text, marks) {
+  const found = new RegExp(marks ? MARKS : ADDRESS, "g"), out = [];
+  let from = 0, m;
+  const plainly = (to) => { if (to > from) out.push(text.slice(from, to)); from = to; };
+  while ((m = found.exec(text))) {
+    const [all, label, target] = marks ? m : [m[0]], url = marks ? m[3] : m[1];
+    let node = null, length = all.length;
+    if (label !== undefined) node = anchor(target, inline(label, true), label);
+    else if (url) {
+      const trimmed = ending_of(url, text[m.index - 1]);
+      node = anchor(trimmed, [trimmed], trimmed);
+      length = trimmed.length;
+    } else node = make(m[4] ? "strong" : "em", {}, ...inline(m[4] || m[5] || m[6], true));
+    if (!node) continue;
+    plainly(m.index);
+    out.push(node);
+    from = found.lastIndex = m.index + length;
+  }
+  plainly(text.length);
+  return out;
+}
+// Text as its thread wrote it: paragraphs and "- " lists, with the marks above.
 function rich(text) {
-  const inline = (line) => line.split(/(\*\*.+?\*\*|\[[^\]]+\]\(https?:[^)\s]+\)|https?:\/\/[^\s<>"]*[^\s<>".,;:!?)])/).filter(Boolean).map((part) => {
-    const link = part.match(/^\[([^\]]+)\]\((.+)\)$/);
-    if (link || /^https?:\/\//.test(part)) {
-      const href = link ? link[2] : part;
-      return make("a", { href, target: "_blank", rel: "noreferrer", title: href, textContent: link ? link[1] : part });
-    }
-    return part.startsWith("**") && part.length > 4 ? make("strong", { textContent: part.slice(2, -2) }) : part;
-  });
   const out = [];
   for (const line of text.split("\n")) {
     const item = line.match(/^\s*[-*] (.+)/);
     if (item) {
       if (out.at(-1)?.tagName !== "UL") out.push(make("ul"));
-      out.at(-1).append(make("li", {}, ...inline(item[1])));
-    } else if (line.trim()) out.push(make("p", {}, ...inline(line)));
+      out.at(-1).append(make("li", {}, ...inline(item[1], true)));
+    } else if (line.trim()) out.push(make("p", {}, ...inline(line, true)));
   }
   return out;
 }
 
-const verdict = (a, read) => make("section", { className: "answer" }, make("h2", { textContent: a.choice ? `${read ? "" : "Answered: "}${a.label}` : "Your answer" }), a.words ? make("blockquote", { textContent: a.words }) : "",
+const verdict = (a, read) => make("section", { className: "answer" }, make("h2", { textContent: a.choice ? `${read ? "" : "Answered: "}${a.label}` : "Your answer" }), a.words ? make("blockquote", {}, ...inline(a.words)) : "",
   make("p", { className: "soft" }, ...(a.how === "page" ? [`On this page, ${clock(a.at)}.`] : ["You said this in ", /^https:/.test(a.said.url || "") ? make("a", { href: a.said.url, target: "_blank", rel: "noreferrer", textContent: "a thread" }) : "a thread", `, ${clock(a.at)}. Recorded by ${title(a.said.recorded_by)}.`])));
 const picked = (d) => picks.get(d.id) ?? d.question.recommend;
 function decision(d) {
   const q = d.question, node = make("article", { id: "message", className: "question " + d.group + faded(d) });
   const part = (name, text) => make("section", {}, make("h2", { textContent: name }), ...rich(text));
-  if (fresh(d)) node.append(make("p", { className: "wait", textContent: `New version. ${d.changed || ""}` }), d.feedback?.length ? make("p", { className: "soft", textContent: `You had asked: “${wished(d)}”` }) : "");
+  if (fresh(d)) node.append(make("p", { className: "wait" }, ...inline(`New version. ${d.changed || ""}`, true)));
   if (d.group === "needs" && d.due) node.append(make("p", { className: "wait", textContent: `${q.link ? "To read" : "Needs an answer"} by ${clock(d.due)}.` }));
   if (d.answer && stay?.id !== d.id) node.append(verdict(d.answer, !!q.link)); // else it stands below, where he answered
   if (q.link) {
     const at = new URL(q.link), opens = make("a", { className: "opens", href: q.link, target: "_blank", rel: "noreferrer", title: q.link }, make("strong", { textContent: "Open it" }), make("small", { textContent: at.host.replace(/^www\./, "") + at.pathname.replace(/\/$/, "") }));
-    node.append(...rich(q.context), opens, q.about ? make("p", { className: "soft", textContent: `It is about ${q.about}.` }) : "");
+    node.append(...rich(q.context), opens, q.about ? make("p", { className: "soft" }, ...inline(`It is about ${q.about}.`, true)) : "");
     return ending(d, node);
   }
-  node.append(...rich(q.context), part("Risks, and how they are handled", q.risks), part("What else it changes", q.effects), part("Trade-offs", q.trade_offs), part(`Recommended: ${q.choices[q.recommend - 1].label}`, q.because), q.about ? make("p", { className: "soft", textContent: `The answer applies to ${q.about}.` }) : "");
+  node.append(...rich(q.context), part("Risks, and how they are handled", q.risks), part("What else it changes", q.effects), part("Trade-offs", q.trade_offs), q.about ? make("p", { className: "soft" }, ...inline(`The answer applies to ${q.about}.`, true)) : "");
 
-  const box = make("fieldset", { className: "choices", disabled: d.group !== "needs" }, make("legend", { textContent: "Your choices" }));
-  [...q.choices, { label: "Something else", detail: "Write your own answer below" }].forEach((c, i, all) => {
+  const box = make("fieldset", { className: "choices", disabled: d.group !== "needs" }, make("legend", { className: "aside", textContent: "Your choices" }));
+  [...q.choices, { label: "Something else" }].forEach((c, i, all) => {
     const n = i === all.length - 1 ? 0 : i + 1, tick = make("input", { type: "radio", name: "choice", value: n, checked: (d.answer ? d.answer.choice || 0 : picked(d)) === n });
     tick.onchange = () => { picks.set(d.id, n); swap(d); if (!n) $("box")?.focus(); };
-    box.append(make("label", {}, tick, make("span", {}, make("strong", { textContent: c.label }), n === q.recommend ? make("em", { textContent: "Recommended" }) : "", c.detail ? make("small", { textContent: c.detail }) : "")));
+    box.append(make("label", {}, tick, make("span", {}, make("strong", {}, ...inline(c.label, true)), n === q.recommend ? make("em", { textContent: "Recommended" }) : "", c.detail ? make("small", {}, ...inline(c.detail, true)) : "", n === q.recommend ? make("small", { className: "because" }, ...rich(q.because)) : "")));
   });
   node.append(box);
   return ending(d, node);
@@ -730,8 +827,8 @@ function decision(d) {
 function ending(d, node) {
   if (d.group === "changing") {
     const last = d.feedback.at(-1);
-    node.append(make("p", { className: "soft", textContent: `You asked: “${wished(d)}” ${last?.taken ? "The thread is working on it, and this comes back to Pending." : "That has not reached the thread yet."}` }));
-  } else if (d.note && !d.answer) node.append(make("p", { className: "soft", textContent: `${ended[d.state]}: ${d.note}` }));
+    node.append(make("p", { className: "soft" }, "You asked: “", ...inline(wished(d)), `”${last?.taken ? "" : " That has not reached the thread yet."}`));
+  } else if (d.note && !d.answer) node.append(make("p", { className: "soft" }, `${ended[d.state]}: `, ...inline(d.note)));
   return node;
 }
 // The button always says which answer it gives.
@@ -754,11 +851,12 @@ function answering(d) {
   answer.replaceChildren(yes);
   const b = box(d, { value: words(), label: "Note", hint: "", first: ask, second: answer, now: () => {
     const n = picked(d);
-    yes.textContent = d.question.link ? d.question.choices[0].label + (said(d) ? ", with this note" : "") : n ? `Answer “${d.question.choices[n - 1].label}”` + (said(d) ? " with this note" : "") : "Send my answer";
-    ask.disabled = !said(d);
-    return answer;
+    yes.textContent = d.question.link ? d.question.choices[0].label : n ? d.question.choices[n - 1].label : "Send my answer";
+    ask.disabled = ask.hidden = !said(d);
+    // What reads as a question is not sent off as part of an answer by the key.
+    return said(d) && /[?？]/.test([words(), ...of(d).map((o) => o.comment)].join(" ")) ? ask : answer;
   } });
-  swap = (q) => { b.area.placeholder = q.question.link ? "What should change, or what you think" : picked(q) ? "Add a note, or ask the thread something" : "Write your answer"; b.light(); };
+  swap = (q) => { b.area.placeholder = q.question.link ? "What should change, or what you think" : picked(q) ? "Add a note or a question" : "Write your answer"; b.light(); };
   swap(d);
   b.node.classList.add("answers");
   return b.node;
@@ -770,10 +868,10 @@ const vaultWord = { approved: "Approved", "partly approved": "Partly approved", 
 const vaultState = { waiting: "Waits for you", approved: "Approved, not used yet", "partly approved": "Partly approved, not used yet", denied: "You denied it", expired: "Expired", claimed: "Approved and in use", replaced: "A newer request took its place", revoked: "Revoked", "policy changed": "No longer valid: the vault’s rules changed" };
 function vault(d) {
   const v = d.vault, node = make("article", { id: "message", className: "question " + d.group + faded(d) }), waits = d.group === "needs";
-  node.append(make("h2", { textContent: vaultState[d.state] || d.state }), v.reason ? make("p", { textContent: v.reason }) : "");
+  node.append(waits ? "" : make("h2", { textContent: vaultState[d.state] || d.state }), v.reason ? make("p", { textContent: v.reason }) : "");
   const some = v.approved_operations && v.approved_operations < v.operations ? `${v.approved_operations} of ${v.operations} operations approved.` : v.operations ? `${v.operations} ${v.operations === 1 ? "operation" : "operations"}.` : "";
   node.append(make("p", { textContent: [some, waits ? `Expires ${clock(d.expires)}.` : ""].filter(Boolean).join(" ") }));
-  if (waits) node.append(make("p", { className: "soft", textContent: v.link ? "You see what it can do, and approve or deny it, on the vault’s page. This list only follows it." : "Its public address has closed. The thread that asked must send a new link." }));
+  if (waits && !v.link) node.append(make("p", { className: "soft", textContent: "Its public address has closed. The thread that asked must send a new link." }));
   return node;
 }
 
@@ -784,12 +882,12 @@ function message(d) {
   const node = make("article", { id: "message", className: d.group + faded(d) });
   const change = fresh(d) ? changes(d) : null;
   if (d.said?.length) node.append(conversation(d));
-  else if (d.reply) node.append(make("section", { className: "said" }, make("div", {}, make("p", { className: "by" }, make("strong", { textContent: d.reply.from })), make("p", { textContent: d.reply.text }))));
+  else if (d.reply) node.append(make("section", { className: "said" }, make("div", {}, make("p", { className: "by" }, make("strong", { textContent: d.reply.from })), make("p", {}, ...inline(d.reply.text)))));
   if (d.unread) node.append(make("p", { className: "unread", textContent: d.offline ? "" : `${d.app} can’t be read just now, so newer messages may be missing here.` }));
 
-  const state = { needs: () => (d.parent || d.reply || !d.outside ? "not sent yet" : d.outside.subject ? "new email, not a reply" : "new message, not a reply"), held: () => "on hold, not sent", scheduled: () => `goes out ${when(d.send_at).replace(/^(?=\d)/, "at ")}` }[d.group];
-  node.append(make("p", { className: "by" }, make("strong", { textContent: d.sender }), ", ", state ? state() : stamp(d)), tagged(d));
-  node.append(make("div", { className: "bubble" }, d.outside?.subject ? make("p", { className: "subject" }, make("strong", { textContent: d.outside.subject })) : "", ...d.lines.map((line) => make("p", {}, ...line.map((s) => segment(s.image ? { ...s, name: d.images?.find((i) => i.sha256 === s.image)?.name || "Picture" } : s))))));
+  const fresh_one = d.outside && !d.parent && !d.reply && d.group === "needs" ? (d.outside.subject ? ", new email, not a reply" : ", new message, not a reply") : "";
+  node.append(make("p", { className: "by" }, make("strong", { textContent: d.sender }), fresh_one), tagged(d));
+  node.append(make("div", { className: "bubble" }, d.outside?.subject ? make("p", { className: "subject" }, make("strong", {}, ...inline(d.outside.subject))) : "", ...d.lines.map((line) => make("p", {}, ...line.map((s) => segment(s.image ? { ...s, name: d.images?.find((i) => i.sha256 === s.image)?.name || "Picture" } : s))))));
 
   const seen = (d.linked || []).filter((m) => !m.id || !d.said?.some((s) => s.id === m.id));
   if (seen.length) node.append(make("section", { className: "said linked" }, make("h2", { textContent: seen.length > 1 ? "Messages it links to" : "Message it links to" }),
@@ -797,12 +895,12 @@ function message(d) {
 
   const about = make("div", { className: "about" }), note = (text, className = "") => about.append(make("p", { className }, ...[text].flat()));
   if (d.stale && !d.stopped) note(d.stale + ". Check that the message still fits.", "wait");
-  for (const w of d.warnings || []) note(w, "bad");
+  for (const w of d.warnings || []) note(inline(w), "bad");
   if (d.group === "changing") {
     const last = d.feedback.at(-1);
-    note([make("strong", { textContent: last?.taken ? `${d.bot ? d.sender : "The thread"} is writing a new version. ` : d.bot ? `${d.sender} is picking up your feedback. ` : "Your feedback has not reached the thread yet. " }), `You wrote: “${wished(d)}”`], "why");
-    note(last?.taken ? `Delivered ${clock(last.taken)}. The new version comes back to Pending by itself.` : d.bot ? "The new version comes back to Pending by itself." : `${d.threads[0].machine} may be asleep or offline. It goes out when it is back.`);
-  } else if (d.group === "closed" && d.note) note((d.state === "rejected" ? "Your reason: " : "") + d.note, "why");
+    note(["You wrote: “", ...inline(wished(d)), "”"], "why");
+    if (!last?.taken) note(d.bot ? `${d.sender} is picking up your feedback.` : `Your feedback has not reached the thread yet. ${d.threads[0].machine} may be asleep or offline.`, "wait");
+  } else if (d.group === "closed" && d.note) note([d.state === "rejected" ? "Your reason: " : "", ...inline(d.note)], "why");
   if (about.childNodes.length) node.append(about);
   if (change && compare) node.append(change.sides());
 
@@ -817,7 +915,10 @@ function message(d) {
     }), "text"));
     if (d.merged) links.append(action("Separate them again", (b) => during(b, "Separating…", async () => { await call("/api/split", { id: d.id, rev: d.rev }); await refresh(true); }), "text"));
   }
-  links.append(make("small", { textContent: [`Written ${age(d.updated) === "now" ? "just now" : age(d.updated) + " ago"}`, !d.bot && d.threads[0].machine && `on ${d.threads[0].machine}`, d.edited && "edited by you", d.group === "needs" && `expires ${clock(d.expires)}`].filter(Boolean).join(", ") }));
+  const tag = tagger(d);
+  if (tag) links.prepend(tag);
+  const also = [d.edited && "Edited by you", d.group === "needs" && new Date(d.expires) - Date.now() < DAY && `Expires ${clock(d.expires)}`].filter(Boolean).join(". ");
+  if (also) links.append(make("small", { textContent: also }));
   node.append(links);
   return node;
 }
@@ -827,12 +928,12 @@ function reason(d) {
   if (d.question || d.vault) return "";
   const change = fresh(d) ? changes(d) : null, node = make("p", { className: "reason" });
   if (d.offline) node.append(make("strong", { className: "wait", textContent: `The ${d.offline} is offline, and only it can send this. It waits here until then. ` }));
-  if (d.stopped) node.append(make("strong", { className: "wait", textContent: d.stopped + " " }));
+  if (d.stopped) node.append(make("strong", { className: "wait" }, ...inline(d.stopped + " ")));
   if (d.group === "needs" && d.due) node.append(make("strong", { className: "wait", textContent: `Needed by ${clock(d.due)}. ` }));
-  if (change) node.append(make("strong", { textContent: "New version: " }), d.changed || change.line, d.feedback?.length ? `. You asked: “${wished(d)}”` : "");
-  else node.append(d.why);
+  if (change) node.append(make("strong", { textContent: "New version: " }), ...inline((d.changed || change.line).replace(/(?<![.!?])$/, "."), true));
+  else node.append(...inline(d.why, true));
   if (d.bot) node.append(" ", make("span", { className: "from", textContent: `${d.sender} proposes this reply. Its card is in your Lark chat too; answering one closes both.` }));
-  else node.append(" ", make("span", { className: "from" }, "From ", ...d.threads.flatMap((t, i) => [i ? ", " : "", threadLink(t)])));
+  else node.append(" ", make("span", { className: "from" }, ...d.threads.flatMap((t, i) => [i ? ", " : "", threadLink(t)])));
   return node;
 }
 
@@ -869,7 +970,7 @@ function dock(d) {
     return node;
   }
   const share = action("Share feedback", (b) => during(b, "Sharing…", () => back(d)));
-  const go = d.group === "needs" ? action(coming(d) ? `Send ${when(d.send_at)}` : "Send message", (b) => approve(d, b, coming(d) ? d.send_at : "")) : d.group === "held" ? action("Take off hold", (b) => release(d, b)) : null;
+  const go = d.group === "needs" ? action(sure.has(lookalike(d)) ? "Send anyway" : coming(d) ? `Send ${when(d.send_at)}` : "Send message", (b) => approve(d, b, coming(d) ? d.send_at : "")) : d.group === "held" ? action("Take off hold", (b) => release(d, b)) : null;
   const more = d.group === "needs" && !d.bot ? action(arrow("m5 7 4 4 4-4"), () => later(d, go)) : null;
   if (more) more.title = more.ariaLabel = "Send later";
   const none = d.group === "needs" && d.bot ? action("Don’t reply", (b) => during(b, "Closing…", () => decide(d, "/api/reject", { note: "" }, `${d.sender} won’t reply to this one.`)), "text none-of-it") : null;
@@ -878,12 +979,13 @@ function dock(d) {
     const has = said(d);
     if (more) { more.disabled = has || stop; more.className = has ? "quiet more" : "primary more"; }
     share.disabled = !has;
+    share.hidden = !has; // it comes with something to share
     if (none) none.disabled = has;
     if (go) { go.disabled = has || stop; go.title = has ? "Share or clear your feedback first" : stop ? "Settle the names above first" : ""; }
     return has || !go ? share : go;
   } });
   if (d.group === "needs") { if (!d.outside) b.node.querySelector(".does").prepend(none || ownership(d)); if (more) go.after(more); }
-  const why = d.group === "held" && make("p", { className: "until" }, d.until ? make("strong", { textContent: d.question ? "On hold until " : "Can’t be sent until " }) : "", d.until ? d.until + ". New versions stay on hold too." : "You put this aside.");
+  const why = d.group === "held" && make("p", { className: "until" }, d.until ? make("strong", { textContent: d.question ? "On hold until " : "Can’t be sent until " }) : "", ...inline(d.until ? d.until + "." : "You put this aside."));
   return make("div", { className: "dock" }, why || "", d.group === "changing" ? settled(d) : "", settle(d), b.node);
 }
 // Feedback with its comments. What he wrote is kept until it has arrived.
@@ -913,8 +1015,8 @@ function once(d, m, first) {
   const long = m.text.length > (first ? 160 : 320) || m.text.split("\n").length > (first ? 2 : 6), open = opened.has(m.id), answers = m.id === d.parent;
   const time = m.link ? make("a", { href: m.link, target: "_blank", rel: "noreferrer", title: `Open this message in ${d.app}`, textContent: clock(m.at) }) : clock(m.at);
   const text = m.pictures?.length ? m.text.replace(/\s*\[image\]\s*/g, "\n").trim() : m.text || "(no text)";
-  const node = make("div", { className: [answers && "answered", first && "began"].filter(Boolean).join(" ") }, make("p", { className: "by" }, make("strong", { textContent: m.from }), ", ", time, answers ? make("em", { textContent: "Answering this" }) : ""),
-    text ? make("p", { className: long && !open ? (first ? "short first" : "short") : "", textContent: text }) : "");
+  const node = make("div", { className: [answers && "answered", first && "began"].filter(Boolean).join(" ") }, make("p", { className: "by" }, make("strong", { textContent: m.from }), ", ", time, answers ? make("span", { className: "aside", textContent: ", the message this answers" }) : ""),
+    text ? make("p", { className: long && !open ? (first ? "short first" : "short") : "" }, ...inline(text)) : "");
   if (long) node.append(action(open ? "Show less" : "Show all", () => { if (open) opened.delete(m.id); else opened.add(m.id); render(true); }, "text"));
   if (m.pictures?.length) node.append(make("div", { className: "thumbs" }, ...m.pictures.map((key) => {
     const picture = make("img", { src: `/api/images/${d.id}/${m.id}/${key}`, alt: "Picture in this message", loading: "lazy" });
@@ -1058,13 +1160,14 @@ function step(by) {
 }
 
 function row(d) {
-  const line = d.vault ? d.group === "needs" ? d.vault.reason || (d.why ? "Asked by " + d.why : "Vault access") : vaultState[d.state] || d.state : { needs: () => d.stopped || (fresh(d) ? "New version. " : d.stale ? "Check again. " : "") + d.why,
+  const asks = d.question && !d.question.link ? title(d.threads[0]) : d.why;
+  const line = d.vault ? d.group === "needs" ? d.vault.reason || (d.why ? "Asked by " + d.why : "Vault access") : vaultState[d.state] || d.state : { needs: () => d.stopped || (fresh(d) ? "New version. " : d.stale ? "Check again. " : "") + asks,
     scheduled: () => `Sends ${when(d.send_at)}`, changing: () => (d.feedback.at(-1)?.taken || d.bot ? "Writing a new version" : "Waiting for the thread"), held: () => (d.until ? "On hold until " + d.until : "On hold"),
     sent: () => d.why, closed: () => (d.answer?.label ? (d.question?.link ? "" : "Answered: ") + d.answer.label : ended[d.state] || d.state) }[d.group]();
   const due = d.group === "needs" && d.due;
   const node = make("button", { type: "button", className: `item ${d.group}${d.question ? " asks" : ""}` }, make("strong", { textContent: d.to.name }),
     make("time", { className: due ? "due" : "", textContent: (kind(d) === "Outbound" ? d.app + " · " : "") + (due ? "by " + clock(d.due) : d.decided ? clock(d.decided) : age(d.updated)) }), make("span", { textContent: line }));
-  if (!d.decided && of(d).length) node.append(make("span", { className: "mine", textContent: `${count(of(d).length)} not sent` }));
+  if (!d.decided && of(d).length) node.append(make("span", { className: "mine", textContent: `${count(of(d).length)} unsent` }));
   if (d.id === chosen) node.setAttribute("aria-current", "true");
   node.onclick = () => { if (busy) return; choose(d.id); render(true); };
   return node;
@@ -1086,8 +1189,8 @@ function sidebar() {
     return chip;
   }))] : [];
   $("side").replaceChildren(...filter, ...LISTS.map((l) => {
-    const list = listed(l.key), many = l.key !== "settled" && new Set(list.map(kind)).size > 1;
-    const rows = list.length ? list.flatMap((d, i) => [many && (!i || kind(d) !== kind(list[i - 1])) ? make("h3", { textContent: kind(d) }) : "", row(d)]).filter(Boolean) : [make("p", { className: "none", textContent: l.empty })];
+    const list = listed(l.key);
+    const rows = list.length ? list.map(row) : [make("p", { className: "none", textContent: l.empty })];
     if (l.key !== "settled") return make("section", { className: l.key }, make("h2", {}, l.name, make("span", { className: "count", textContent: list.length || "" })), ...rows);
     const fold = make("details", { open: past, className: l.key }, make("summary", {}, l.name), ...rows);
     fold.ontoggle = () => { past = fold.open; };
@@ -1189,9 +1292,9 @@ function header(d) {
     b.onclick = () => step(by);
     return b;
   };
-  const where = (d.parent && d.said?.[0]?.link) || d.chat, name = make("h1", {}, where ? make("a", { href: where, target: "_blank", rel: "noreferrer", title: `Open in ${d.app}` }, d.to.name, outside()) : d.to.name);
-  return make("header", { className: "top" }, everything(), face(d), make("div", { className: "name" }, name, recipients(d), ...landing(d)),
-    make("div", { className: "pager" }, make("span", { className: "place", textContent: stay?.id === d.id && d.group !== "needs" ? `${listed("pending").length} pending` : `${among.indexOf(d) + 1} of ${among.length} ${own.name.toLowerCase()}` }), go(`Previous (${chord("previous")})`, "M11 4 6 9l5 5", -1), go(`Next (${chord("next")})`, "m7 4 5 5-5 5", 1)));
+  const where = (d.parent && d.said?.[0]?.link) || d.chat, name = make("h1", {}, where ? make("a", { href: where, target: "_blank", rel: "noreferrer", title: `Open in ${d.app}` }, d.to.name, outside()) : make("span", {}, ...inline(d.to.name, !!d.question)));
+  return make("header", { className: "top" }, everything(), face(d), make("div", { className: "name" }, name, recipients(d), firstTime(d), ...landing(d)),
+    make("div", { className: "pager" }, make("span", { className: "place", textContent: stay?.id === d.id && d.group !== "needs" ? `${listed("pending").length} pending` : `${among.indexOf(d) + 1} of ${among.length}` }), go(`Previous (${chord("previous")})`, "M11 4 6 9l5 5", -1), go(`Next (${chord("next")})`, "m7 4 5 5-5 5", 1)));
 }
 
 function shortcuts() {
