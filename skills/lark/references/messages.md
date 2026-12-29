@@ -72,7 +72,8 @@ courier (`lark config get drafts.courier_command`). The page shows the account a
 `--attach` for files, plain text only. `--parent-id <message id>` answers in that thread; its people are not added for you, so
 name every recipient. `replace` may change any of these (`--cc none` clears it).
 A Lark message link in the text or in `--why` also shows the owner the message it points to (up to three).
-Feedback may hold comments on passages: each is `On “passage”:` or `On picture 1, name (the area …):`, then the comment.
+Feedback may hold comments on passages: each is `On “passage”, in “…text before [passage] text after…” (d-… version 3, characters 190–206):`
+or `On picture 1, name (the area …):`, then the comment. Characters count in the text as the page shows it. `draft get` also has them.
 Answer all of them in the new version.
 
 **Ask the owner to decide something**, on the same page:

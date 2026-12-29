@@ -2,13 +2,21 @@ package drafts
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
 // Note is the owner's comment on one passage, on a part of a picture, or on the whole.
 type Note struct {
 	Quote   string `json:"quote,omitempty"`
+	Before  string `json:"before,omitempty"` // the text around the passage
+	After   string `json:"after,omitempty"`
+	Start   int    `json:"start,omitempty"` // of the passage in the text as the page shows it, in characters
+	End     int    `json:"end,omitempty"`
+	Draft   string `json:"draft,omitempty"` // where he wrote it, when that was combined since
+	Rev     int    `json:"rev,omitempty"`
 	Image   string `json:"image,omitempty"` // SHA-256
 	Area    *Area  `json:"area,omitempty"`
 	Comment string `json:"comment"`
@@ -20,21 +28,66 @@ type Area struct {
 	X, Y, W, H int
 }
 
-const maxNotes = 30
+const (
+	maxNotes  = 30
+	maxAround = 120
+)
 
-// annotated is the owner's words with each of his notes after what it is about,
-// as the session reads them.
-func (d *Draft) annotated(text string, notes []Note) (string, error) {
-	if len(notes) > maxNotes {
-		return "", problem(400, "Send at most %d comments at a time.", maxNotes)
+// Words are what the owner wrote: Own as he reads it again, and Full with where
+// each passage stands, for the session.
+type Words struct {
+	Own, Full string
+	Notes     []Note
+}
+
+func plain(text string) Words { return Words{Own: text, Full: text} }
+
+var draftID = regexp.MustCompile(`^d-[0-9a-f]{1,32}$`)
+
+func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
+
+// where places a passage: the words around it, the version and the position.
+// It is empty for a comment saved before the page kept these.
+func (n Note) where(id string) string {
+	if n.Rev < 1 || n.Before == "" && n.After == "" && n.End <= n.Start {
+		return ""
 	}
-	var out []string
-	for _, n := range notes {
-		comment, quote := strings.TrimSpace(n.Comment), strings.Join(strings.Fields(n.Quote), " ")
-		if comment == "" || utf8.RuneCountInString(quote) > maxText {
-			return "", problem(400, "A comment is empty, or is about too long a passage.")
+	out := ""
+	if n.Before != "" || n.After != "" {
+		gap := func(s string, there bool) string {
+			if there {
+				return s
+			}
+			return ""
 		}
-		about := ""
+		before, after := []rune(n.Before), []rune(n.After)
+		before, after = before[max(0, len(before)-maxAround):], after[:min(len(after), maxAround)]
+		b, a := oneLine(string(before)), oneLine(string(after))
+		out = ", in “" + gap("…"+b, b != "") + gap(" ", b != "" && unicode.IsSpace(before[len(before)-1])) +
+			"[" + oneLine(n.Quote) + "]" + gap(" ", a != "" && unicode.IsSpace(after[0])) + gap(a+"…", a != "") + "”"
+	}
+	if draftID.MatchString(n.Draft) {
+		id = n.Draft
+	}
+	at := fmt.Sprintf("%s version %d", id, n.Rev)
+	if n.Start >= 0 && n.End > n.Start {
+		at += fmt.Sprintf(", characters %d–%d", n.Start, n.End)
+	}
+	return out + " (" + at + ")"
+}
+
+// annotated is the owner's words with each of his notes after what it is about.
+func (d *Draft) annotated(text string, notes []Note) (Words, error) {
+	if len(notes) > maxNotes {
+		return Words{}, problem(400, "Send at most %d comments at a time.", maxNotes)
+	}
+	var out, full []string
+	for _, n := range notes {
+		comment, quote := strings.TrimSpace(n.Comment), oneLine(n.Quote)
+		if comment == "" || utf8.RuneCountInString(quote) > maxText {
+			return Words{}, problem(400, "A comment is empty, or is about too long a passage.")
+		}
+		about, where := "", ""
 		switch {
 		case n.Image != "":
 			for i, image := range d.Images {
@@ -46,7 +99,7 @@ func (d *Draft) annotated(text string, notes []Note) (string, error) {
 				about = "a picture of the earlier version"
 			}
 			if about == "" {
-				return "", problem(400, "That picture is not in this message any more.")
+				return Words{}, problem(400, "That picture is not in this message any more.")
 			}
 			if a := n.Area; a != nil && a.W > 0 && a.H > 0 && a.X >= 0 && a.Y >= 0 {
 				about += fmt.Sprintf(" (the area %d×%d pixels, from x %d, y %d)", a.W, a.H, a.X, a.Y)
@@ -56,25 +109,30 @@ func (d *Draft) annotated(text string, notes []Note) (string, error) {
 			if n.Earlier {
 				about += " (in the earlier version)"
 			}
+			where = n.where(d.ID)
 		default:
-			out = append(out, comment)
+			out, full = append(out, comment), append(full, comment)
 			continue
 		}
-		out = append(out, "On "+about+":\n"+comment)
+		out, full = append(out, "On "+about+":\n"+comment), append(full, "On "+about+where+":\n"+comment)
 	}
 	if text = strings.TrimSpace(text); text != "" {
-		out = append(out, text)
+		out, full = append(out, text), append(full, text)
 	}
-	return strings.Join(out, "\n\n"), nil
+	w := Words{Own: strings.Join(out, "\n\n"), Full: strings.Join(full, "\n\n"), Notes: notes}
+	if utf8.RuneCountInString(w.Full) > maxText {
+		w.Full = w.Own // his words come first
+	}
+	return w, nil
 }
 
 // Annotated is annotated for the item as it stands.
-func (s *Store) Annotated(id, text string, notes []Note) (string, error) {
+func (s *Store) Annotated(id, text string, notes []Note) (Words, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d := s.data.Drafts[id]
 	if d == nil {
-		return "", errGone
+		return Words{}, errGone
 	}
 	return d.annotated(text, notes)
 }

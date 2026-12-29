@@ -265,7 +265,8 @@ function sent(id, { text, list }) {
 const notable = (d) => !!d && !d.vault && (d.group === "needs" || d.group === "changing");
 const of = (d) => notes.get(d.id) || [];
 const said = (d) => typed.has(d.id) || of(d).length > 0;
-const outgoing = (d) => of(d).map((n) => ({ quote: n.quote, image: n.image, area: n.area, comment: n.comment, earlier: earlier(d, n) }));
+const outgoing = (d) => of(d).map((n) => ({ quote: n.quote, before: n.before, after: n.after, start: n.start, end: n.end, draft: n.draft, rev: n.rev, image: n.image, area: n.area, comment: n.comment, earlier: earlier(d, n) }));
+const wished = (d) => { const f = d.feedback?.at(-1); return f?.own || f?.text || ""; };
 const count = (n) => `${n} ${n === 1 ? "comment" : "comments"}`;
 // A comment stays with the text it is about. This says when a newer version does not have that text.
 const bare = (text) => text.replace(/\]\([^)\s]*\)|[\s*_~`[\]]+/g, "");
@@ -301,10 +302,10 @@ const enters = (e) => e.key === "Enter" && !e.shiftKey && !e.altKey && !e.metaKe
 function comment(d, about, done) {
   const area = make("textarea", { rows: 3, value: about.comment || "", placeholder: "Your comment", ariaLabel: "Your comment" });
   const add = make("button", { type: "button", className: "primary" }, "Save comment", cap("↵")), close = make("button", { type: "button", className: "quiet", textContent: "Cancel" });
-  const box = make("dialog", { className: "note" }, about.quote || about.image ? make("blockquote", { textContent: about.quote || `${about.name}, the area you marked` }) : "", area, make("div", { className: "does" }, close, add));
+  const box = make("dialog", { className: "note" }, about.quote || about.image ? make("blockquote", {}, ...(about.quote ? cited(about) : [`${about.name}, the area you marked`])) : "", area, make("div", { className: "does" }, close, add));
   add.onclick = () => {
     if (!area.value.trim()) return area.focus();
-    const note = { id: crypto.randomUUID(), rev: d.rev, ...about, comment: area.value.trim() }, list = of(d);
+    const note = { id: crypto.randomUUID(), draft: d.id, rev: d.rev, ...about, comment: area.value.trim() }, list = of(d);
     pin(d.id, list.some((n) => n.id === note.id) ? list.map((n) => (n.id === note.id ? note : n)) : [...list, note]);
     box.close();
     render(true);
@@ -319,12 +320,52 @@ function comment(d, about, done) {
 function pinned(d) {
   if (!of(d).length) return "";
   return make("ul", { className: "pins" }, ...of(d).map((n) => {
-    const open = make("button", { type: "button", title: "Change this comment" }, n.quote || n.image ? make("em", { textContent: (earlier(d, n) ? "Earlier version: " : "") + (n.quote ? `“${n.quote}”` : n.name) }) : "", make("span", { textContent: n.comment }));
+    const open = make("button", { type: "button", title: "Change this comment" }, n.quote || n.image ? make("em", {}, earlier(d, n) ? "Earlier version: " : "", ...(n.quote ? cited(n) : [n.name])) : "", make("span", { textContent: n.comment }));
     const drop = make("button", { type: "button", className: "drop", textContent: "×", ariaLabel: "Remove this comment" });
     open.onclick = () => comment(d, n);
     drop.onclick = () => { pin(d.id, of(d).filter((o) => o.id !== n.id)); render(true); };
     return make("li", {}, open, drop);
   }));
+}
+
+// The passage with a little of the text around it. A comment saved before the page
+// kept that text shows the passage alone.
+function cited(n) {
+  if (!n.before && !n.after) return [`“${n.quote}”`];
+  return [n.before ? "…" + n.before.trimStart() : "", make("mark", { textContent: n.quote }), n.after ? n.after.trimEnd() + "…" : ""];
+}
+
+// The text as it is shown, and where each of its characters stands. A new block begins a line.
+const BLOCK = "p, li, h1, h2, legend, label, small, blockquote";
+function reading(base) {
+  const at = [], walk = document.createTreeWalker(base, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, (n) => (n.nodeType === 1 && n.matches(".picture") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
+  let text = "";
+  while (walk.nextNode()) {
+    const n = walk.currentNode;
+    if (n.nodeType === 1) { if (text && n.matches(BLOCK)) { text += "\n"; at.push(null); } continue; }
+    for (let i = 0; i < n.data.length; i++) at.push([n, i]);
+    text += n.data;
+  }
+  return { text, at };
+}
+// Whole words, also in languages that put no spaces between them.
+function words(text) {
+  if (globalThis.Intl?.Segmenter) return [...new Intl.Segmenter(undefined, { granularity: "word" }).segment(text)].map((s) => [s.index, s.index + s.segment.length]);
+  return [...text.matchAll(/[\p{L}\p{M}\p{N}_’']+|[^]/gu)].map((m) => [m.index, m.index + m[0].length]);
+}
+const AROUND = 32; // characters, as T3 Code gives
+function passage(range) {
+  const bubble = $("message").querySelector(".bubble"), own = bubble?.contains(range.commonAncestorContainer);
+  const { text, at } = reading(own ? bubble : $("message"));
+  const inside = (p) => p && range.comparePoint(p[0], p[1]) === 0 && range.comparePoint(p[0], p[1] + 1) === 0;
+  let start = at.findIndex((p, i) => inside(p) && text[i].trim()), end = at.findLastIndex((p, i) => inside(p) && text[i].trim()) + 1;
+  if (start < 0) return null;
+  const all = words(text), whole = (i) => all.find(([a, b]) => a <= i && i < b);
+  start = whole(start)[0]; end = whole(end - 1)[1];
+  const from = start > AROUND ? whole(start - AROUND)[0] : 0, to = end + AROUND < text.length ? whole(end + AROUND - 1)[1] : text.length;
+  const chars = (n) => [...text.slice(0, n)].length;
+  // Beside the message stands what others wrote; a position there would say nothing.
+  return { quote: text.slice(start, end), before: text.slice(from, start), after: text.slice(end, to), ...(own || !bubble ? { start: chars(start), end: chars(end) } : {}) };
 }
 
 // A button follows the selection, as in T3 Code.
@@ -348,21 +389,23 @@ function follows() {
 document.addEventListener("selectionchange", follows);
 document.addEventListener("scroll", follows, true);
 cite.onpointerdown = (e) => e.preventDefault(); // the selection stays
-cite.onclick = () => { const now = selected(); if (now) { cite.hidden = true; getSelection().removeAllRanges(); comment(now.d, { quote: now.quote }); } };
+cite.onclick = () => { const now = selected(); if (now) { const about = passage(now.range) || { quote: now.quote }; cite.hidden = true; getSelection().removeAllRanges(); comment(now.d, about); } };
 
 // What has a comment stays marked in the text.
 function highlight(d) {
   if (!globalThis.Highlight) return;
   CSS.highlights.delete("noted");
-  const quotes = of(d).filter((n) => n.quote).map((n) => n.quote.replace(/\s+/g, ""));
-  if (!quotes.length) return;
-  const at = [], walk = document.createTreeWalker($("message"), NodeFilter.SHOW_TEXT);
-  let all = "";
-  while (walk.nextNode()) [...walk.currentNode.data].reduce((i, c) => { if (c.trim()) { for (let k = 0; k < c.length; k++) at.push([walk.currentNode, i + k]); all += c; } return i + c.length; }, 0);
-  const marks = quotes.map((q) => [all.indexOf(q), q.length]).filter(([i]) => i >= 0).map(([i, n]) => {
+  const notes = of(d).filter((n) => n.quote);
+  if (!notes.length) return;
+  const { text, at } = reading($("message")), tight = (t = "") => t.replace(/\s+/g, "");
+  const seen = at.filter((p, i) => text[i].trim()), all = tight(text);
+  const marks = notes.map((n) => { // the text around it tells two equal passages apart
+    const q = tight(n.quote), before = tight(n.before), i = all.indexOf(before + q + tight(n.after));
+    return [i < 0 ? all.indexOf(q) : i + before.length, q.length];
+  }).filter(([i, n]) => i >= 0 && n).map(([i, n]) => {
     const r = document.createRange();
-    r.setStart(...at[i]);
-    r.setEnd(at[i + n - 1][0], at[i + n - 1][1] + 1);
+    r.setStart(...seen[i]);
+    r.setEnd(seen[i + n - 1][0], seen[i + n - 1][1] + 1);
     return r;
   });
   CSS.highlights.set("noted", new Highlight(...marks));
@@ -658,7 +701,7 @@ const picked = (d) => picks.get(d.id) ?? d.question.recommend;
 function decision(d) {
   const q = d.question, node = make("article", { id: "message", className: "question " + d.group + faded(d) });
   const part = (name, text) => make("section", {}, make("h2", { textContent: name }), ...rich(text));
-  if (fresh(d)) node.append(make("p", { className: "wait", textContent: `New version. ${d.changed || ""}` }), d.feedback?.length ? make("p", { className: "soft", textContent: `You had asked: “${d.feedback.at(-1).text}”` }) : "");
+  if (fresh(d)) node.append(make("p", { className: "wait", textContent: `New version. ${d.changed || ""}` }), d.feedback?.length ? make("p", { className: "soft", textContent: `You had asked: “${wished(d)}”` }) : "");
   if (d.group === "needs" && d.due) node.append(make("p", { className: "wait", textContent: `Needs an answer by ${clock(d.due)}.` }));
   if (d.answer && stay?.id !== d.id) node.append(verdict(d.answer)); // else it stands below, where he answered
   node.append(...rich(q.context), part("Risks, and how they are handled", q.risks), part("What else it changes", q.effects), part("Trade-offs", q.trade_offs), part(`Recommended: ${q.choices[q.recommend - 1].label}`, q.because), q.about ? make("p", { className: "soft", textContent: `The answer applies to ${q.about}.` }) : "");
@@ -672,7 +715,7 @@ function decision(d) {
   node.append(box);
   if (d.group === "changing") {
     const last = d.feedback.at(-1);
-    node.append(make("p", { className: "soft", textContent: `You asked: “${last?.text || ""}” ${last?.taken ? "The thread is working on it, and the question comes back to Pending." : "That has not reached the thread yet."}` }));
+    node.append(make("p", { className: "soft", textContent: `You asked: “${wished(d)}” ${last?.taken ? "The thread is working on it, and the question comes back to Pending." : "That has not reached the thread yet."}` }));
   } else if (d.note) node.append(make("p", { className: "soft", textContent: `${ended[d.state]}: ${d.note}` }));
   return node;
 }
@@ -740,7 +783,7 @@ function message(d) {
   for (const w of d.warnings || []) note(w, "bad");
   if (d.group === "changing") {
     const last = d.feedback.at(-1);
-    note([make("strong", { textContent: last?.taken ? `${d.bot ? d.sender : "The thread"} is writing a new version. ` : d.bot ? `${d.sender} is picking up your feedback. ` : "Your feedback has not reached the thread yet. " }), `You wrote: “${last?.text || ""}”`], "why");
+    note([make("strong", { textContent: last?.taken ? `${d.bot ? d.sender : "The thread"} is writing a new version. ` : d.bot ? `${d.sender} is picking up your feedback. ` : "Your feedback has not reached the thread yet. " }), `You wrote: “${wished(d)}”`], "why");
     note(last?.taken ? `Delivered ${clock(last.taken)}. The new version comes back to Pending by itself.` : d.bot ? "The new version comes back to Pending by itself." : `${d.threads[0].machine} may be asleep or offline. It goes out when it is back.`);
   } else if (d.group === "closed" && d.note) note((d.state === "rejected" ? "Your reason: " : "") + d.note, "why");
   if (about.childNodes.length) node.append(about);
@@ -769,7 +812,7 @@ function reason(d) {
   if (d.offline) node.append(make("strong", { className: "wait", textContent: `The ${d.offline} is offline, and only it can send this. It waits here until then. ` }));
   if (d.stopped) node.append(make("strong", { className: "wait", textContent: d.stopped + " " }));
   if (d.group === "needs" && d.due) node.append(make("strong", { className: "wait", textContent: `Needed by ${clock(d.due)}. ` }));
-  if (change) node.append(make("strong", { textContent: "New version: " }), d.changed || change.line, d.feedback?.length ? `. You asked: “${d.feedback.at(-1).text}”` : "");
+  if (change) node.append(make("strong", { textContent: "New version: " }), d.changed || change.line, d.feedback?.length ? `. You asked: “${wished(d)}”` : "");
   else node.append(d.why);
   if (d.bot) node.append(" ", make("span", { className: "from", textContent: `${d.sender} proposes this reply. Its card is in your Lark chat too; answering one closes both.` }));
   else node.append(" ", make("span", { className: "from" }, "From ", ...d.threads.flatMap((t, i) => [i ? ", " : "", threadLink(t)])));

@@ -563,7 +563,7 @@ func TestCombinedDrafts(t *testing.T) {
 	w.session = Origin{ID: "t3-mac:two"}
 	b = w.add("four")
 	m, _ = w.store.Merge([]Pick{{a.ID, 1}, {b.ID, 1}})
-	if err := w.store.Ask(m.ID, m.Rev, "shorter"); err != nil {
+	if err := w.store.Ask(m.ID, m.Rev, plain("shorter")); err != nil {
 		t.Fatal(err)
 	}
 	if waiting, _ := w.store.Lists(); len(waiting) != 2 || waiting[0].State != Changes || waiting[1].State != Changes || len(w.events("t3-mac:")) != 2 {
@@ -800,7 +800,7 @@ func TestTheNoticeListsWhatWaitsAndStrikesWhatIsDone(t *testing.T) {
 
 	// Back with the thread, then a new version: news again, though the last card is in sight.
 	w.store.Withdraw(three.ID, "t3:one")
-	w.store.Ask(d.ID, d.Rev, "shorter")
+	w.store.Ask(d.ID, d.Rev, plain("shorter"))
 	step(time.Second)
 	if !strings.Contains(last(), "Nothing is waiting") || strings.Contains(last(), "~~") || strings.Contains(last(), "/#") {
 		t.Fatal(last())
@@ -1175,7 +1175,7 @@ func TestAHoldWithAConditionSurvivesFeedbackAndNewVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	d = blocked("on hold")
-	if err := w.store.Ask(d.ID, d.Rev, "add the number"); err != nil {
+	if err := w.store.Ask(d.ID, d.Rev, plain("add the number")); err != nil {
 		t.Fatal(err)
 	}
 	blocked("after feedback")

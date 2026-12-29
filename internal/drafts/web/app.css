@@ -234,7 +234,8 @@ textarea::placeholder { color: var(--faint); opacity: 1; }
 .box .keep[hidden] { display: none; }
 .item .mine { color: var(--wait); }
 .box .left { margin: 8px 16px 12px; white-space: pre-wrap; }
-.pins em { display: block; color: var(--soft); font-style: normal; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pins em { display: block; color: var(--soft); font-style: normal; font-size: 13px; line-height: 1.4; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.pins mark, .note mark { color: var(--ink); }
 .pins span { overflow-wrap: anywhere; }
 .drop { flex: none; width: 38px; min-height: 38px; color: var(--soft); font-size: 18px; }
 #cite { position: fixed; z-index: 4; min-height: 34px; padding: 0 13px; font-size: 14px; box-shadow: var(--lift); }

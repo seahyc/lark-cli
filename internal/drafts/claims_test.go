@@ -171,7 +171,7 @@ func TestAProposalStaysByItself(t *testing.T) {
 	}
 	// Feedback reaches its program also while the other threads' go through the queue.
 	w.cfg.Wakes = &Wakes{URL: "x", TokenFile: "x"}
-	if err := w.store.Ask(d.ID, 1, "say when"); err != nil {
+	if err := w.store.Ask(d.ID, 1, plain("say when")); err != nil {
 		t.Fatal(err)
 	}
 	if e := w.events("chris:"); len(e) != 1 || e[0].State != Changes || e[0].Note != "say when" || w.store.target(e[0].Origin) != "" {
