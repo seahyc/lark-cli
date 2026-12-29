@@ -279,9 +279,17 @@ func draftList() (list draftsHere) {
 
 var draftListCmd = &cobra.Command{
 	Use:   "list",
-	Short: "Every draft that waits, from any session on this machine (--mine: this session's, also decided ones; --all: both)",
+	Short: "Every draft that waits, from any session on this machine (--mine: this session's, also decided ones; --all: everything on the page, from every machine)",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
+		if draftAll && !draftMine {
+			// Another program's credential, or an older page, gives only its own.
+			var everything json.RawMessage
+			if draftCall("GET", "/agent/items", nil, &everything) == nil {
+				output.JSON(everything)
+				return
+			}
+		}
 		list := draftList()
 		if draftMine {
 			o, err := draftOrigin()
@@ -299,16 +307,22 @@ var draftListCmd = &cobra.Command{
 
 var draftShowCmd = &cobra.Command{
 	Use:   "show <draft id>",
-	Short: "One draft: its state, text, feedback and message id",
+	Short: "Anything on the page, from any machine: its state, text, feedback, message id and whose it is",
 	Args:  cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
+		var item json.RawMessage
+		missing := draftCall("GET", "/agent/items/"+url.PathEscape(args[0]), nil, &item)
+		if missing == nil {
+			output.JSON(item)
+			return
+		}
 		for _, d := range draftList().Drafts {
 			if d.ID == args[0] {
 				output.JSON(d)
 				return
 			}
 		}
-		output.Fatalf("DRAFT_ERROR", "this machine has no draft %s", args[0])
+		output.Fatalf("DRAFT_ERROR", "this machine has no draft %s: %v", args[0], missing)
 	},
 }
 
@@ -909,7 +923,7 @@ func init() {
 	draftAddCmd.MarkFlagRequired("why")
 	draftHoldCmd.Flags().StringVar(&draftUntil, "until", "", "What must happen before it can go out, shown to the owner (required)")
 	draftHoldCmd.MarkFlagRequired("until")
-	draftListCmd.Flags().BoolVar(&draftAll, "all", false, "Also drafts that are decided, from every session on this machine")
+	draftListCmd.Flags().BoolVar(&draftAll, "all", false, "Everything on the page: every machine, waiting and settled, and vault requests")
 	draftListCmd.Flags().BoolVar(&draftMine, "mine", false, "Only this session's drafts, also decided ones")
 	draftListCmd.MarkFlagsMutuallyExclusive("all", "mine")
 	draftServeCmd.Flags().StringVar(&draftServeConfig, "config", "", "Service configuration, JSON (required)")

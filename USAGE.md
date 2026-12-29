@@ -85,6 +85,10 @@ The service reads a JSON configuration that only its administrator should be abl
  "clients": [{"name": "Laptop", "prefix": "laptop:", "token_sha256": "…"}]}
 ```
 
+`lark draft show <id>` and `lark draft list --all` read anything on the page, whichever machine wrote it, settled ones
+too. Only session credentials may: the bot's and single-purpose ones see their own. Changing anything stays with the
+machine that wrote it.
+
 `keys` are the public halves of the owner's passkeys (ES256, base64url). `rp_id` is the host name they were made for:
 the page's own, or a parent of it. There is no way to add one from the page. `owner_chat` is the owner's direct chat
 with the bot; no other direct chat is accepted. Put a TLS proxy that keeps the `Host` header in front of `web`, and
