@@ -161,16 +161,12 @@ const fresh = (d) => d.group === "needs" && !!d.before;
 
 // ---- pieces ----
 
+// A chat's own picture helps to know it at a glance. A letter in a square would say nothing its name does not.
 function face(d) {
-  const box = make("span", { className: "face" + (d.question ? " asks" : ""), ariaHidden: "true" });
-  if (d.question) { box.textContent = d.question.link ? "¶" : "?"; return box; }
-  if (d.vault) { box.append(arrow("M5 8V6a4 4 0 0 1 8 0v2M4 8h10v7H4z")); return box; }
-  const letters = () => { box.textContent = [...d.to.name.replace(/^#/, "")][0] || "?"; };
-  if (d.to.avatar) {
-    const picture = make("img", { src: "/api/images/" + d.to.avatar, alt: "" });
-    picture.onerror = letters;
-    box.append(picture);
-  } else letters();
+  if (d.question || d.vault || !d.to.avatar) return "";
+  const picture = make("img", { src: "/api/images/" + d.to.avatar, alt: "" });
+  const box = make("span", { className: "face", ariaHidden: "true" }, picture);
+  picture.onerror = () => box.remove();
   return box;
 }
 
@@ -518,7 +514,7 @@ function landing(d) {
   const words = (m) => { const all = [...(m.text || "a picture").replace(/\s+/g, " ").trim()]; return `“${all.slice(0, 52).join("")}${all.length > 52 ? "…" : ""}”`; };
   const opens = (m) => (m.link ? make("a", { href: m.link, target: "_blank", rel: "noreferrer", title: `Open it in ${d.app}` }, words(m), outside()) : words(m));
   if (d.lost) out.push(make("p", { className: "lands wait", textContent: `Lark can’t confirm this chat just now. Its name and people are from ${clock(d.known)}.` }));
-  if (!d.parent && !d.reply) return [...out, line("New post")];
+  if (!d.parent && !d.reply) return out; // a new post: there is nothing it answers
   const root = d.said?.find((m) => m.began), shown = d.said?.find((m) => m.id === d.parent), answered = shown || d.reply;
   if (shown) return [...out, line("Reply to ", make("strong", { textContent: shown.from }), " in ", root && root.id !== d.parent ? `${root.from}’s thread` : "a thread")];
   const answers = answered ? ["answers ", make("strong", { textContent: answered.from }), ": ", opens(answered)] : ["Lark doesn’t show the message it answers"];
@@ -536,7 +532,7 @@ const retag = (d, button, change) => during(button, "…", async () => {
 });
 // Offered among the links while nobody is tagged.
 function tagger(d) {
-  if (d.question || d.vault || d.outside || d.group !== "needs" || d.tags?.length) return null;
+  if (d.question || d.vault || d.outside || d.group !== "needs" || d.tags?.length || !d.people?.length) return null;
   return pickTags(d, "Tag people");
 }
 function pickTags(d, label) {
@@ -894,7 +890,7 @@ function message(d) {
     ...seen.map((m) => (m.id ? once(d, m) : make("p", { className: "by" }, "This one can’t be shown here. ", make("a", { href: m.link, target: "_blank", rel: "noreferrer", textContent: "Open in Lark" }))))));
 
   const about = make("div", { className: "about" }), note = (text, className = "") => about.append(make("p", { className }, ...[text].flat()));
-  if (d.stale && !d.stopped) note(d.stale + ". Check that the message still fits.", "wait");
+  if (d.stale && !d.stopped && !(d.newer && d.said?.length)) note(d.stale + ". Check that the message still fits.", "wait");
   for (const w of d.warnings || []) note(inline(w), "bad");
   if (d.group === "changing") {
     const last = d.feedback.at(-1);
@@ -908,7 +904,7 @@ function message(d) {
   if (change) links.append(action(compare ? "Hide the earlier version" : "Compare with the earlier version", () => { compare = !compare; render(true); }, "text"));
   if (d.group === "needs") {
     const alike = items.get("pending").filter((o) => o.to.id === d.to.id && !o.merged && !o.outside && !o.bot);
-    if (alike.length > 1 && !d.merged && !d.bot) links.append(action(`Combine the ${alike.length} for this chat`, (b) => during(b, "Combining…", async () => {
+    if (alike.length > 1 && !d.merged && !d.bot) links.append(action(`Make these ${alike.length} drafts one message`, (b) => during(b, "Joining…", async () => {
       const made = await call("/api/merge", { drafts: alike.map((o) => ({ id: o.id, rev: o.rev })) });
       choose(made.id);
       await refresh(true);
@@ -975,7 +971,7 @@ function dock(d) {
   if (more) more.title = more.ariaLabel = "Send later";
   const none = d.group === "needs" && d.bot ? action("Don’t reply", (b) => during(b, "Closing…", () => decide(d, "/api/reject", { note: "" }, `${d.sender} won’t reply to this one.`)), "text none-of-it") : null;
   const stop = d.group === "needs" && d.loose?.length > 0;
-  const b = box(d, { value: typed.get(d.id) || "", label: "Feedback", hint: d.group === "changing" ? "Add to your feedback" : "What should change, or “drop it”", first: share, second: go, now: () => {
+  const b = box(d, { value: typed.get(d.id) || "", label: "Feedback", hint: d.group === "changing" ? "Add to your feedback" : "What should change?", first: share, second: go, now: () => {
     const has = said(d);
     if (more) { more.disabled = has || stop; more.className = has ? "quiet more" : "primary more"; }
     share.disabled = !has;
@@ -1166,7 +1162,7 @@ function row(d) {
     sent: () => d.why, closed: () => (d.answer?.label ? (d.question?.link ? "" : "Answered: ") + d.answer.label : ended[d.state] || d.state) }[d.group]();
   const due = d.group === "needs" && d.due;
   const node = make("button", { type: "button", className: `item ${d.group}${d.question ? " asks" : ""}` }, make("strong", { textContent: d.to.name }),
-    make("time", { className: due ? "due" : "", textContent: (kind(d) === "Outbound" ? d.app + " · " : "") + (due ? "by " + clock(d.due) : d.decided ? clock(d.decided) : age(d.updated)) }), make("span", { textContent: line }));
+    make("time", { className: due ? "due" : "", textContent: (kind(d) === "Outbound" && d.app !== "Lark" ? d.app + " · " : "") + (due ? "by " + clock(d.due) : d.decided ? clock(d.decided) : age(d.updated)) }), make("span", { textContent: line }));
   if (!d.decided && of(d).length) node.append(make("span", { className: "mine", textContent: `${count(of(d).length)} unsent` }));
   if (d.id === chosen) node.setAttribute("aria-current", "true");
   node.onclick = () => { if (busy) return; choose(d.id); render(true); };
