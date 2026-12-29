@@ -145,7 +145,7 @@ function outcome(d) {
   if (d.group === "changing") return say("↻", "Feedback sent, being reworked", "work");
   if (d.group !== "closed") return null;
   if (d.state === "sending") return say("…", ended.sending, "wait");
-  if (d.state === "answered") return say("✓", "Answered" + (d.answer?.label ? ": " + d.answer.label : ""), "good");
+  if (d.state === "answered") return say("✓", d.question?.link ? d.answer?.label || "Answered" : "Answered" + (d.answer?.label ? ": " + d.answer.label : ""), "good");
   if (d.state === "failed") return say("!", `Not sent. ${d.app} refused it`, "bad");
   if (d.state === "unsure") return say("!", "Unclear if it was sent. Check the chat", "bad");
   return say("×", `${ended[d.state] || d.state}, not sent`, "gone");
@@ -158,7 +158,7 @@ const fresh = (d) => d.group === "needs" && !!d.before;
 
 function face(d) {
   const box = make("span", { className: "face" + (d.question ? " asks" : ""), ariaHidden: "true" });
-  if (d.question) { box.textContent = "?"; return box; }
+  if (d.question) { box.textContent = d.question.link ? "¶" : "?"; return box; }
   if (d.vault) { box.append(arrow("M5 8V6a4 4 0 0 1 8 0v2M4 8h10v7H4z")); return box; }
   const letters = () => { box.textContent = [...d.to.name.replace(/^#/, "")][0] || "?"; };
   if (d.to.avatar) {
@@ -449,7 +449,7 @@ function threadLink(t) {
 // Who will read it. Every name is one tap away.
 function recipients(d) {
   if (d.vault) return make("p", { textContent: `Vault request${d.why ? " by " + d.why : ""}, ${d.vault.machine}` });
-  if (d.question) return make("p", {}, "Asked by ", threadLink(d.threads[0]));
+  if (d.question) return make("p", {}, d.question.link ? "To read, from " : "Asked by ", threadLink(d.threads[0]));
   if (d.outside) return elsewhere(d);
   const t = d.to, where = `${d.app} ${t.members <= 2 ? "private group" : "group"}`; // of a small one, everybody is named
   if (t.new) return make("p", { textContent: `New private group of ${t.people.length}, made when you approve: ${t.people.join(", ")}. ${d.sender} is in it too.` });
@@ -695,15 +695,20 @@ function rich(text) {
   return out;
 }
 
-const verdict = (a) => make("section", { className: "answer" }, make("h2", { textContent: a.choice ? `Answered: ${a.label}` : "Your answer" }), a.words ? make("blockquote", { textContent: a.words }) : "",
+const verdict = (a, read) => make("section", { className: "answer" }, make("h2", { textContent: a.choice ? `${read ? "" : "Answered: "}${a.label}` : "Your answer" }), a.words ? make("blockquote", { textContent: a.words }) : "",
   make("p", { className: "soft" }, ...(a.how === "page" ? [`On this page, ${clock(a.at)}.`] : ["You said this in ", /^https:/.test(a.said.url || "") ? make("a", { href: a.said.url, target: "_blank", rel: "noreferrer", textContent: "a thread" }) : "a thread", `, ${clock(a.at)}. Recorded by ${title(a.said.recorded_by)}.`])));
 const picked = (d) => picks.get(d.id) ?? d.question.recommend;
 function decision(d) {
   const q = d.question, node = make("article", { id: "message", className: "question " + d.group + faded(d) });
   const part = (name, text) => make("section", {}, make("h2", { textContent: name }), ...rich(text));
   if (fresh(d)) node.append(make("p", { className: "wait", textContent: `New version. ${d.changed || ""}` }), d.feedback?.length ? make("p", { className: "soft", textContent: `You had asked: “${wished(d)}”` }) : "");
-  if (d.group === "needs" && d.due) node.append(make("p", { className: "wait", textContent: `Needs an answer by ${clock(d.due)}.` }));
-  if (d.answer && stay?.id !== d.id) node.append(verdict(d.answer)); // else it stands below, where he answered
+  if (d.group === "needs" && d.due) node.append(make("p", { className: "wait", textContent: `${q.link ? "To read" : "Needs an answer"} by ${clock(d.due)}.` }));
+  if (d.answer && stay?.id !== d.id) node.append(verdict(d.answer, !!q.link)); // else it stands below, where he answered
+  if (q.link) {
+    const at = new URL(q.link), opens = make("a", { className: "opens", href: q.link, target: "_blank", rel: "noreferrer", title: q.link }, make("strong", { textContent: "Open it" }), make("small", { textContent: at.host.replace(/^www\./, "") + at.pathname.replace(/\/$/, "") }));
+    node.append(...rich(q.context), opens, q.about ? make("p", { className: "soft", textContent: `It is about ${q.about}.` }) : "");
+    return ending(d, node);
+  }
   node.append(...rich(q.context), part("Risks, and how they are handled", q.risks), part("What else it changes", q.effects), part("Trade-offs", q.trade_offs), part(`Recommended: ${q.choices[q.recommend - 1].label}`, q.because), q.about ? make("p", { className: "soft", textContent: `The answer applies to ${q.about}.` }) : "");
 
   const box = make("fieldset", { className: "choices", disabled: d.group !== "needs" }, make("legend", { textContent: "Your choices" }));
@@ -713,10 +718,13 @@ function decision(d) {
     box.append(make("label", {}, tick, make("span", {}, make("strong", { textContent: c.label }), n === q.recommend ? make("em", { textContent: "Recommended" }) : "", c.detail ? make("small", { textContent: c.detail }) : "")));
   });
   node.append(box);
+  return ending(d, node);
+}
+function ending(d, node) {
   if (d.group === "changing") {
     const last = d.feedback.at(-1);
-    node.append(make("p", { className: "soft", textContent: `You asked: “${wished(d)}” ${last?.taken ? "The thread is working on it, and the question comes back to Pending." : "That has not reached the thread yet."}` }));
-  } else if (d.note) node.append(make("p", { className: "soft", textContent: `${ended[d.state]}: ${d.note}` }));
+    node.append(make("p", { className: "soft", textContent: `You asked: “${wished(d)}” ${last?.taken ? "The thread is working on it, and this comes back to Pending." : "That has not reached the thread yet."}` }));
+  } else if (d.note && !d.answer) node.append(make("p", { className: "soft", textContent: `${ended[d.state]}: ${d.note}` }));
   return node;
 }
 // The button always says which answer it gives.
@@ -725,7 +733,7 @@ function answering(d) {
   const words = () => typed.get(d.id) || "";
   const answer = action("", (b) => {
     if (!picked(d) && !said(d)) return $("box").focus();
-    return during(b, "Answering…", async () => {
+    return during(b, d.question.link ? "Saving…" : "Answering…", async () => {
       const all = carry(d);
       await call("/api/answer", { id: d.id, rev: d.rev, choice: picked(d), words: all.text, notes: outgoing(d) });
       sent(d.id, all);
@@ -733,16 +741,16 @@ function answering(d) {
       await refresh(true);
     });
   });
-  const ask = action("Ask the thread", (b) => during(b, "Asking…", () => back(d)));
+  const ask = action(d.question.link ? "Share feedback" : "Ask the thread", (b) => during(b, d.question.link ? "Sharing…" : "Asking…", () => back(d)));
   const yes = make("span");
   answer.replaceChildren(yes);
   const b = box(d, { value: words(), label: "Note", hint: "", first: ask, second: answer, now: () => {
     const n = picked(d);
-    yes.textContent = n ? `Answer “${d.question.choices[n - 1].label}”` + (said(d) ? " with this note" : "") : "Send my answer";
+    yes.textContent = d.question.link ? d.question.choices[0].label + (said(d) ? ", with this note" : "") : n ? `Answer “${d.question.choices[n - 1].label}”` + (said(d) ? " with this note" : "") : "Send my answer";
     ask.disabled = !said(d);
     return answer;
   } });
-  swap = (q) => { b.area.placeholder = picked(q) ? "Add a note, or ask the thread something" : "Write your answer"; b.light(); };
+  swap = (q) => { b.area.placeholder = q.question.link ? "What should change, or what you think" : picked(q) ? "Add a note, or ask the thread something" : "Write your answer"; b.light(); };
   swap(d);
   b.node.classList.add("answers");
   return b.node;
@@ -960,7 +968,7 @@ function step(by) {
 function row(d) {
   const line = d.vault ? d.group === "needs" ? d.why || "Vault access" : vaultState[d.state] || d.state : { needs: () => d.stopped || (fresh(d) ? "New version. " : d.stale ? "Check again. " : "") + d.why,
     scheduled: () => `Sends ${when(d.send_at)}`, changing: () => (d.feedback.at(-1)?.taken || d.bot ? "Writing a new version" : "Waiting for the thread"), held: () => (d.until ? "On hold until " + d.until : "On hold"),
-    sent: () => d.why, closed: () => (d.answer?.label ? "Answered: " + d.answer.label : ended[d.state] || d.state) }[d.group]();
+    sent: () => d.why, closed: () => (d.answer?.label ? (d.question?.link ? "" : "Answered: ") + d.answer.label : ended[d.state] || d.state) }[d.group]();
   const due = d.group === "needs" && d.due;
   const node = make("button", { type: "button", className: `item ${d.group}${d.question ? " asks" : ""}` }, make("strong", { textContent: d.to.name }),
     make("time", { className: due ? "due" : "", textContent: due ? "by " + clock(d.due) : d.decided ? clock(d.decided) : age(d.updated) }), make("span", { textContent: line }));

@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"fmt"
 	"log"
+	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -21,6 +23,7 @@ const (
 	maxPart    = 3000 // characters in one part of a question
 	maxTitle   = 120
 	maxLabel   = 80
+	maxDone    = 24 // it is a button
 	recordsFor = 366 * 24 * time.Hour
 )
 
@@ -36,6 +39,9 @@ type Question struct {
 	// About names what the answer is for, as the tool that acts on it knows it:
 	// that tool acts on no other question's answer. The owner sees it.
 	About string `json:"about,omitempty"`
+	// Link is the document or page he is asked to read or review. Such an item has
+	// one choice, that he is done, and only the context has to be there.
+	Link string `json:"link,omitempty"`
 }
 
 type Choice struct {
@@ -77,6 +83,9 @@ type QuestionRequest struct {
 }
 
 func (q *Question) check(title string) error {
+	if q.Link = strings.TrimSpace(q.Link); q.Link != "" {
+		return q.checkReview(title)
+	}
 	parts := []struct {
 		name string
 		text *string
@@ -124,14 +133,45 @@ func (q *Question) check(title string) error {
 	return nil
 }
 
+func (q *Question) checkReview(title string) error {
+	u, err := url.Parse(q.Link)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || len(q.Link) > 2000 {
+		return problem(400, "Give the https link the owner can open.")
+	}
+	if len(q.Choices) == 0 {
+		q.Choices = []Choice{{Label: "Done"}}
+	}
+	q.Context, q.Recommend = strings.TrimSpace(q.Context), 1
+	switch label := strings.TrimSpace(q.Choices[0].Label); {
+	case len(q.Choices) > 1 || q.Choices[0].Detail != "" || q.Risks+q.Effects+q.TradeOffs+q.Because != "":
+		return problem(400, "Something to read has a link, the context and one button. To let the owner choose, ask a question.")
+	case label == "" || utf8.RuneCountInString(label) > maxDone:
+		return problem(400, "Say in at most %d characters what the owner is done with.", maxDone)
+	case title == "" || q.Context == "":
+		return problem(400, "Say what it is, why the owner should read it and what to look for.")
+	case utf8.RuneCountInString(title) > maxTitle || utf8.RuneCountInString(q.Context) > maxPart || utf8.RuneCountInString(q.About) > maxTitle:
+		return problem(400, "At most %d characters for the title and %d for the context.", maxTitle, maxPart)
+	case secret.MatchString(strings.Join([]string{title, q.Context, label, q.About, q.Link}, "\n")):
+		return problem(400, "It seems to contain a password, key or token.")
+	default:
+		q.Choices[0].Label = label
+	}
+	return nil
+}
+
 // text is the question in a few lines, for whoever hears what became of it.
 func (q *Question) text(title string) string {
+	if q.Link != "" {
+		return title + "\n" + q.Link
+	}
 	lines := []string{title}
 	for i, c := range q.Choices {
 		lines = append(lines, fmt.Sprintf("%d. %s", i+1, c.Label))
 	}
 	return strings.Join(lines, "\n")
 }
+
+var marks = regexp.MustCompile(`\*\*(.+?)\*\*|\[([^\]]+)\]\([^)\s]+\)`)
 
 // Question keeps a question for the owner, or a new version of one.
 func (s *Store) Question(r QuestionRequest) (*Draft, error) {
@@ -148,12 +188,18 @@ func (s *Store) Question(r QuestionRequest) (*Draft, error) {
 	write := func(d *Draft) {
 		d.Question, d.To = &q, Place{Name: r.Title}
 		d.Why, d.Text = "Recommended: "+q.Choices[q.Recommend-1].Label, q.text(r.Title)
+		if q.Link != "" {
+			d.Why = shorten(oneLine(marks.ReplaceAllString(q.Context, "$1$2")), 160)
+		}
 		d.Due, d.Changed, d.Updated = r.Due, changed, s.now()
 	}
 	if r.Replaces != "" {
 		return s.change(r.Replaces, 0, by(r.Origin.ID), func(d *Draft) error {
 			if d.Question == nil {
 				return problem(400, "That is a message. Use replace for it.")
+			}
+			if (d.Question.Link == "") != (q.Link == "") {
+				return problem(400, "A question and something to read do not replace each other. Withdraw it and add the other.")
 			}
 			if d.State == Changes || d.State == Waiting {
 				d.State, d.Expires = Waiting, s.now().Add(holdFor)

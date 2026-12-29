@@ -91,6 +91,14 @@ choice as written, and only once. When he answers in words, record it at once wi
 after the question. A tool that acts on the answer names what it is for with `--about` and reads `lark draft show <id>`:
 `state`, `origin`, `question.about` and `answer` (choice, words, by, at, how, said). What needs agent-vault still needs its own approval there: put that link in the context.
 
+**Ask the owner to read or review a document or page**, on the same page:
+```bash
+lark draft review --title "Plan for the January release" --link "https://..." \
+  --context "It goes to the team on Monday. Check the dates in part 2." --done "Looks good"
+```
+He opens the link, then presses the button or writes what should change; then send a new version with `--replaces <id>`
+and the same flags. The button means only what it says: for a yes to something, use `ask`.
+
 **Read / search / forward:**
 ```bash
 lark dm "Alice" --last 20

@@ -787,6 +787,27 @@ decision needs one: an answer here never opens the vault.`,
 	},
 }
 
+var draftLink, draftDone string
+
+var draftReviewCmd = &cobra.Command{
+	Use:   "review",
+	Short: "Ask the owner to read or review a document or page",
+	Long: `Put a document or page on the owner's page, next to the messages and questions that wait. He opens it, then says he is
+done or writes what should change. The session that asked hears either.
+
+"Done" says only what its button says. For a yes to something, use ask.`,
+	Example: `  lark draft review --title "Plan for the January release" --link "https://…" \
+    --context "It goes to the team on Monday. Check the dates in part 2; the rest is as agreed." --done "Looks good"
+  lark draft review --replaces d-xxx --title "…" --link "https://…" --context "…" --changed "Dates corrected"`,
+	Args: cobra.NoArgs,
+	Run: func(cmd *cobra.Command, args []string) {
+		q := drafts.Question{Link: draftLink, Context: unescapeString(draftContext), About: draftAbout, Choices: []drafts.Choice{{Label: draftDone}}}
+		draftFor(func(o drafts.Origin) (string, string, any) {
+			return "POST", "/agent/questions", drafts.QuestionRequest{Origin: o, Title: draftTitle, Question: q, Due: draftDue(), Replaces: draftReplaces, Changed: draftChanged}
+		})
+	},
+}
+
 var draftAnswerCmd = &cobra.Command{
 	Use:   "answer <question id>",
 	Short: "Record an answer the owner typed to a session",
@@ -848,6 +869,17 @@ func init() {
 	draftAskCmd.Flags().StringVar(&draftReplaces, "replaces", "", "Id of the question this is a new version of")
 	draftAskCmd.Flags().StringVar(&draftChanged, "changed", "", "With --replaces: one line on what is new")
 	draftAskCmd.Flags().StringVar(&draftAbout, "about", "", "What the answer is for, for a tool that acts on it, such as conv:om_…; the owner sees it, and `lark draft show` returns it with the answer")
+	draftReviewCmd.Flags().StringVar(&draftTitle, "title", "", "What it is, in one line (required)")
+	draftReviewCmd.Flags().StringVar(&draftLink, "link", "", "Where he opens it, https (required)")
+	draftReviewCmd.Flags().StringVar(&draftContext, "context", "", "Why he should read it, and what to look for (required)")
+	draftReviewCmd.Flags().StringVar(&draftDone, "done", "Done", "What the button says")
+	for _, name := range []string{"by", "replaces", "changed", "about"} {
+		f := *draftAskCmd.Flags().Lookup(name)
+		draftReviewCmd.Flags().AddFlag(&f)
+	}
+	for _, name := range []string{"title", "link", "context"} {
+		draftReviewCmd.MarkFlagRequired(name)
+	}
 	draftAskCmd.MarkFlagRequired("choice")
 	draftAskCmd.MarkFlagRequired("recommend")
 	draftAnswerCmd.Flags().IntVar(&draftChoice, "choice", 0, "Number of the choice his words pick; leave it out when his words are another answer")
@@ -885,5 +917,5 @@ func init() {
 	draftServeCmd.Flags().StringVar(&draftServeState, "state", "", "File that keeps the drafts (required)")
 	draftServeCmd.MarkFlagRequired("config")
 	draftServeCmd.MarkFlagRequired("state")
-	draftCmd.AddCommand(draftAskCmd, draftAnswerCmd, draftAddCmd, draftReplaceCmd, draftWithdrawCmd, draftHoldCmd, draftListCmd, draftShowCmd, draftServeCmd, draftCourierCmd)
+	draftCmd.AddCommand(draftAskCmd, draftReviewCmd, draftAnswerCmd, draftAddCmd, draftReplaceCmd, draftWithdrawCmd, draftHoldCmd, draftListCmd, draftShowCmd, draftServeCmd, draftCourierCmd)
 }
