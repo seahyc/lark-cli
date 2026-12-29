@@ -57,7 +57,12 @@ func (s *Store) Claimed(prefix, id string, rev int, yes bool, note string) error
 		return s.unclaim(d, note)
 	}
 	d.Claiming = false
-	return s.save()
+	if err := s.save(); err != nil {
+		// Not on disk that it may go out now: then it must not, or a restart would call it unsent.
+		d.Claiming = true
+		return err
+	}
+	return nil
 }
 
 func (s *Store) unclaim(d *Draft, why string) error {

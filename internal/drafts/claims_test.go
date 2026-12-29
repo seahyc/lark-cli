@@ -93,6 +93,33 @@ func TestWithoutAClaimNothingIsSentAndItWaitsAgain(t *testing.T) {
 	}
 }
 
+// Sent without a record of the yes, a restart would call it unsent and it could go out twice.
+func TestAClaimThatCannotBeSavedSendsNothing(t *testing.T) {
+	was := claimWait
+	claimWait = 300 * time.Millisecond
+	t.Cleanup(func() { claimWait = was })
+	w := newWorld(t)
+	d := w.proposal("on Thursday")
+	w.signIn()
+	w.program(func(c Claim) {
+		w.store.mu.Lock()
+		path := w.store.path
+		w.store.path = path + "/gone/drafts.json"
+		w.store.mu.Unlock()
+		if err := w.store.Claimed("chris:", c.ID, c.Rev, true, ""); err == nil {
+			t.Error("the yes was taken, but not saved")
+		}
+		w.store.mu.Lock()
+		w.store.path = path
+		w.store.mu.Unlock()
+		time.Sleep(time.Second) // it is not asked again
+	})
+	w.approve(d, "")
+	if got := w.store.data.Drafts[d.ID]; len(w.lark.sent) != 0 || got.State != Waiting || !strings.Contains(got.Stopped, "Nothing was sent") {
+		t.Fatalf("sent %d, %s, %q", len(w.lark.sent), got.State, got.Stopped)
+	}
+}
+
 func TestAProposalLarkRefusesWaitsAgain(t *testing.T) {
 	w := newWorld(t)
 	d := w.proposal("on Thursday")
