@@ -113,6 +113,13 @@ How it stays honest:
   `POST /agent/events/<seq>/taken` confirms one. The page shows feedback as not delivered until then.
 - `POST /agent/vault` takes what `agent-vault phone requests --follow` prints, one line at a time. The page lists those
   requests as links with their state; they are decided on the vault's own page only.
+- A client with `"bot": true` puts up replies the bot itself proposes, not messages from sessions. The owner may decide
+  such a request elsewhere too, so the page sends an answer only after that client gives it the request: once the owner
+  approved, it waits up to 20 seconds in `GET /agent/claims?wait=30` (`id`, `rev`, `origin`, `ref`, `text`), and
+  `POST /agent/claims/{id}` with `{"rev": …, "yes": true}` lets it go out. A no (with a `note`), no answer, or a
+  refusal by Lark sends nothing and the message waits again under a new `rev`, so give the request back when
+  `GET /agent/drafts` shows a `rev` other than the one you said yes to. `ref` in a draft is yours: the version of the
+  proposal, returned as you gave it.
 - With `"wakes": {"url": "http://127.0.0.1:8717", "token_file": "wakes.token"}` in the configuration, outcomes are
   posted to a Switchboard queue instead: `POST /wakes/<client prefix without its colon>`, with `id`
   (`draft-<draft>-<number>`), `kind` (`draft.outcome`) and the fields of the event. The reader reports

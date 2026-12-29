@@ -401,6 +401,8 @@ func (p *Page) finishApproval(q signed) (any, error) {
 	}
 	warning := ""
 	switch d.State {
+	case Waiting: // the bot's request was not given, or Lark refused the answer
+		warning = d.Stopped
 	case Failed:
 		warning = "Lark refused the message, so it was not sent. The thread knows. Lark said: " + d.Note
 	case Unsure:
@@ -531,6 +533,7 @@ type view struct {
 	Vault    *VaultRequest `json:"vault,omitempty"`
 	Outside  *Outside      `json:"outside,omitempty"`
 	Offline  string        `json:"offline,omitempty"` // the machine it waits for
+	Bot      bool          `json:"bot,omitempty"`     // the bot's own proposal
 }
 
 func (d *Draft) kind() string {
@@ -583,7 +586,7 @@ func (p *Page) view(d *Draft, around *talk) view {
 		Expires: d.Expires, Warnings: d.Warnings, Edited: d.Edited, Merged: len(d.Sources) > 0, Parts: d.Sources,
 		Changes: d.State == Changes, Held: d.State == Held, Feedback: d.Feedback, Before: d.Before, Changed: d.Changed,
 		Due: d.Due, Updated: d.Updated, Decided: d.Decided, Note: d.Note, App: d.app(), Outside: d.Payload.Outside, Offline: p.store.offline(d), Kind: d.kind(), Until: d.Until,
-		SendAt: d.SendAt, Stopped: d.Stopped, Later: d.State == Scheduled}
+		SendAt: d.SendAt, Stopped: d.Stopped, Later: d.State == Scheduled, Bot: d.Bot}
 	if d.Payload.Outside != nil {
 		v.Sender = "You"
 		if v.Lines = lines(d.Payload, nil); len(d.Images) > 0 {

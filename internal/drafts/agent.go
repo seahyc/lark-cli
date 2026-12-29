@@ -45,6 +45,7 @@ func (s *Store) AgentHandler() http.Handler {
 		if err := q.Origin.on(c); err != nil {
 			return q, err
 		}
+		q.bot = c.Bot
 		return q, nil
 	}
 	handle("POST /agent/drafts", func(c Client, r *http.Request) (any, error) {
@@ -179,6 +180,35 @@ func (s *Store) AgentHandler() http.Handler {
 	handle("POST /agent/errands/{id}/done", courier(func(c Client, id string, q courierWord) error {
 		return s.Delivered(c.Prefix, id, q.Rev, q.State, q.MessageID, q.Note)
 	}))
+	// The bot's program: the requests the page wants before it sends an answer to them.
+	handle("GET /agent/claims", func(c Client, r *http.Request) (any, error) {
+		seconds, _ := strconv.Atoi(r.URL.Query().Get("wait"))
+		deadline := time.After(time.Duration(min(max(seconds, 0), 30)) * time.Second)
+		for {
+			claims, moved := s.Claims(c.Prefix)
+			if len(claims) > 0 {
+				return map[string]any{"claims": claims}, nil
+			}
+			select {
+			case <-moved:
+			case <-deadline:
+				return map[string]any{"claims": claims}, nil
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			}
+		}
+	})
+	handle("POST /agent/claims/{id}", func(c Client, r *http.Request) (any, error) {
+		var q struct {
+			Rev  int    `json:"rev"`
+			Yes  bool   `json:"yes"`
+			Note string `json:"note"`
+		}
+		if json.NewDecoder(r.Body).Decode(&q) != nil {
+			return nil, problem(400, "The request is not valid JSON.")
+		}
+		return ok, s.Claimed(c.Prefix, r.PathValue("id"), q.Rev, q.Yes, q.Note)
+	})
 	handle("GET /agent/images/{sha}", func(c Client, r *http.Request) (any, error) {
 		raw, _, err := s.image(r.PathValue("sha"))
 		if err != nil {
@@ -258,6 +288,9 @@ type Brief struct {
 	Answer    *Answer   `json:"answer,omitempty"`
 	Outside   *Outside  `json:"outside,omitempty"`
 	ReplyTo   string    `json:"parent_id,omitempty"`
+	Rev       int       `json:"rev"`
+	Ref       string    `json:"ref,omitempty"`
+	Claiming  bool      `json:"claiming,omitempty"`
 	Tags      []string  `json:"tags,omitempty"`      // who it mentions
 	Unsettled []string  `json:"unsettled,omitempty"` // names that tag nobody: it cannot be sent until they are settled
 }
@@ -293,7 +326,7 @@ func (s *Store) brief(d *Draft, err error) (any, error) {
 	s.mu.Unlock()
 	return &Brief{Tags: tags, Unsettled: unsettled, Question: d.Question, Answer: d.Answer, Feedback: feedback, ID: d.ID, State: d.State, Origin: d.Origins[0].ID, Title: d.Origins[0].Title, To: d.To, Reply: d.Reply, Why: d.Why,
 		Text: d.Readable(), Images: d.Images, Warnings: d.Warnings, Note: d.Note, Until: d.Until, SendAt: d.SendAt, Stopped: d.Stopped, MessageID: d.MessageID, Expires: d.Expires,
-		Outside: d.Payload.Outside, ReplyTo: d.Payload.ParentID, Page: s.cfg.Origin + "/#" + d.ID}, nil
+		Outside: d.Payload.Outside, ReplyTo: d.Payload.ParentID, Rev: d.Rev, Ref: d.Ref, Claiming: d.Claiming, Page: s.cfg.Origin + "/#" + d.ID}, nil
 }
 
 func (s *Store) client(r *http.Request) (Client, bool) {

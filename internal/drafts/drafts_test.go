@@ -232,7 +232,7 @@ func newWorld(t *testing.T) *world {
 		session: Origin{ID: "t3:one", Title: "Move the job", URL: "https://t3.example.com/one"}}
 	token := func(s string) string { sum := sha256.Sum256([]byte(s)); return hex.EncodeToString(sum[:]) }
 	w.cfg = &Config{Origin: origin, RPID: rpID, OwnerChat: mine, OwnerID: "ou_owner", OwnerName: "Owner", SenderName: "Chris", Web: "x", Agent: "x", Keys: []Key{w.key.public()},
-		Clients: []Client{{"ThinkPad", "t3:", token("thinkpad")}, {"Mac", "t3-mac:", token("mac")}}}
+		Clients: []Client{{Name: "ThinkPad", Prefix: "t3:", TokenSHA256: token("thinkpad")}, {Name: "Mac", Prefix: "t3-mac:", TokenSHA256: token("mac")}, {Name: "Chris", Prefix: "chris:", TokenSHA256: token("chris"), Bot: true}}}
 	if err := w.cfg.check(); err != nil {
 		t.Fatal(err)
 	}
