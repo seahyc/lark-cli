@@ -484,7 +484,7 @@ function firstTime(d) {
   const r = d.recipient;
   if (!r) return "";
   if (r.state === "unchecked") {
-    const left = new Date(r.since).getTime() + CHECKING - Date.now(), couldnt = "Couldn’t check this address";
+    const left = r.since ? new Date(r.since).getTime() + CHECKING - Date.now() : 0, couldnt = "Couldn’t check this address";
     const line = make("p", { className: "first", textContent: left > 0 ? "Checking this address…" : couldnt });
     if (left > 0) setTimeout(() => (line.textContent = couldnt), left);
     return line;

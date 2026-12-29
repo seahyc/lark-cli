@@ -76,7 +76,7 @@ func TestThePageSaysWhenHeHasNeverWrittenThere(t *testing.T) {
 		t.Fatalf("a known one has a line: %+v", got)
 	}
 	say(w.store.going(w.store.data.Drafts[d.ID]).Key, Checked{Unchecked: true})
-	if got := w.store.recipient(w.store.data.Drafts[d.ID]); got == nil || got.State != "unchecked" {
+	if got := w.store.recipient(w.store.data.Drafts[d.ID]); got == nil || got.State != "unchecked" || !got.Since.IsZero() {
 		t.Fatalf("a check that could not run is silent: %+v", got)
 	}
 	// Once the page itself has sent there, it is not the first time any more.

@@ -64,12 +64,22 @@ func (s *Store) going(d *Draft) *Going {
 			return nil
 		}
 		g.Chat, g.Group = d.Payload.ChatID, d.To.Members > 2
-		g.To = slices.DeleteFunc(slices.Clone(d.To.People), func(n string) bool { return n == s.cfg.OwnerName })
+		g.To = slices.DeleteFunc(slices.Clone(d.To.People), s.owner)
+		if len(g.To) == 0 {
+			return nil
+		}
 	}
 	raw, _ := json.Marshal([]any{g.App, g.Chat, g.To})
 	sum := sha256.Sum256(raw)
 	g.Key = hex.EncodeToString(sum[:8])
 	return g
+}
+
+// owner reports whether a name in Lark is his own, which may be longer than the one configured.
+func (s *Store) owner(name string) bool {
+	has := strings.Fields(strings.ToLower(name))
+	own := strings.Fields(strings.ToLower(s.cfg.OwnerName))
+	return len(own) > 0 && !slices.ContainsFunc(own, func(w string) bool { return !slices.Contains(has, w) })
 }
 
 // address is the part of "name and address" that says where it goes.
@@ -104,8 +114,8 @@ func (s *Store) wrote(g *Going) (there bool, to map[string]bool) {
 
 // recipient is what the page says beside where a message goes.
 type recipient struct {
-	State string    `json:"state"` // "unchecked", "first"
-	Since time.Time `json:"since,omitzero"`
+	State string    `json:"state"`          // "unchecked", "first"
+	Since time.Time `json:"since,omitzero"` // set while the checker has had no time yet
 	Group bool      `json:"group,omitempty"`
 	New   []string  `json:"new,omitempty"`
 	Near  []Near    `json:"near,omitempty"`
@@ -122,8 +132,11 @@ func (s *Store) recipient(d *Draft) *recipient {
 		return nil
 	}
 	c := d.Checked
-	if c == nil || c.Key != g.Key || c.Unchecked {
+	switch {
+	case c == nil || c.Key != g.Key:
 		return &recipient{State: "unchecked", Since: d.Updated}
+	case c.Unchecked:
+		return &recipient{State: "unchecked"}
 	}
 	known := func(one string) bool { return to[address(one)] }
 	r := &recipient{State: "first", Group: g.Group, New: slices.DeleteFunc(slices.Clone(c.New), known), Near: slices.DeleteFunc(slices.Clone(c.Near), func(n Near) bool { return known(n.To) })}

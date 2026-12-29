@@ -149,9 +149,9 @@ kbd { font: inherit; font-size: 12px; opacity: .5; }
 .tags .text { min-height: 28px; padding: 0 6px; }
 .name .first { margin-top: 3px; color: var(--wait); }
 .name .first p { color: inherit; }
-.name .first dl { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; color: var(--ink); }
+.name .first dl { margin-top: 2px; color: var(--ink); font-size: 13.5px; line-height: 1.4; }
 .name .first dt { color: var(--soft); }
-.name .first dd { min-width: 0; overflow-wrap: anywhere; }
+.name .first dd { overflow-wrap: anywhere; }
 .name .lands { color: var(--ink); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .name .lands strong { font-weight: 600; }
 .name .lands.wait, .lands .wait { color: var(--wait); }
