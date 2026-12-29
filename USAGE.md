@@ -754,7 +754,8 @@ Output:
 ./lark draft add --to ou_xxx --image page.png --why "Shows the error." --text "They see this:\n{{image}}\nOK to fix it?"
 ./lark draft add --to ou_aaa,ou_bbb,ou_ccc --why "One note for the group." --text "@{ou_aaa} @{ou_bbb} @{ou_ccc} hello"   # private group with several people
 ./lark draft add --to oc_xxx --image demo.mp4 --why "…" --text "…"   # an MP4 video, up to 30 MB
-./lark draft list [--all]      # this session's drafts, or this machine's
+./lark draft list              # every draft that waits, from any session on this machine
+./lark draft list --mine       # this session's, also decided ones; --all: this machine's, also decided ones
 ./lark draft show d-xxx        # state, text, feedback, message id
 ./lark draft replace d-xxx --text "…" [--why "…"] [--changed "Shorter, and asks one question"]
 ./lark draft add --to oc_xxx --by 16:00 --why "…" --text "…"   # a real deadline: the page lists the earliest first

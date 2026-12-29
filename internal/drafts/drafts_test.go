@@ -728,9 +728,20 @@ func TestAgentDoor(t *testing.T) {
 	if code := call("mac", "POST", "/agent/drafts/"+b.ID+"/withdraw", q, nil); code != 403 {
 		t.Fatal("the Mac withdrew a ThinkPad draft")
 	}
-	var list struct{ Drafts []Brief }
-	if call("mac", "GET", "/agent/drafts", nil, &list); len(list.Drafts) != 0 {
-		t.Fatal("the Mac read a ThinkPad draft")
+	var list struct {
+		Drafts    []Brief
+		Elsewhere int `json:"waiting_on_other_machines"`
+	}
+	if call("mac", "GET", "/agent/drafts", nil, &list); len(list.Drafts) != 0 || list.Elsewhere != 1 {
+		t.Fatal("the Mac read a ThinkPad draft, or was not told that one waits", list)
+	}
+	if call("thinkpad", "GET", "/agent/drafts", nil, &list); len(list.Drafts) != 1 || !list.Drafts[0].Waits() || list.Elsewhere != 0 {
+		t.Fatal("the ThinkPad's own list", list)
+	}
+	q.Origin = w.session
+	call("thinkpad", "POST", "/agent/drafts/"+b.ID+"/withdraw", q, &b)
+	if call("mac", "GET", "/agent/drafts", nil, &list); b.Waits() || list.Elsewhere != 0 {
+		t.Fatal("a withdrawn draft still counts as waiting", b.State, list)
 	}
 	for _, path := range []string{"/api/approve/begin", "/api/approve/finish", "/agent/drafts/" + b.ID + "/approve", "/api/drafts"} {
 		if code := call("thinkpad", "POST", path, nil, nil); code != 404 {
