@@ -740,8 +740,8 @@ function message(d) {
   for (const w of d.warnings || []) note(w, "bad");
   if (d.group === "changing") {
     const last = d.feedback.at(-1);
-    note([make("strong", { textContent: last?.taken ? `${d.bot ? d.sender : "The thread"} is writing a new version. ` : `Your feedback has not reached ${d.bot ? d.sender : "the thread"} yet. ` }), `You wrote: “${last?.text || ""}”`], "why");
-    note(last?.taken ? `Delivered ${clock(last.taken)}. The new version comes back to Pending by itself.` : d.bot ? "It goes out by itself in a moment." : `${d.threads[0].machine} may be asleep or offline. It goes out when it is back.`);
+    note([make("strong", { textContent: last?.taken ? `${d.bot ? d.sender : "The thread"} is writing a new version. ` : d.bot ? `${d.sender} is picking up your feedback. ` : "Your feedback has not reached the thread yet. " }), `You wrote: “${last?.text || ""}”`], "why");
+    note(last?.taken ? `Delivered ${clock(last.taken)}. The new version comes back to Pending by itself.` : d.bot ? "The new version comes back to Pending by itself." : `${d.threads[0].machine} may be asleep or offline. It goes out when it is back.`);
   } else if (d.group === "closed" && d.note) note((d.state === "rejected" ? "Your reason: " : "") + d.note, "why");
   if (about.childNodes.length) node.append(about);
   if (change && compare) node.append(change.sides());
@@ -757,7 +757,7 @@ function message(d) {
     }), "text"));
     if (d.merged) links.append(action("Separate them again", (b) => during(b, "Separating…", async () => { await call("/api/split", { id: d.id, rev: d.rev }); await refresh(true); }), "text"));
   }
-  links.append(make("small", { textContent: [`Written ${age(d.updated) === "now" ? "just now" : age(d.updated) + " ago"}`, d.threads[0].machine && `on ${d.threads[0].machine}`, d.edited && "edited by you", d.group === "needs" && `expires ${clock(d.expires)}`].filter(Boolean).join(", ") }));
+  links.append(make("small", { textContent: [`Written ${age(d.updated) === "now" ? "just now" : age(d.updated) + " ago"}`, !d.bot && d.threads[0].machine && `on ${d.threads[0].machine}`, d.edited && "edited by you", d.group === "needs" && `expires ${clock(d.expires)}`].filter(Boolean).join(", ") }));
   node.append(links);
   return node;
 }
