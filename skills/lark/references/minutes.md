@@ -15,8 +15,8 @@ LARK_CONFIG_DIR=/path/to/.lark lark minutes <command>
 ## Getting the Minute Token
 
 The minute token is a 24-character identifier found in the Minutes URL:
-- URL format: `https://bytedance.larksuite.com/minutes/obcnq3b9jl72l83w4f14xxxx`
-- Token: `obcnq3b9jl72l83w4f14xxxx` (the last part of the URL)
+- URL format: `https://bytedance.larksuite.com/minutes/obcnxxxxxxxxxxxxxxxxxxxx`
+- Token: `obcnxxxxxxxxxxxxxxxxxxxx` (the last part of the URL)
 
 ## Commands Reference
 
@@ -33,13 +33,13 @@ lark minutes get <minute_token>
 Returns:
 ```json
 {
-  "token": "obcnq3b9jl72l83w4f14xxxx",
+  "token": "obcnxxxxxxxxxxxxxxxxxxxx",
   "title": "Team Sync Meeting",
   "owner_id": "ou_612b787ccd3259fb3c816b3f678dxxxx",
   "create_time": "2024-01-20T10:30:00+08:00",
   "duration_seconds": 3600,
   "duration_display": "1h 0m 0s",
-  "url": "https://bytedance.larksuite.com/minutes/obcnq3b9jl72l83w4f14xxxx"
+  "url": "https://bytedance.larksuite.com/minutes/obcnxxxxxxxxxxxxxxxxxxxx"
 }
 ```
 
@@ -74,7 +74,7 @@ Flags:
 Returns (when not using --output):
 ```json
 {
-  "token": "obcnq3b9jl72l83w4f14xxxx",
+  "token": "obcnxxxxxxxxxxxxxxxxxxxx",
   "format": "txt",
   "content": "Full transcript text here..."
 }
@@ -83,7 +83,7 @@ Returns (when not using --output):
 Returns (when using --output):
 ```json
 {
-  "token": "obcnq3b9jl72l83w4f14xxxx",
+  "token": "obcnxxxxxxxxxxxxxxxxxxxx",
   "format": "txt",
   "file": "transcript.txt"
 }
@@ -97,7 +97,7 @@ lark minutes media <minute_token>
 Returns a temporary download URL valid for 24 hours:
 ```json
 {
-  "token": "obcnq3b9jl72l83w4f14xxxx",
+  "token": "obcnxxxxxxxxxxxxxxxxxxxx",
   "download_url": "https://internal-api-drive-stream.larksuite.cn/space/api/box/stream/download/authcode/?code=xxx"
 }
 ```

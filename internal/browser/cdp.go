@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"net/url"
 	"bytes"
 	"fmt"
 	"os"
@@ -96,14 +97,20 @@ func eval(targetID, js string) error {
 	return err
 }
 
-func WrapSheetRange(spreadsheetToken, rangeSpec string) error {
+// WrapSheetRange wraps a range through the sheet's web page. workspaceURL (any
+// page on the tenant host) is only needed when no tab has the sheet open.
+func WrapSheetRange(workspaceURL, spreadsheetToken, rangeSpec string) error {
 	urlFragment := "/sheets/" + spreadsheetToken
 	targetID, err := findTargetByURL(urlFragment)
 	if err != nil {
 		return err
 	}
 	if targetID == "" {
-		targetID, err = openTarget("https://glints.sg.larksuite.com/sheets/" + spreadsheetToken)
+		u, perr := url.Parse(workspaceURL)
+		if perr != nil || u.Scheme != "https" || u.Host == "" {
+			return fmt.Errorf("open the sheet in the browser, or set message_links.workspace_url (https://<team>.larksuite.com) in config.yaml")
+		}
+		targetID, err = openTarget("https://" + u.Host + "/sheets/" + spreadsheetToken)
 		if err != nil {
 			return err
 		}

@@ -9,7 +9,7 @@ Ensure `lark` is in your PATH, or use the full path to the binary. Set the confi
 ```bash
 lark doc <command>
 # Or with explicit config:
-LARK_CONFIG_DIR=/Users/yingcong/Code/tools/lark-cli/.lark lark doc <command>
+LARK_CONFIG_DIR=.lark lark doc <command>
 ```
 
 ## Self-Diagnosis Before Doing Anything
@@ -111,14 +111,14 @@ Options:
 Output:
 ```json
 {
-  "token": "Mbxmsn4eRha6ZXtqY9HlfVhsgab",
+  "token": "ExampleSheetToken00000000001",
   "type": "sheet",
   "title": "API Task Inventory",
   "owner_id": "ou_xxxx",
   "create_time": "2026-03-02T13:07:16+08:00",
   "latest_modify_user": "ou_yyyy",
   "latest_modify_time": "2026-03-02T13:28:30+08:00",
-  "url": "https://glints.sg.larksuite.com/sheets/Mbxmsn4eRha6ZXtqY9HlfVhsgab"
+  "url": "https://example.sg.larksuite.com/sheets/ExampleSheetToken00000000001"
 }
 ```
 
@@ -136,9 +136,9 @@ Options:
 Output:
 ```json
 {
-  "token": "DyW7fcz0GlfQQwdODEIlw1TOgZh",
+  "token": "ExampleFolderToken0000000001",
   "name": "Project Files",
-  "url": "https://glints.sg.larksuite.com/drive/folder/DyW7fcz0GlfQQwdODEIlw1TOgZh"
+  "url": "https://example.sg.larksuite.com/drive/folder/ExampleFolderToken0000000001"
 }
 ```
 
@@ -202,7 +202,7 @@ Output:
   "obj_token": "QdqJdegH8oAKmuxqGBBlKjGMgAc",
   "obj_type": "docx",
   "title": "Document Title",
-  "space_id": "7384661266473713695",
+  "space_id": "7000000000000001012",
   "node_type": "origin",
   "has_child": false
 }
@@ -222,14 +222,14 @@ Output:
 ```json
 {
   "parent_node_token": "RBCmwZEqhili9ZkKS5fl1Ov2gKc",
-  "space_id": "7344964278161604639",
+  "space_id": "7000000000000001003",
   "children": [
     {
       "node_token": "ABC123",
       "obj_token": "XYZ789",
       "obj_type": "docx",
       "title": "PRD: Feature X",
-      "space_id": "7344964278161604639",
+      "space_id": "7000000000000001003",
       "node_type": "origin",
       "has_child": false
     }
@@ -265,7 +265,7 @@ Output:
       "obj_type": "docx",
       "title": "Weekly Meeting Notes",
       "url": "https://sample.larksuite.com/wiki/BAgPwq6lIi5Nykk0E5fcJeabcef",
-      "space_id": "7307457194084925443"
+      "space_id": "7000000000000001004"
     }
   ],
   "count": 1
@@ -336,7 +336,7 @@ Output:
   "comments": [
     {
       "comment_id": "6916106822734512356",
-      "user_id": "ou_cc19b2bfb93f8a44db4b4d6eab",
+      "user_id": "ou_xxxxxxxxxxxxxxxxxxxxxxxxxx",
       "create_time": "2026-01-02T09:00:00+08:00",
       "is_solved": false,
       "is_whole": true,
@@ -344,7 +344,7 @@ Output:
       "replies": [
         {
           "reply_id": "6916106822734512357",
-          "user_id": "ou_cc19b2bfb93f8a44db4b4d6eab",
+          "user_id": "ou_xxxxxxxxxxxxxxxxxxxxxxxxxx",
           "create_time": "2026-01-02T09:05:00+08:00",
           "text": "This is the reply text"
         }
@@ -366,8 +366,8 @@ A comment notifies the people it mentions: run with `--dry-run` first and get th
 
 ```bash
 # Check, then post, a comment on the paragraph containing this text
-lark doc comment add <document-id|url> --at "Move streaming first" --text "@{Omar Abdul}, agreed. Details: https://..." --dry-run
-lark doc comment add <document-id|url> --at "Move streaming first" --text "@{Omar Abdul}, agreed. Details: https://..."
+lark doc comment add <document-id|url> --at "Move streaming first" --text "@{Priya Nair}, agreed. Details: https://..." --dry-run
+lark doc comment add <document-id|url> --at "Move streaming first" --text "@{Priya Nair}, agreed. Details: https://..."
 
 # By block ID (from `doc find` / `doc blocks`), or on the whole document
 lark doc comment add <document-id> --block doxlgXYZ --text "..."

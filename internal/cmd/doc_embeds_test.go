@@ -14,8 +14,8 @@ func TestParseDocRef(t *testing.T) {
 		err  bool
 	}{
 		{"ABC123", docRef{Token: "ABC123"}, false},
-		{"https://glints.sg.larksuite.com/docx/LRRHdocdUoOyLmxrXm4lF9BhgSd?comment_id=7711910090546089733&comment_type=0&comment_anchor=true",
-			docRef{Token: "LRRHdocdUoOyLmxrXm4lF9BhgSd", CommentID: "7711910090546089733"}, false},
+		{"https://example.sg.larksuite.com/docx/ExampleDocToken000000000001?comment_id=7000000000000001007&comment_type=0&comment_anchor=true",
+			docRef{Token: "ExampleDocToken000000000001", CommentID: "7000000000000001007"}, false},
 		{"https://x.larksuite.com/docx/ABC", docRef{Token: "ABC"}, false},
 		{"https://x.larksuite.com/wiki/WIKI1?from=x", docRef{Token: "WIKI1", Wiki: true}, false},
 		{"https://x.larksuite.com/sheets/ABC", docRef{}, true},

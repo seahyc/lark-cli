@@ -364,21 +364,21 @@ func TestRenderTranscript_MultipleMessages(t *testing.T) {
 
 func TestBuildMessageReadContext_GroupsReactionsAndPreviewsReplies(t *testing.T) {
 	r := staticResolver(map[string]string{
-		"ou_mt":    "Minh Tuan",
-		"ou_ying":  "Ying Cong",
-		"ou_yayo":  "Yayo Arellano",
+		"ou_ad":    "Anh Dung",
+		"ou_dana":  "Dana Koh",
+		"ou_luis":  "Luis Ortega",
 		"ou_alice": "Alice",
 	})
 
 	context := buildMessageReadContext(
 		[]api.MessageReaction{
-			{ReactionType: &api.ReactionType{EmojiType: "OK"}, Operator: &api.ReactionOperator{OperatorID: "ou_mt"}},
-			{ReactionType: &api.ReactionType{EmojiType: "OK"}, Operator: &api.ReactionOperator{OperatorID: "ou_ying"}},
+			{ReactionType: &api.ReactionType{EmojiType: "OK"}, Operator: &api.ReactionOperator{OperatorID: "ou_ad"}},
+			{ReactionType: &api.ReactionType{EmojiType: "OK"}, Operator: &api.ReactionOperator{OperatorID: "ou_dana"}},
 			{ReactionType: &api.ReactionType{EmojiType: "THUMBSUP"}, Operator: &api.ReactionOperator{OperatorID: "ou_alice"}},
 		},
 		[]api.Message{
-			{MsgType: "text", Sender: &api.MessageSender{ID: "ou_yayo", SenderType: "user"}, Body: &api.MessageBody{Content: `{"text":"I can take this."}`}},
-			{MsgType: "text", Sender: &api.MessageSender{ID: "ou_ying", SenderType: "user"}, Body: &api.MessageBody{Content: `{"text":"Thanks, please keep me posted."}`}},
+			{MsgType: "text", Sender: &api.MessageSender{ID: "ou_luis", SenderType: "user"}, Body: &api.MessageBody{Content: `{"text":"I can take this."}`}},
+			{MsgType: "text", Sender: &api.MessageSender{ID: "ou_dana", SenderType: "user"}, Body: &api.MessageBody{Content: `{"text":"Thanks, please keep me posted."}`}},
 		},
 		r,
 	)
@@ -386,7 +386,7 @@ func TestBuildMessageReadContext_GroupsReactionsAndPreviewsReplies(t *testing.T)
 	if context.Thread == nil || context.Thread.ReplyCount != 2 {
 		t.Fatalf("thread reply count = %#v, want 2", context.Thread)
 	}
-	if len(context.Thread.Preview) != 2 || context.Thread.Preview[1].Sender != "Ying Cong" {
+	if len(context.Thread.Preview) != 2 || context.Thread.Preview[1].Sender != "Dana Koh" {
 		t.Fatalf("thread preview = %#v, want decoded replies", context.Thread.Preview)
 	}
 	if got := context.Thread.Preview[1].Content; got != "Thanks, please keep me posted." {
@@ -395,7 +395,7 @@ func TestBuildMessageReadContext_GroupsReactionsAndPreviewsReplies(t *testing.T)
 	if len(context.Reactions) != 2 {
 		t.Fatalf("reactions = %#v, want two grouped emoji", context.Reactions)
 	}
-	if got := context.Reactions[0]; got.EmojiType != "OK" || got.Count != 2 || strings.Join(got.Operators, ", ") != "Minh Tuan, Ying Cong" {
+	if got := context.Reactions[0]; got.EmojiType != "OK" || got.Count != 2 || strings.Join(got.Operators, ", ") != "Anh Dung, Dana Koh" {
 		t.Fatalf("OK reaction = %#v", got)
 	}
 }
@@ -424,21 +424,21 @@ func (f fakeMessageContextClient) ListMessagesAsUser(_ string, threadID string, 
 func TestEnrichMessageReadContexts_UsesUserReadPath(t *testing.T) {
 	client := fakeMessageContextClient{
 		reactions: map[string][]api.MessageReaction{
-			"om_root": {{ReactionType: &api.ReactionType{EmojiType: "OK"}, Operator: &api.ReactionOperator{OperatorID: "ou_mt"}}},
+			"om_root": {{ReactionType: &api.ReactionType{EmojiType: "OK"}, Operator: &api.ReactionOperator{OperatorID: "ou_ad"}}},
 		},
 		threads: map[string][]api.Message{
-			"omt_thread": {{MsgType: "text", Sender: &api.MessageSender{ID: "ou_ying", SenderType: "user"}, Body: &api.MessageBody{Content: `{"text":"looks good"}`}}},
+			"omt_thread": {{MsgType: "text", Sender: &api.MessageSender{ID: "ou_dana", SenderType: "user"}, Body: &api.MessageBody{Content: `{"text":"looks good"}`}}},
 		},
 	}
 	messages := []api.Message{{MessageID: "om_root", ThreadID: "omt_thread", MsgType: "text"}}
 
-	contexts := enrichMessageReadContexts(client, messages, true, staticResolver(map[string]string{"ou_mt": "Minh Tuan", "ou_ying": "Ying Cong"}))
+	contexts := enrichMessageReadContexts(client, messages, true, staticResolver(map[string]string{"ou_ad": "Anh Dung", "ou_dana": "Dana Koh"}))
 	context := contexts["om_root"]
 	if context == nil || context.Thread == nil || context.Thread.ReplyCount != 1 {
 		t.Fatalf("context = %#v, want one thread reply", context)
 	}
-	if len(context.Reactions) != 1 || context.Reactions[0].Operators[0] != "Minh Tuan" {
-		t.Fatalf("reactions = %#v, want MT's OK", context.Reactions)
+	if len(context.Reactions) != 1 || context.Reactions[0].Operators[0] != "Anh Dung" {
+		t.Fatalf("reactions = %#v, want the OK", context.Reactions)
 	}
 }
 
@@ -448,14 +448,14 @@ func TestTranscriptLineWithContext_ShowsReactionsAndThreadPreview(t *testing.T) 
 		api.Message{MsgType: "text", CreateTime: "1704067200000", Sender: &api.MessageSender{ID: "ou_alice", SenderType: "user"}, Body: &api.MessageBody{Content: `{"text":"Please review."}`}},
 		r,
 		&api.MessageReadContext{
-			Reactions: []api.MessageReactionSummary{{EmojiType: "OK", Count: 1, Operators: []string{"Minh Tuan"}}},
-			Thread:    &api.MessageThreadPreview{ReplyCount: 2, Preview: []api.MessageThreadPreviewItem{{Sender: "Ying Cong", Content: "Looks good."}}},
+			Reactions: []api.MessageReactionSummary{{EmojiType: "OK", Count: 1, Operators: []string{"Anh Dung"}}},
+			Thread:    &api.MessageThreadPreview{ReplyCount: 2, Preview: []api.MessageThreadPreviewItem{{Sender: "Dana Koh", Content: "Looks good."}}},
 		},
 	)
-	if !strings.Contains(line, "reactions: :OK: × 1 (@Minh Tuan)") {
+	if !strings.Contains(line, "reactions: :OK: × 1 (@Anh Dung)") {
 		t.Fatalf("missing reactions in %q", line)
 	}
-	if !strings.Contains(line, "thread: 2 replies") || !strings.Contains(line, "@Ying Cong: Looks good.") {
+	if !strings.Contains(line, "thread: 2 replies") || !strings.Contains(line, "@Dana Koh: Looks good.") {
 		t.Fatalf("missing thread preview in %q", line)
 	}
 }

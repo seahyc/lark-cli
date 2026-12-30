@@ -48,7 +48,7 @@ exactly one block; otherwise the command lists the candidates and stops.
 URLs become links.
 
 Examples:
-  lark doc comment add ABC123xyz --at "Move streaming first" --text "@{Omar Abdul}, agreed." --dry-run
+  lark doc comment add ABC123xyz --at "Move streaming first" --text "@{Priya Nair}, agreed." --dry-run
   lark doc comment add ABC123xyz --block doxlgXYZ --text "See https://example.com/report"
   lark doc comment add 'https://xxx.larksuite.com/wiki/ABC123xyz' --text "Looks good overall"`,
 	Args: cobra.ExactArgs(1),
@@ -105,8 +105,8 @@ Links to Lark documents become links. Lark rejects other URLs in replies as
 links, so those are posted as text.
 
 Examples:
-  lark doc comment reply ABC123xyz 7711910090546089733 --text "Done, thanks @{omar@company.com}" --dry-run
-  lark doc comment reply ABC123xyz 7711910090546089733 --text "Done" --as user`,
+  lark doc comment reply ABC123xyz 7000000000000001007 --text "Done, thanks @{priya@company.com}" --dry-run
+  lark doc comment reply ABC123xyz 7000000000000001007 --text "Done" --as user`,
 	Args: cobra.ExactArgs(2),
 	Run: func(cmd *cobra.Command, args []string) {
 		commentID := args[1]

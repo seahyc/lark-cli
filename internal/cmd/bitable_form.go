@@ -649,7 +649,7 @@ the exact records API request without sending it. Run it first.
 Examples:
   lark bitable form submit EuqDbHsh4aCb2cs0082lX6L9g6g --dry-run \
     --field Project=DST --field "Release Request From=me" \
-    --field "Assigned To=yayo@example.com" \
+    --field "Assigned To=luis@example.com" \
     --field "Gitlab Diff Link=https://gitlab.example.com/x/-/compare/a...b" \
     --field "Migration Type=No Migration Required"`,
 	Args: cobra.ExactArgs(1),

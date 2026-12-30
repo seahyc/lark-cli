@@ -83,8 +83,8 @@ time with an explicit offset to avoid ambiguity, for example 2026-09-02T19:00:00
 Lark requires the scheduled time to be at least five minutes in the future.
 
 Examples:
-  lark mail schedule --to rebecca@example.com --subject "PR reference letter" \
-    --body "Hi Rebecca, attached is the completed letter." \
+  lark mail schedule --to jamie@example.com --subject "PR reference letter" \
+    --body "Hi Jamie, attached is the completed letter." \
     --attach ./letter.docx --at 2026-09-02T19:00:00+08:00 --confirm
 
   lark mail schedule cancel draft_123`,

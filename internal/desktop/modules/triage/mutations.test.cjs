@@ -5,11 +5,11 @@ const {operations} = require('./mutations.js');
 
 test('favorite add reproduces the selected-message UI request', () => {
   const operation = operations['triage.favorite-add'];
-  assert.deepEqual(operation.request({messageId: '7522399349498757158', chatId: '7358778195685949471'}), {
-    favs: [{id: '7522399349498757158', type: 1, chatId: '7358778195685949471', originMergeForwardId: ''}]
+  assert.deepEqual(operation.request({messageId: '7000000000000001010', chatId: '7000000000000001009'}), {
+    favs: [{id: '7000000000000001010', type: 1, chatId: '7000000000000001009', originMergeForwardId: ''}]
   });
-  assert.deepEqual(operation.project({}, {messageId: '7522399349498757158', chatId: '7358778195685949471'}), {
-    messageId: '7522399349498757158', chatId: '7358778195685949471', acknowledged: true, verified: false
+  assert.deepEqual(operation.project({}, {messageId: '7000000000000001010', chatId: '7000000000000001009'}), {
+    messageId: '7000000000000001010', chatId: '7000000000000001009', acknowledged: true, verified: false
   });
   assert.throws(() => operation.request({messageIds: ['1'], chatId: '2'}));
   assert.throws(() => operation.request({messageId: '01', chatId: '2'}));

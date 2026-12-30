@@ -15,8 +15,8 @@ import (
 // built:
 //
 //	@{ou_xxx}          used as is (open_id, also "all" and legacy user_id)
-//	@{omar@glints.com} email, looked up in the tenant directory
-//	@{Omar Abdul}      display name, which must identify exactly one person
+//	@{priya@example.com} email, looked up in the tenant directory
+//	@{Priya Nair}      display name, which must identify exactly one person
 //
 // A token that cannot be resolved stops the command before anything is sent.
 // buildMarkdownPostContentWithImages refuses any mention that is still not an

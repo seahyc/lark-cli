@@ -64,7 +64,7 @@ not hide successful results from the others.
 
 Examples:
   lark find "quarterly planning"
-  lark find "Oswald" --type people --type messages
+  lark find "Morgan" --type people --type messages
   lark find "incident" --type messages,docs --limit 10`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {

@@ -16,7 +16,7 @@ func mentionEl(s string) api.CommentElement {
 func linkEl(s string) api.CommentElement { return api.CommentElement{Type: api.CommentLink, Value: s} }
 
 func TestBuildCommentElements(t *testing.T) {
-	const doc = "https://glints.sg.larksuite.com/base/Abc1?table=tbl1&record=rec1"
+	const doc = "https://example.sg.larksuite.com/base/Abc1?table=tbl1&record=rec1"
 	for _, c := range []struct {
 		name, in string
 		reply    bool
@@ -66,11 +66,11 @@ func TestBuildCommentElementsLimits(t *testing.T) {
 
 func TestIsLarkDocURL(t *testing.T) {
 	for u, want := range map[string]bool{
-		"https://glints.sg.larksuite.com/docx/Abc": true,
+		"https://example.sg.larksuite.com/docx/Abc": true,
 		"https://x.feishu.cn/wiki/Abc":             true,
 		"https://evil-larksuite.com/docx/Abc":      false,
 		"https://larksuite.com.evil.com/docx/Abc":  false,
-		"https://glints.sg.larksuite.com/calendar": false,
+		"https://example.sg.larksuite.com/calendar": false,
 	} {
 		if got := isLarkDocURL(u); got != want {
 			t.Errorf("%s = %v", u, got)
@@ -136,9 +136,9 @@ func TestFindReplyTarget(t *testing.T) {
 func TestCommentReportDescribePeople(t *testing.T) {
 	dir := newFakeDirectory()
 	bot := func() (string, error) { return "Helper", nil }
-	r := commentReport{Identity: sendIdentity{As: "bot"}, Mentions: []resolvedMention{{OpenID: "ou_oswald"}, {OpenID: "ou_unknown"}}}
+	r := commentReport{Identity: sendIdentity{As: "bot"}, Mentions: []resolvedMention{{OpenID: "ou_morgan"}, {OpenID: "ou_unknown"}}}
 	r.describePeople(dir, bot)
-	if r.Identity.Name != "Helper" || r.Mentions[0].Name != "Oswald Yeo" || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "ou_unknown") {
+	if r.Identity.Name != "Helper" || r.Mentions[0].Name != "Morgan Lee" || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "ou_unknown") {
 		t.Fatalf("report = %+v", r)
 	}
 	u := commentReport{Identity: sendIdentity{As: "user"}}

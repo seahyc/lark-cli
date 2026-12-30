@@ -8,10 +8,10 @@ import (
 
 func TestAllBestDMMatches_ExactSingle(t *testing.T) {
 	users := []api.SearchUserResult{
-		{Name: "Kangrui He", OpenID: "ou_1"},
+		{Name: "Kim Chen", OpenID: "ou_1"},
 		{Name: "Kang Rui", OpenID: "ou_2"},
 	}
-	got := allBestDMMatches("Kangrui He", users)
+	got := allBestDMMatches("Kim Chen", users)
 	if len(got) != 1 || got[0].OpenID != "ou_1" {
 		t.Fatalf("expected one exact match ou_1, got %#v", got)
 	}

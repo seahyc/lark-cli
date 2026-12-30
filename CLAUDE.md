@@ -63,7 +63,7 @@ See `USAGE.md` for full CLI documentation. Main commands:
   (checksum-verified, atomic swap, previous binary kept as `<binary>.prev`). A daily background
   check updates release builds automatically (`internal/selfupdate`); `LARK_NO_AUTO_UPDATE=1` or
   `auto_update: false` in config.yaml turns it off. Hosts update themselves from releases, so a
-  release reaches the ThinkPad and the Mac within a day of their next `lark` run: never install by hand.
+  release reaches each installed machine within a day of its next `lark` run: never install by hand.
 
 ### Calendar (`cal`)
 - `cal list` - List events (supports `--week`, `--from`, `--to`)

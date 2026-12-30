@@ -173,8 +173,8 @@ func TestDiscoverWorkspaceOrigin(t *testing.T) {
 		want    string
 		wantErr bool
 	}{
-		{"docx tab", []string{"https://glints.sg.larksuite.com/docx/abc"}, "https://glints.sg.larksuite.com/messenger/", false},
-		{"sheets tab among others", []string{"https://example.com/", "https://glints.sg.larksuite.com/sheets/x?sheet=1"}, "https://glints.sg.larksuite.com/messenger/", false},
+		{"docx tab", []string{"https://example.sg.larksuite.com/docx/abc"}, "https://example.sg.larksuite.com/messenger/", false},
+		{"sheets tab among others", []string{"https://example.com/", "https://example.sg.larksuite.com/sheets/x?sheet=1"}, "https://example.sg.larksuite.com/messenger/", false},
 		{"messenger tab", []string{"https://team.larksuite.com/next/messenger/"}, "https://team.larksuite.com/messenger/", false},
 		{"feishu", []string{"https://team.feishu.cn/wiki/abc"}, "https://team.feishu.cn/messenger/", false},
 		{"same workspace twice", []string{"https://a.larksuite.com/docx/1", "https://a.larksuite.com/sheets/2"}, "https://a.larksuite.com/messenger/", false},

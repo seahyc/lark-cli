@@ -424,7 +424,7 @@ Messages are sent as you (--as user) by default. Use --as bot to send as the
 app bot.
 
 Recipients (--to):
-- A person's name ("Oswald Yeo"), resolved through contact search. It must
+- A person's name ("Morgan Lee"), resolved through contact search. It must
   identify exactly one person; otherwise the command fails and lists the
   candidates (name, email, department, open_id) instead of guessing.
 - An email, "me", an open_id (ou_...), a chat_id (oc_...), or a user_id.
@@ -447,11 +447,11 @@ Message format:
 
 Examples:
 	# Check who/where a file would go, then send it
-	lark msg send --to "Oswald Yeo" --file ./deck.pptx --as user --dry-run
-	lark msg send --to "Oswald Yeo" --file ./deck.pptx --as user
+	lark msg send --to "Morgan Lee" --file ./deck.pptx --as user --dry-run
+	lark msg send --to "Morgan Lee" --file ./deck.pptx --as user
 
 	# Send text to a user by email or open_id
-	lark msg send --to oswald@example.com --text "Hello!"
+	lark msg send --to morgan@example.com --text "Hello!"
 	lark msg send --to ou_xxx --text "Hello!"
 
 	# Send as the app bot
@@ -465,7 +465,7 @@ Examples:
 
 	# Mention users with @{open_id}, @{email} or @{Display Name}
 	lark msg send --to oc_xxx --text "Please review @{ou_user1}"
-	lark msg send --to oc_xxx --text "Please review @{omar@glints.com}"
+	lark msg send --to oc_xxx --text "Please review @{priya@example.com}"
 
 	# With link
 	lark msg send --to ou_xxx --text "Check this [Google](https://google.com)"
@@ -1559,7 +1559,7 @@ desktop bridge for those.
 Examples:
   lark msg edit --message-id om_xxx --text "Updated text"
   lark msg edit --message-id om_xxx --text "**Bold** and @{ou_xxx} mention"
-  lark msg edit --message-id om_xxx --text "Updated for @{omar@glints.com}"`,
+  lark msg edit --message-id om_xxx --text "Updated for @{priya@example.com}"`,
 	Run: func(cmd *cobra.Command, args []string) {
 		if msgEditMessageID == "" {
 			output.Fatalf("VALIDATION_ERROR", "--message-id is required")
@@ -1625,7 +1625,7 @@ Messages can be recalled within 24 hours of sending.
 Group owners/admins can recall member messages within 1 year.
 
 Examples:
-  lark msg recall om_dc13264520392913993dd051dba21dcf
+  lark msg recall om_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
   lark msg recall om_xxx --as user`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {

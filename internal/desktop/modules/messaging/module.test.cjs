@@ -18,14 +18,14 @@ test('scoped draft reads filter the authoritative draft entity before bounding',
   const operations = moduleUnderTest.operations;
   const text = value => JSON.stringify({innerText: value});
   const unrelated = Object.fromEntries(Array.from({length: 101}, (_, index) => [`u${index}`, {id: `u${index}`, chatId: 'other', type: 1, content: text('other')} ]));
-  const matching = Object.fromEntries(Array.from({length: 101}, (_, index) => [`m${index}`, {id: `m${index}`, chatId: '7358778195685949471', type: 1, content: text(`match-${index}`)} ]));
-  const response = {entity: {drafts: {...unrelated, '9': {chatId: '7358778195685949471', type: 1, content: text('fixture')}, ...matching}}};
-  const chat = operations['messaging.chat-draft'].project(response, {chatId: '7358778195685949471'});
+  const matching = Object.fromEntries(Array.from({length: 101}, (_, index) => [`m${index}`, {id: `m${index}`, chatId: '7000000000000001009', type: 1, content: text(`match-${index}`)} ]));
+  const response = {entity: {drafts: {...unrelated, '9': {chatId: '7000000000000001009', type: 1, content: text('fixture')}, ...matching}}};
+  const chat = operations['messaging.chat-draft'].project(response, {chatId: '7000000000000001009'});
   assert.equal(chat.total, 102);
   assert.equal(chat.drafts.length, 100);
   assert.equal(chat.truncated, true);
   assert.equal(chat.drafts.some(value => value.id === 'u0'), false);
-  assert.deepEqual(operations['messaging.chat-draft'].project({entity: {drafts: {'9': {chatId: '7358778195685949471', type: 1, content: text('fixture')}}}}, {chatId: '7358778195685949471'}), {drafts: [{id: '9', chatId: '7358778195685949471', type: 1, text: 'fixture'}], total: 1, truncated: false});
+  assert.deepEqual(operations['messaging.chat-draft'].project({entity: {drafts: {'9': {chatId: '7000000000000001009', type: 1, content: text('fixture')}}}}, {chatId: '7000000000000001009'}), {drafts: [{id: '9', chatId: '7000000000000001009', type: 1, text: 'fixture'}], total: 1, truncated: false});
   assert.deepEqual(operations['messaging.reply-draft'].project({entity: {drafts: {'r': {id: 'r', messageId: 'native-message', type: 1, content: text('reply')}, 'other': {id: 'other', messageId: 'other'}}}}, {messageId: 'native-message'}), {drafts: [{id: 'r', messageId: 'native-message', type: 1, text: 'reply'}], total: 1, truncated: false});
   assert.deepEqual(operations['messaging.chat-draft'].project({}, {chatId: 'missing'}), {drafts: [], total: 0, truncated: false});
 });
@@ -43,12 +43,12 @@ test('draft reads reject missing or unrecognised payload fields', () => {
 
 test('message metadata uses MGET_MESSAGES and omits message content', () => {
   const operation = moduleUnderTest.operations['messaging.message-metadata'];
-  assert.deepEqual(operation.request({messageId: '7522399349498757158'}), {messageIds: ['7522399349498757158']});
-  assert.throws(() => operation.request({messageIds: ['7522399349498757158']}));
+  assert.deepEqual(operation.request({messageId: '7000000000000001010'}), {messageIds: ['7000000000000001010']});
+  assert.throws(() => operation.request({messageIds: ['7000000000000001010']}));
   assert.throws(() => operation.request({messageId: 'x'.repeat(513)}));
   assert.deepEqual(operation.project({entity: {messages: {
-    '7522399349498757158': {id: '7522399349498757158', chatId: 'native-chat', threadId: 'native-thread', fromId: 'sender', content: {text: 'omit'}}
-  }}}), {messages: [{messageId: '7522399349498757158', chatId: 'native-chat', threadId: 'native-thread', senderId: 'sender'}], total: 1, truncated: false});
+    '7000000000000001010': {id: '7000000000000001010', chatId: 'native-chat', threadId: 'native-thread', fromId: 'sender', content: {text: 'omit'}}
+  }}}), {messages: [{messageId: '7000000000000001010', chatId: 'native-chat', threadId: 'native-thread', senderId: 'sender'}], total: 1, truncated: false});
 });
 
 test('chat metadata uses the desktop MGET_CHATS defaults and omits chat content', () => {
@@ -66,24 +66,24 @@ test('inbox chat cards use the feed first-page schema and omit preview snippets'
   assert.throws(() => operation.request());
   assert.throws(() => operation.request({count: 0}));
   assert.deepEqual(operation.project({previews: [
-    {feedId: 'native-chat', chatData: {name: 'Oswald', chatType: 1, unreadCount: 2, lastMessage: {content: 'omit'}}},
+    {feedId: 'native-chat', chatData: {name: 'Morgan', chatType: 1, unreadCount: 2, lastMessage: {content: 'omit'}}},
     {feedId: 'document', docData: {name: 'not a chat'}},
     {feedId: 'no-name', chatData: {chatType: 2, unreadCount: 0, draftPreview: {content: 'omit'}}}
   ]}), {chats: [
-    {chatId: 'native-chat', name: 'Oswald', chatType: 1, unreadCount: 2},
+    {chatId: 'native-chat', name: 'Morgan', chatType: 1, unreadCount: 2},
     {chatId: 'no-name', chatType: 2, unreadCount: 0}
   ], total: 2, truncated: false});
 });
 
 test('P2P chat lookup uses one native chatter ID and returns only its chat ID', () => {
   const operation = moduleUnderTest.operations['messaging.p2p-chat'];
-  assert.deepEqual(operation.request({userId: '7294093360141238304'}), {chatterIds: ['7294093360141238304']});
-  assert.throws(() => operation.request({chatterIds: ['7294093360141238304']}));
+  assert.deepEqual(operation.request({userId: '7000000000000001011'}), {chatterIds: ['7000000000000001011']});
+  assert.throws(() => operation.request({chatterIds: ['7000000000000001011']}));
   assert.throws(() => operation.request({userId: 'x'.repeat(513)}));
   assert.deepEqual(operation.project({chatterId2chat: {
-    '7294093360141238304': {id: '7358778195685949471', name: 'omit', lastMessage: {content: 'omit'}},
+    '7000000000000001011': {id: '7000000000000001009', name: 'omit', lastMessage: {content: 'omit'}},
     other: {id: 'other-chat'}
-  }}, {userId: '7294093360141238304'}), {chats: [{userId: '7294093360141238304', chatId: '7358778195685949471'}], total: 1, truncated: false});
+  }}, {userId: '7000000000000001011'}), {chats: [{userId: '7000000000000001011', chatId: '7000000000000001009'}], total: 1, truncated: false});
 });
 
 test('recent message matcher uses first-screen history and returns no message body', () => {

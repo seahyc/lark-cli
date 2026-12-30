@@ -467,11 +467,11 @@ Output:
 {
   "messages": [
     {
-      "message_id": "om_dc13264520392913993dd051dba21dcf",
+      "message_id": "om_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
       "msg_type": "text",
       "content": "{\"text\":\"Hello world\"}",
       "sender": {
-        "id": "ou_155184d1e73cbfb8973e5a9e698e74f2",
+        "id": "ou_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "type": "user"
       },
       "create_time": "2026-01-02T09:00:00+08:00",
@@ -527,7 +527,7 @@ Output:
 Send messages to users or group chats. The default identity is you
 (`--as user`). Use `--as bot` to send as the app bot.
 
-`--to` accepts a person's name (`"Oswald Yeo"`), an email, `me`, an open_id
+`--to` accepts a person's name (`"Morgan Lee"`), an email, `me`, an open_id
 (`ou_`), a chat_id (`oc_`), or a user_id. A name must match exactly one person.
 When it matches several, the command fails with `AMBIGUOUS_RECIPIENT` and lists
 the candidates (name, email, department, open_id).
@@ -538,8 +538,8 @@ count, p2p counterpart), the sending identity, the message type, and each
 file's size against the IM limit. It uploads and sends nothing:
 
 ```bash
-./lark msg send --to "Oswald Yeo" --file ./deck.pptx --as user --dry-run
-./lark msg send --to "Oswald Yeo" --file ./deck.pptx --as user
+./lark msg send --to "Morgan Lee" --file ./deck.pptx --as user --dry-run
+./lark msg send --to "Morgan Lee" --file ./deck.pptx --as user
 ```
 
 Files over Lark's IM limit (30 MiB per file, 10 MiB per image) fail with
@@ -565,7 +565,7 @@ Files over Lark's IM limit (30 MiB per file, 10 MiB per image) fail with
 # Mention users with @{open_id}, @{email} or @{Display Name}
 # (emails and names are resolved to open_ids; unresolved mentions stop the send)
 ./lark msg send --to oc_xxxx --text "Please review @{ou_user1}"
-./lark msg send --to oc_xxxx --text "Please review @{omar@glints.com}"
+./lark msg send --to oc_xxxx --text "Please review @{priya@example.com}"
 
 # With link
 ./lark msg send --to ou_xxxx --text "Check this out [Our Docs](https://docs.example.com)"
@@ -618,7 +618,7 @@ Output:
 ```json
 {
   "success": true,
-  "message_id": "om_dc13264520392913993dd051dba21dcf",
+  "message_id": "om_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
   "chat_id": "oc_xxxxx",
   "create_time": "2026-01-14T10:30:00+08:00"
 }
@@ -633,10 +633,10 @@ Add a reaction to a message as the bot.
 
 ```bash
 # Add a reaction by emoji type
-./lark msg react --message-id om_dc13264520392913993dd051dba21dcf --reaction SMILE
+./lark msg react --message-id om_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx --reaction SMILE
 
 # Add a reaction with explicit type
-./lark msg react --message-id om_dc13264520392913993dd051dba21dcf --reaction "+1" --type emoji
+./lark msg react --message-id om_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx --reaction "+1" --type emoji
 ```
 
 Flags:
@@ -648,7 +648,7 @@ Output:
 ```json
 {
   "success": true,
-  "message_id": "om_dc13264520392913993dd051dba21dcf",
+  "message_id": "om_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
   "reaction_type": "emoji",
   "reaction_id": "ZCaCIjUBVVWSrm5L-3ZTw...",
   "emoji_type": "SMILE"
@@ -672,13 +672,13 @@ Custom emojis can be configured in `.lark/config.yaml` to add organization-speci
 
 ```yaml
 custom_emojis:
-  "7405453485858095136": "ez-pepe"
-  "7405453485858111520": "pepe-laugh"
+  "7000000000000001001": "ez-pepe"
+  "7000000000000001002": "pepe-laugh"
 ```
 
 Use custom emoji IDs when adding reactions:
 ```bash
-./lark msg react --message-id om_xxx --reaction 7405453485858095136
+./lark msg react --message-id om_xxx --reaction 7000000000000001001
 ```
 
 Custom emojis appear in the `lark msg react emojis` output under `custom_emojis`.
@@ -689,13 +689,13 @@ List reactions for a message.
 
 ```bash
 # List all reactions
-./lark msg react list --message-id om_dc13264520392913993dd051dba21dcf
+./lark msg react list --message-id om_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 # Filter by emoji type
-./lark msg react list --message-id om_dc13264520392913993dd051dba21dcf --reaction SMILE
+./lark msg react list --message-id om_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx --reaction SMILE
 
 # Limit results
-./lark msg react list --message-id om_dc13264520392913993dd051dba21dcf --limit 50
+./lark msg react list --message-id om_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx --limit 50
 ```
 
 Flags:
@@ -706,7 +706,7 @@ Flags:
 Output:
 ```json
 {
-  "message_id": "om_dc13264520392913993dd051dba21dcf",
+  "message_id": "om_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
   "reactions": [
     {
       "reaction_id": "ZCaCIjUBVVWSrm5L-3ZTw...",
@@ -725,7 +725,7 @@ Output:
 Remove a reaction from a message.
 
 ```bash
-./lark msg react remove --message-id om_dc13264520392913993dd051dba21dcf --reaction-id ZCaCIjUBVVWSrm5L-3ZTw...
+./lark msg react remove --message-id om_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx --reaction-id ZCaCIjUBVVWSrm5L-3ZTw...
 ```
 
 Flags:
@@ -736,7 +736,7 @@ Output:
 ```json
 {
   "success": true,
-  "message_id": "om_dc13264520392913993dd051dba21dcf",
+  "message_id": "om_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
   "reaction_type": "emoji",
   "reaction_id": "ZCaCIjUBVVWSrm5L-3ZTw...",
   "emoji_type": "SMILE"
@@ -749,14 +749,14 @@ Recall/delete a previously sent message.
 
 ```bash
 # Recall a message by ID
-./lark msg recall om_dc13264520392913993dd051dba21dcf
+./lark msg recall om_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
 Output:
 ```json
 {
   "success": true,
-  "message_id": "om_dc13264520392913993dd051dba21dcf"
+  "message_id": "om_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 }
 ```
 
@@ -872,11 +872,11 @@ Output:
       "url": "https://larksuite.com/docx/doxcntan34DX4QoKJu7jJyabcef"
     },
     {
-      "token": "shtcnOko1Ad0HU48HH8KHuabcef",
+      "token": "shtcnxxxxxxxxxxxxxxxxxxxxxx",
       "name": "My Sheet",
       "type": "sheet",
       "parent_token": "fldbcRho46N6MQ3mJkOAuPabcef",
-      "url": "https://larksuite.com/sheets/shtcnOko1Ad0HU48HH8KHuabcef"
+      "url": "https://larksuite.com/sheets/shtcnxxxxxxxxxxxxxxxxxxxxxx"
     }
   ],
   "count": 2
@@ -919,10 +919,10 @@ Use the `obj_token` value with `doc get` to retrieve the document content.
 ./lark doc wiki-search "meeting notes"
 
 # Filter by wiki space
-./lark doc wiki-search "PRD" --space-id 7344964278161604639
+./lark doc wiki-search "PRD" --space-id 7000000000000001003
 
 # Search within a specific node and its children
-./lark doc wiki-search "design" --space-id 7344964278161604639 --node-id ABC123xyz
+./lark doc wiki-search "design" --space-id 7000000000000001003 --node-id ABC123xyz
 ```
 
 Searches for wiki nodes by keyword. Returns wiki nodes the user has permission to view.
@@ -944,7 +944,7 @@ Output:
       "obj_type": "docx",
       "title": "Weekly Meeting Notes",
       "url": "https://sample.larksuite.com/wiki/BAgPwq6lIi5Nykk0E5fcJeabcef",
-      "space_id": "7307457194084925443"
+      "space_id": "7000000000000001004"
     }
   ],
   "count": 1
@@ -1018,7 +1018,7 @@ Output:
   "comments": [
     {
       "comment_id": "6916106822734512356",
-      "user_id": "ou_cc19b2bfb93f8a44db4b4d6eab",
+      "user_id": "ou_xxxxxxxxxxxxxxxxxxxxxxxxxx",
       "create_time": "2026-01-02T09:00:00+08:00",
       "is_solved": false,
       "is_whole": true,
@@ -1026,7 +1026,7 @@ Output:
       "replies": [
         {
           "reply_id": "6916106822734512357",
-          "user_id": "ou_cc19b2bfb93f8a44db4b4d6eab",
+          "user_id": "ou_xxxxxxxxxxxxxxxxxxxxxxxxxx",
           "create_time": "2026-01-02T09:05:00+08:00",
           "text": "This is the reply text"
         }
@@ -1576,19 +1576,19 @@ Access Lark Minutes meeting recordings.
 ```
 
 The minute token is from the Minutes URL:
-- URL: `https://bytedance.larksuite.com/minutes/obcnq3b9jl72l83w4f14xxxx`
-- Token: `obcnq3b9jl72l83w4f14xxxx`
+- URL: `https://bytedance.larksuite.com/minutes/obcnxxxxxxxxxxxxxxxxxxxx`
+- Token: `obcnxxxxxxxxxxxxxxxxxxxx`
 
 Output:
 ```json
 {
-  "token": "obcnq3b9jl72l83w4f14xxxx",
+  "token": "obcnxxxxxxxxxxxxxxxxxxxx",
   "title": "Team Sync Meeting",
   "owner_id": "ou_612b787ccd3259fb3c816b3f678dxxxx",
   "create_time": "2026-01-20T10:30:00+08:00",
   "duration_seconds": 3600,
   "duration_display": "1h 0m 0s",
-  "url": "https://bytedance.larksuite.com/minutes/obcnq3b9jl72l83w4f14xxxx"
+  "url": "https://bytedance.larksuite.com/minutes/obcnxxxxxxxxxxxxxxxxxxxx"
 }
 ```
 
@@ -1620,7 +1620,7 @@ Flags:
 Output:
 ```json
 {
-  "token": "obcnq3b9jl72l83w4f14xxxx",
+  "token": "obcnxxxxxxxxxxxxxxxxxxxx",
   "format": "txt",
   "content": "Full transcript text here..."
 }
@@ -1635,7 +1635,7 @@ Output:
 Returns a temporary download URL valid for 24 hours:
 ```json
 {
-  "token": "obcnq3b9jl72l83w4f14xxxx",
+  "token": "obcnxxxxxxxxxxxxxxxxxxxx",
   "download_url": "https://internal-api-drive-stream.larksuite.cn/..."
 }
 ```

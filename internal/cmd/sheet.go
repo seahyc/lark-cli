@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/yjwong/lark-cli/internal/api"
 	"github.com/yjwong/lark-cli/internal/browser"
+	"github.com/yjwong/lark-cli/internal/config"
 	"github.com/yjwong/lark-cli/internal/output"
 )
 
@@ -813,7 +814,7 @@ Examples:
 			}
 		}
 		if wrap {
-			if err := browser.WrapSheetRange(token, rangeSpec); err != nil {
+			if err := browser.WrapSheetRange(config.Get().MessageLinks.WorkspaceURL, token, rangeSpec); err != nil {
 				output.Fatal("BROWSER_ERROR", fmt.Errorf("failed to persist wrapped text via browser fallback: %w", err))
 			}
 		}

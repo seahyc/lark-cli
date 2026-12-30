@@ -225,8 +225,8 @@ the exact request it would send:
 ```bash
 lark bitable form submit EuqDbHsh4aCb2cs0082lX6L9g6g --dry-run \
   --field Project=DST --field "Release Request From=me" \
-  --field "Assigned To=yayo@glints.com" \
-  --field "Gitlab Diff Link=https://gitlab.glints.com/glints/glints-dst/-/compare/A...B" \
+  --field "Assigned To=luis@example.com" \
+  --field "Gitlab Diff Link=https://gitlab.example.com/acme/web/-/compare/A...B" \
   --field "Migration Type=No Migration Required"
 # -> {"dry_run": true, "form": {...}, "answers": [...],
 #     "request": {"method": "POST", "path": "/open-apis/bitable/v1/apps/<app>/tables/<tbl>/records",
@@ -244,7 +244,7 @@ oc_...`), then `lark msg link om_...` to share it.
 
 Known form: Platform-Engineering "Please Make a New Release" = Base
 `EuqDbHsh4aCb2cs0082lX6L9g6g`, table `tbl7hPIXM5amBhcW`, form `vewvZKZA2o`; the card
-lands in chat `oc_dd317279db74d215249cc82b29843759`.
+lands in chat `oc_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`.
 
 ## Extracting IDs from URLs
 

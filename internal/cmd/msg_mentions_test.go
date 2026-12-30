@@ -9,12 +9,12 @@ import (
 
 func TestResolveMentionsEmailNameAndPassthrough(t *testing.T) {
 	dir := newFakeDirectory()
-	text := "Hi @{oswald@example.com}, @{Oswald Yeo} and @{ou_keep} and @{all}: ping @{oswald@example.com}"
+	text := "Hi @{morgan@example.com}, @{Morgan Lee} and @{ou_keep} and @{all}: ping @{morgan@example.com}"
 	got, mentions, err := resolveMentions(dir, text)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "Hi @{ou_oswald}, @{ou_oswald} and @{ou_keep} and @{all}: ping @{ou_oswald}"
+	want := "Hi @{ou_morgan}, @{ou_morgan} and @{ou_keep} and @{all}: ping @{ou_morgan}"
 	if got != want {
 		t.Fatalf("got %q want %q", got, want)
 	}
@@ -26,10 +26,10 @@ func TestResolveMentionsEmailNameAndPassthrough(t *testing.T) {
 	for _, m := range mentions {
 		by[m.Input] = m
 	}
-	if m := by["oswald@example.com"]; m.ResolvedBy != "email" || m.OpenID != "ou_oswald" || m.Name != "Oswald Yeo" {
+	if m := by["morgan@example.com"]; m.ResolvedBy != "email" || m.OpenID != "ou_morgan" || m.Name != "Morgan Lee" {
 		t.Fatalf("email mention = %+v", m)
 	}
-	if m := by["Oswald Yeo"]; m.ResolvedBy != "name" || m.OpenID != "ou_oswald" {
+	if m := by["Morgan Lee"]; m.ResolvedBy != "name" || m.OpenID != "ou_morgan" {
 		t.Fatalf("name mention = %+v", m)
 	}
 	if by["ou_keep"].ResolvedBy != "open_id" || by["all"].ResolvedBy != "all" {
@@ -39,7 +39,7 @@ func TestResolveMentionsEmailNameAndPassthrough(t *testing.T) {
 
 func TestResolveMentionsLeavesPlainTextAlone(t *testing.T) {
 	dir := newFakeDirectory()
-	for _, text := range []string{"no mentions", "email me at a@b.com", "unclosed @{oswald@example.com"} {
+	for _, text := range []string{"no mentions", "email me at a@b.com", "unclosed @{morgan@example.com"} {
 		got, mentions, err := resolveMentions(dir, text)
 		if err != nil || got != text || len(mentions) != 0 {
 			t.Fatalf("%q -> %q %v %v", text, got, mentions, err)
@@ -78,9 +78,9 @@ func TestResolveMentionsFailsLoudly(t *testing.T) {
 func TestResolveMentionsReportsLookupErrors(t *testing.T) {
 	dir := newFakeDirectory()
 	dir.searchErr = errors.New("boom")
-	_, _, err := resolveMentions(dir, "Hi @{Oswald Yeo}")
+	_, _, err := resolveMentions(dir, "Hi @{Morgan Lee}")
 	var re *recipientError
-	if !errors.As(err, &re) || re.Code != "API_ERROR" || !strings.Contains(re.Message, "@{Oswald Yeo}") {
+	if !errors.As(err, &re) || re.Code != "API_ERROR" || !strings.Contains(re.Message, "@{Morgan Lee}") {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -108,7 +108,7 @@ func postAtIDs(t *testing.T, content string) []string {
 // after Lark rejected it. After resolution the post carries the open_id.
 func TestMentionEmailEndsUpAsOpenIDInPost(t *testing.T) {
 	dir := newFakeDirectory()
-	text, _, err := resolveMentions(dir, "Hi @{oswald@example.com} please look")
+	text, _, err := resolveMentions(dir, "Hi @{morgan@example.com} please look")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestMentionEmailEndsUpAsOpenIDInPost(t *testing.T) {
 		t.Fatal(err)
 	}
 	ids := postAtIDs(t, content)
-	if len(ids) != 1 || ids[0] != "ou_oswald" {
+	if len(ids) != 1 || ids[0] != "ou_morgan" {
 		t.Fatalf("at ids = %v", ids)
 	}
 	if strings.Contains(content, `"user_id":""`) {
@@ -128,7 +128,7 @@ func TestMentionEmailEndsUpAsOpenIDInPost(t *testing.T) {
 // Callers that skip the resolver (or an unresolvable token) cannot produce an
 // empty mention: the builder itself refuses it.
 func TestBuildPostRefusesUnresolvedMention(t *testing.T) {
-	for _, text := range []string{"Hi @{omar@glints.com}", "Hi @{Omar Abdul}", "Hi @{}", "line one\nHi @{x y}"} {
+	for _, text := range []string{"Hi @{priya@example.com}", "Hi @{Priya Nair}", "Hi @{}", "line one\nHi @{x y}"} {
 		if _, err := buildMarkdownPostContent(text); err == nil || !strings.Contains(err.Error(), "not an open_id") {
 			t.Fatalf("%q: err = %v", text, err)
 		}
@@ -145,7 +145,7 @@ func TestBuildPostRefusesUnresolvedMention(t *testing.T) {
 
 func TestDryRunReportsMentions(t *testing.T) {
 	dir := newFakeDirectory()
-	text, mentions, err := resolveMentions(dir, "Hi @{oswald@example.com}")
+	text, mentions, err := resolveMentions(dir, "Hi @{morgan@example.com}")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestDryRunReportsMentions(t *testing.T) {
 		Recipient:     &sendRecipient{Input: "oc_x", ResolvedBy: "chat_id", ReceiveIDType: "chat_id", ReceiveID: "oc_x"},
 		ReceiveIDType: "chat_id", ReceiveID: "oc_x", MsgType: "post", Text: text, Mentions: mentions,
 	})
-	if len(report.Message.Mentions) != 1 || report.Message.Mentions[0].OpenID != "ou_oswald" {
+	if len(report.Message.Mentions) != 1 || report.Message.Mentions[0].OpenID != "ou_morgan" {
 		t.Fatalf("mentions = %+v", report.Message.Mentions)
 	}
 

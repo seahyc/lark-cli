@@ -413,7 +413,7 @@ Lark auto-creates the P2P chat on first message.
 Examples:
   lark chat dm alice@example.com
   lark chat dm "Francis Goh"
-  lark chat dm ou_f8735159a11237cb442c3d72aee8b073`,
+  lark chat dm ou_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		input := args[0]
@@ -492,7 +492,7 @@ Examples:
 // never trusted on their own. A message *we* sent inside someone else's DM carries
 // our own open_id as its sender, so a sender match returns an unrelated chat
 // whenever the person asked about is ourselves — which is exactly how a lookup for
-// "Ying Cong Seah" once resolved to the DM with Leo Yan. Membership verification is
+// one person once resolved to a DM with someone else. Membership verification is
 // what makes the answer correct rather than merely plausible.
 func findP2PChatIDForUser(client *api.Client, openID, name string) string {
 	// Use a few common short queries to surface recent activity

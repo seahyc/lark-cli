@@ -31,7 +31,7 @@ The minute_token can be obtained from the minutes URL.
 It is typically the last 24 characters of the URL.
 
 Examples:
-  lark minutes get obcnq3b9jl72l83w4f14xxxx`,
+  lark minutes get obcnxxxxxxxxxxxxxxxxxxxx`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		minuteToken := args[0]
@@ -96,10 +96,10 @@ var minutesTranscriptCmd = &cobra.Command{
 Supports TXT and SRT formats. Can optionally include speaker names and timestamps.
 
 Examples:
-  lark minutes transcript obcnq3b9jl72l83w4f14xxxx
-  lark minutes transcript obcnq3b9jl72l83w4f14xxxx --format srt
-  lark minutes transcript obcnq3b9jl72l83w4f14xxxx --speaker --timestamp
-  lark minutes transcript obcnq3b9jl72l83w4f14xxxx --output transcript.txt`,
+  lark minutes transcript obcnxxxxxxxxxxxxxxxxxxxx
+  lark minutes transcript obcnxxxxxxxxxxxxxxxxxxxx --format srt
+  lark minutes transcript obcnxxxxxxxxxxxxxxxxxxxx --speaker --timestamp
+  lark minutes transcript obcnxxxxxxxxxxxxxxxxxxxx --output transcript.txt`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		minuteToken := args[0]
@@ -152,7 +152,7 @@ var minutesMediaCmd = &cobra.Command{
 The returned URL is valid for 24 hours.
 
 Examples:
-  lark minutes media obcnq3b9jl72l83w4f14xxxx`,
+  lark minutes media obcnxxxxxxxxxxxxxxxxxxxx`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		minuteToken := args[0]

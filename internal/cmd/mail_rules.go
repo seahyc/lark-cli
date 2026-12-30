@@ -224,7 +224,7 @@ Examples:
     --from googleplay-noreply@google.com --from @email.apple.com
 
   # Forward a sender straight to a common Lark chat
-  lark mail filter create --name "WhatsApp alerts" --forward-chat 7341233491117391903 \
+  lark mail filter create --name "WhatsApp alerts" --forward-chat 7000000000000001008 \
     --from @business.whatsapp.com`,
 	Run: func(cmd *cobra.Command, args []string) {
 		if mailFilterName == "" {

@@ -2,8 +2,8 @@
 
 The desktop bridge runs narrow typed operations through the signed-in Lark
 application. It supplements the normal CLI; it does not establish parity with
-all desktop features. See the [coverage map](research/desktop-cli-gap.md) and
-[live verification ledger](research/desktop-verification.md) for exact limits.
+all desktop features. See the [coverage map](research/desktop-cli-gap.md) for
+exact limits.
 
 The bridge requires the Lark process because `LarkAPI.transport`, its worklet
 server transport, and `ShellAPI` are supplied by the authenticated desktop

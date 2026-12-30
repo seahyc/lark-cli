@@ -7,10 +7,10 @@ test('one-chat mute read uses generated PullChatsByIds request shape', () => {
   const operation = operations['inbox.chat-mute-state'];
   assert.equal(operation.transport, 'server');
   assert.equal(operation.command, '64|chats.PullChatsByIdsRequest|chats.PullChatsByIdsResponse');
-  assert.deepEqual(operation.request({ chatId: '7358778195685949471' }), { chatIds: ['7358778195685949471'] });
-  assert.deepEqual(operation.project({ chats: { '7358778195685949471': { isRemind: false } } }), { chatId: '7358778195685949471', muted: 1 });
+  assert.deepEqual(operation.request({ chatId: '7000000000000001009' }), { chatIds: ['7000000000000001009'] });
+  assert.deepEqual(operation.project({ chats: { '7000000000000001009': { isRemind: false } } }), { chatId: '7000000000000001009', muted: 1 });
   // The generated default is isRemind:true, so an omitted default decodes to unmuted.
-  assert.deepEqual(operation.project({ chats: { '7358778195685949471': {} } }), { chatId: '7358778195685949471', muted: 0 });
+  assert.deepEqual(operation.project({ chats: { '7000000000000001009': {} } }), { chatId: '7000000000000001009', muted: 0 });
 });
 
 test('one-chat mute read rejects broad, malformed, or ambiguous results', () => {

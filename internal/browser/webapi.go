@@ -23,7 +23,7 @@ import (
 type WebSession struct {
 	ws      *websocket.Conn
 	nextID  int
-	Origin  string // e.g. https://glints.sg.larksuite.com
+	Origin  string // e.g. https://example.sg.larksuite.com
 	TabURL  string
 	timeout time.Duration
 }
@@ -43,7 +43,7 @@ func cdpHost() string {
 }
 
 // cdpPorts returns the debug ports to try: LARK_CDP_PORT when set, otherwise
-// 9222 (ThinkPad/Linux Chrome) then 9223 (Mac Dia).
+// 9222 (Linux Chrome) then 9223 (Mac browser).
 func cdpPorts() []string {
 	if v := strings.TrimSpace(os.Getenv("LARK_CDP_PORT")); v != "" {
 		return []string{v}

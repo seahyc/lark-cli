@@ -283,16 +283,16 @@ comment anchored to one cell, the same as the Comment button in the web app, and
 attaches it so the cell shows its marker.
 
 It works through the web app's own endpoints, run from inside a signed-in Lark
-tab of a browser with remote debugging on (ThinkPad Chrome on 9222, Mac Dia on
+tab of a browser with remote debugging on (Chrome on Linux at 9222, a Mac browser on
 9223, or set `LARK_CDP_PORT`). No cookies are read or stored. The comment is
 posted as the user signed in to that browser.
 
 ```bash
 # Show exactly what would be posted (resolves @mentions, posts nothing)
-lark sheet comment add <token> --sheet qY2J6z --cell G1 --text "@{Abdul Mateen} what this column means" --dry-run
+lark sheet comment add <token> --sheet qY2J6z --cell G1 --text "@{Sam Rivera} what this column means" --dry-run
 
 # Post it (this notifies anyone mentioned; it is a send, so follow the outbound-message rule)
-lark sheet comment add <token> --sheet qY2J6z --cell G1 --text "@{Abdul Mateen} what this column means"
+lark sheet comment add <token> --sheet qY2J6z --cell G1 --text "@{Sam Rivera} what this column means"
 
 # List comments with the cell each is anchored to
 lark sheet comment list <token> --sheet qY2J6z

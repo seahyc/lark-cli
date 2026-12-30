@@ -323,8 +323,8 @@ see 'doc get' or 'sheet read').
 Examples:
   lark doc comments ABC123xyz
   lark doc comments ABC123xyz --sort doc
-  lark doc comments ABC123xyz --id 7711910090546089733
-  lark doc comments ABC123xyz --around 7711910090546089733 --context 3
+  lark doc comments ABC123xyz --id 7000000000000001007
+  lark doc comments ABC123xyz --around 7000000000000001007 --context 3
   lark doc comments 'https://xxx.larksuite.com/docx/ABC123xyz?comment_id=771...'`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
@@ -573,7 +573,7 @@ Optionally filter by wiki space or search within a specific node's children.
 
 Examples:
   lark doc wiki-search "meeting notes"
-  lark doc wiki-search "PRD" --space-id 7344964278161604639`,
+  lark doc wiki-search "PRD" --space-id 7000000000000001003`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		query := args[0]

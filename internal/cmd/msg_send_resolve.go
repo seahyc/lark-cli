@@ -12,7 +12,7 @@ import (
 // Recipient resolution for `lark msg send --to`.
 //
 // Besides raw IDs (ou_/oc_/email/user_id), --to accepts a person's display
-// name ("Oswald Yeo") or "me". A name is resolved through the read-only
+// name ("Morgan Lee") or "me". A name is resolved through the read-only
 // contact search API and must identify exactly one person: when several people
 // match, resolution fails and lists the candidates rather than guessing, since
 // a wrong guess delivers the message to the wrong person.
@@ -137,7 +137,7 @@ func normalizePersonName(s string) string {
 }
 
 // nameTokensMatch reports whether every token of query is a prefix of some
-// token of name ("os yeo" matches "Oswald Yeo"; "oswald tan" does not).
+// token of name ("mo lee" matches "Morgan Lee"; "morgan tan" does not).
 func nameTokensMatch(query, name string) bool {
 	nameTokens := strings.Fields(normalizePersonName(name))
 	for _, q := range strings.Fields(normalizePersonName(query)) {

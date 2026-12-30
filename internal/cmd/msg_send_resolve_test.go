@@ -57,45 +57,45 @@ func (f *fakeDirectory) AppID() string { return f.appID }
 
 func newFakeDirectory() *fakeDirectory {
 	return &fakeDirectory{
-		self: &api.UserInfo{Name: "Ying Cong", OpenID: "ou_self", Email: "yc@example.com"},
+		self: &api.UserInfo{Name: "Dana Koh", OpenID: "ou_self", Email: "dana@example.com"},
 		search: map[string][]api.SearchUserResult{
-			"Oswald Yeo": {
-				{Name: "Oswald Yeo", OpenID: "ou_oswald", DepartmentIDs: []string{"od_mgmt"}},
-				{Name: "Oswald Yeoh Tan", OpenID: "ou_oswald2"},
+			"Morgan Lee": {
+				{Name: "Morgan Lee", OpenID: "ou_morgan", DepartmentIDs: []string{"od_mgmt"}},
+				{Name: "Morgan Leest Tan", OpenID: "ou_morgan2"},
 			},
-			"Oswald": {
-				{Name: "Oswald Yeo", OpenID: "ou_oswald"},
-				{Name: "Oswald Lim", OpenID: "ou_oswald3", DepartmentIDs: []string{"od_eng"}},
+			"Morgan": {
+				{Name: "Morgan Lee", OpenID: "ou_morgan"},
+				{Name: "Morgan Lim", OpenID: "ou_morgan3", DepartmentIDs: []string{"od_eng"}},
 			},
 			"Alex": {
 				{Name: "Alex", OpenID: "ou_alex1"},
 				{Name: "alex", OpenID: "ou_alex2"},
 			},
 		},
-		emails: map[string]string{"oswald@example.com": "ou_oswald"},
+		emails: map[string]string{"morgan@example.com": "ou_morgan"},
 		users: map[string]*api.ContactUser{
-			"ou_oswald":  {Name: "Oswald Yeo", EnName: "Oswald Yeo", Email: "oswald@example.com", DepartmentIDs: []string{"od_mgmt"}},
-			"ou_oswald3": {Name: "Oswald Lim", Email: "olim@example.com"},
-			"ou_self":    {Name: "Ying Cong", Email: "yc@example.com"},
+			"ou_morgan":  {Name: "Morgan Lee", EnName: "Morgan Lee", Email: "morgan@example.com", DepartmentIDs: []string{"od_mgmt"}},
+			"ou_morgan3": {Name: "Morgan Lim", Email: "mlim@example.com"},
+			"ou_self":    {Name: "Dana Koh", Email: "dana@example.com"},
 		},
 		depts: map[string]string{"od_mgmt": "Management", "od_eng": "Engineering"},
 		chats: map[string]*api.ChatDetail{
 			"oc_dm":    {ChatID: "oc_dm", ChatMode: "p2p", ChatType: "private", UserCount: 2},
 			"oc_group": {ChatID: "oc_group", ChatMode: "group", ChatType: "private", Name: "Orion", UserCount: 5, BotCount: 1},
 		},
-		counterpart: map[string][2]string{"oc_dm": {"ou_oswald", "Oswald Yeo"}},
+		counterpart: map[string][2]string{"oc_dm": {"ou_morgan", "Morgan Lee"}},
 		appID:       "cli_test",
 	}
 }
 
 func TestLooksLikePersonName(t *testing.T) {
 	cases := map[string]bool{
-		"Oswald Yeo":         true,
-		"oswald":             true,
+		"Morgan Lee":         true,
+		"morgan":             true,
 		"王小明":                true,
 		"ou_abc":             false,
 		"oc_abc":             false,
-		"oswald@example.com": false,
+		"morgan@example.com": false,
 		"12345":              false,
 		"3e3cf96b":           false, // user_id-shaped token keeps legacy handling
 		"":                   false,
@@ -109,21 +109,21 @@ func TestLooksLikePersonName(t *testing.T) {
 
 func TestResolveSendRecipientExactNameWins(t *testing.T) {
 	dir := newFakeDirectory()
-	r, err := resolveSendRecipient(dir, "Oswald Yeo", "")
+	r, err := resolveSendRecipient(dir, "Morgan Lee", "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if r.ReceiveIDType != "open_id" || r.ReceiveID != "ou_oswald" || r.ResolvedBy != "name" {
+	if r.ReceiveIDType != "open_id" || r.ReceiveID != "ou_morgan" || r.ResolvedBy != "name" {
 		t.Fatalf("got %+v", r)
 	}
-	if r.Person.Email != "oswald@example.com" || r.Person.Department != "Management" {
+	if r.Person.Email != "morgan@example.com" || r.Person.Department != "Management" {
 		t.Fatalf("person not enriched: %+v", r.Person)
 	}
 }
 
 func TestResolveSendRecipientAmbiguousNameListsCandidates(t *testing.T) {
 	dir := newFakeDirectory()
-	_, err := resolveSendRecipient(dir, "Oswald", "")
+	_, err := resolveSendRecipient(dir, "Morgan", "")
 	var re *recipientError
 	if !errors.As(err, &re) || re.Code != "AMBIGUOUS_RECIPIENT" {
 		t.Fatalf("want AMBIGUOUS_RECIPIENT, got %v", err)
@@ -135,8 +135,8 @@ func TestResolveSendRecipientAmbiguousNameListsCandidates(t *testing.T) {
 	for _, c := range re.Candidates {
 		got[c.OpenID] = c
 	}
-	if got["ou_oswald3"].Email != "olim@example.com" || got["ou_oswald3"].Department != "Engineering" {
-		t.Fatalf("candidate missing email/department: %+v", got["ou_oswald3"])
+	if got["ou_morgan3"].Email != "mlim@example.com" || got["ou_morgan3"].Department != "Engineering" {
+		t.Fatalf("candidate missing email/department: %+v", got["ou_morgan3"])
 	}
 }
 
@@ -189,9 +189,9 @@ func TestResolveSendRecipientRawIDsPassThrough(t *testing.T) {
 	cases := []struct{ to, toType, wantType string }{
 		{"ou_x", "", "open_id"},
 		{"oc_x", "", "chat_id"},
-		{"oswald@example.com", "", "email"},
+		{"morgan@example.com", "", "email"},
 		{"3e3cf96b", "user_id", "user_id"},
-		{"Oswald Yeo", "open_id", "open_id"}, // explicit type disables name lookup
+		{"Morgan Lee", "open_id", "open_id"}, // explicit type disables name lookup
 	}
 	for _, c := range cases {
 		r, err := resolveSendRecipient(dir, c.to, c.toType)
@@ -216,7 +216,7 @@ func TestResolveSendRecipientExplicitNameType(t *testing.T) {
 func TestResolveSendRecipientSearchError(t *testing.T) {
 	dir := newFakeDirectory()
 	dir.searchErr = errors.New("99991679 permission denied")
-	_, err := resolveSendRecipient(dir, "Oswald Yeo", "")
+	_, err := resolveSendRecipient(dir, "Morgan Lee", "")
 	var re *recipientError
 	if !errors.As(err, &re) || re.Code != "API_ERROR" {
 		t.Fatalf("want API_ERROR, got %v", err)
@@ -282,19 +282,19 @@ func TestFirstAttachmentProblemCodes(t *testing.T) {
 
 func TestBuildSendDryRunPersonFile(t *testing.T) {
 	dir := newFakeDirectory()
-	rcpt, err := resolveSendRecipient(dir, "Oswald Yeo", "")
+	rcpt, err := resolveSendRecipient(dir, "Morgan Lee", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	deck := makeSizedFile(t, "deck.pptx", 38<<20)
 	r := buildSendDryRun(dir, sendDryRunInput{
-		AsUser: true, Recipient: rcpt, ReceiveIDType: "open_id", ReceiveID: "ou_oswald",
+		AsUser: true, Recipient: rcpt, ReceiveIDType: "open_id", ReceiveID: "ou_morgan",
 		Attachments: inspectSendAttachments([]string{deck}, nil), FileCount: 1,
 	})
 	if r.OK || len(r.Problems) != 1 || !strings.Contains(r.Problems[0], "lark doc upload") {
 		t.Fatalf("oversize deck must make the dry run not OK: %+v", r)
 	}
-	if r.Identity.As != "user" || r.Identity.OpenID != "ou_self" || r.Identity.Name != "Ying Cong" {
+	if r.Identity.As != "user" || r.Identity.OpenID != "ou_self" || r.Identity.Name != "Dana Koh" {
 		t.Fatalf("identity: %+v", r.Identity)
 	}
 	if r.Chat == nil || r.Chat.ChatMode != "p2p" || r.Routing != "direct" {
@@ -314,7 +314,7 @@ func TestBuildSendDryRunPersonFile(t *testing.T) {
 
 func TestBuildSendDryRunVerifiedDMRoute(t *testing.T) {
 	dir := newFakeDirectory()
-	rcpt, _ := resolveSendRecipient(dir, "Oswald Yeo", "")
+	rcpt, _ := resolveSendRecipient(dir, "Morgan Lee", "")
 	r := buildSendDryRun(dir, sendDryRunInput{
 		AsUser: true, Recipient: rcpt, ReceiveIDType: "chat_id", ReceiveID: "oc_dm",
 		MsgType: "text", Text: "hi",
@@ -322,7 +322,7 @@ func TestBuildSendDryRunVerifiedDMRoute(t *testing.T) {
 	if !r.OK || r.Routing != "verified_dm_cache" {
 		t.Fatalf("got %+v", r)
 	}
-	if r.Chat.ChatMode != "p2p" || r.Chat.Counterpart == nil || r.Chat.Counterpart.OpenID != "ou_oswald" || r.Chat.Counterpart.Email != "oswald@example.com" {
+	if r.Chat.ChatMode != "p2p" || r.Chat.Counterpart == nil || r.Chat.Counterpart.OpenID != "ou_morgan" || r.Chat.Counterpart.Email != "morgan@example.com" {
 		t.Fatalf("p2p counterpart not described: %+v", r.Chat)
 	}
 }
@@ -330,7 +330,7 @@ func TestBuildSendDryRunVerifiedDMRoute(t *testing.T) {
 func TestBuildSendDryRunCounterpartMismatchIsProblem(t *testing.T) {
 	dir := newFakeDirectory()
 	dir.counterpart["oc_dm"] = [2]string{"ou_someone_else", "Someone"}
-	rcpt, _ := resolveSendRecipient(dir, "Oswald Yeo", "")
+	rcpt, _ := resolveSendRecipient(dir, "Morgan Lee", "")
 	r := buildSendDryRun(dir, sendDryRunInput{
 		AsUser: true, Recipient: rcpt, ReceiveIDType: "chat_id", ReceiveID: "oc_dm", MsgType: "text", Text: "hi",
 	})
@@ -359,9 +359,9 @@ func TestBuildSendDryRunGroupChatAsBot(t *testing.T) {
 
 func TestBuildSendDryRunEmailEnriched(t *testing.T) {
 	dir := newFakeDirectory()
-	rcpt, _ := resolveSendRecipient(dir, "oswald@example.com", "")
-	r := buildSendDryRun(dir, sendDryRunInput{AsUser: true, Recipient: rcpt, ReceiveIDType: "email", ReceiveID: "oswald@example.com", MsgType: "text", Text: "x"})
-	if !r.OK || r.Recipient.Person == nil || r.Recipient.Person.OpenID != "ou_oswald" {
+	rcpt, _ := resolveSendRecipient(dir, "morgan@example.com", "")
+	r := buildSendDryRun(dir, sendDryRunInput{AsUser: true, Recipient: rcpt, ReceiveIDType: "email", ReceiveID: "morgan@example.com", MsgType: "text", Text: "x"})
+	if !r.OK || r.Recipient.Person == nil || r.Recipient.Person.OpenID != "ou_morgan" {
 		t.Fatalf("email not resolved: %+v", r.Recipient)
 	}
 	rcpt2, _ := resolveSendRecipient(dir, "ghost@example.com", "")
