@@ -734,6 +734,9 @@ Examples:
 			}
 		}
 		if err != nil {
+			if msgSendParentID == "" && receiveIDType == "chat_id" && recipient.ReceiveIDType == "open_id" {
+				repairDMCacheInLark(client, recipient.ReceiveID, receiveID)
+			}
 			output.Fatal("API_ERROR", err)
 		}
 

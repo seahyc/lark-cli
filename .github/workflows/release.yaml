@@ -17,6 +17,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: No private details
+        run: python3 scripts/leak-check.py
+
       - name: Set up Go
         uses: actions/setup-go@v6
         with:

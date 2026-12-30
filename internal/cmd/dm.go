@@ -33,6 +33,23 @@ func resolveDMChatID(client *api.Client, openID, name string) string {
 	return findP2PChatIDForUser(client, openID, name)
 }
 
+// repairDMCache runs after a send or read on a cached chat_id failed: the entry
+// is kept only if Lark still confirms it, so a stale one is looked up afresh.
+func repairDMCache(openID, chatID string, verify func(chatID, openID string) bool) {
+	if openID == "" || chatID == "" || config.LoadDMCache().GetByOpenID(openID) != chatID {
+		return
+	}
+	if !verify(chatID, openID) {
+		_ = config.ForgetDMChat(openID)
+	}
+}
+
+func repairDMCacheInLark(client *api.Client, openID, chatID string) {
+	repairDMCache(openID, chatID, func(chatID, openID string) bool {
+		return verifyP2PChat(client, chatID, openID)
+	})
+}
+
 var (
 	dmLast    int
 	dmReply   string
@@ -140,6 +157,7 @@ Examples:
 				sendResp, err = client.SendMessage(receiveIDType, target, "post", content)
 			}
 			if err != nil {
+				repairDMCacheInLark(client, user.OpenID, target)
 				output.Fatal("API_ERROR", err)
 			}
 			if sendResp != nil && sendResp.Data.ChatID != "" {
@@ -176,6 +194,7 @@ Examples:
 
 		msgs, _, _, err := listMessagesForDM(client, chatID, dmLast, dmAs == "user")
 		if err != nil {
+			repairDMCacheInLark(client, user.OpenID, chatID)
 			output.Fatal("API_ERROR", err)
 		}
 
