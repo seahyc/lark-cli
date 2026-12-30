@@ -132,8 +132,8 @@ func TestBuildFormSubmissionValid(t *testing.T) {
 	in, err := parseFormInputs([]string{
 		"project=dst",
 		"Release Request From=me",
-		"Release Request From=yj@example.com",
-		"Assigned To=yayo@example.com", // trailing colon and case ignored
+		"Release Request From=lee@example.com",
+		"Assigned To=luis@example.com", // trailing colon and case ignored
 		"fLink=https://gitlab.example.com/a/-/compare/x...y",
 		"Migration Type=No Migration Required",
 		"When=2026-12-21T10:00",
@@ -141,17 +141,17 @@ func TestBuildFormSubmissionValid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	people := fakePeople{"me": "ou_me", "yj@example.com": "ou_yj", "yayo@example.com": "ou_yayo"}
+	people := fakePeople{"me": "ou_me", "lee@example.com": "ou_yj", "luis@example.com": "ou_luis"}
 	fields, answers, err := buildFormSubmission(qs, in, people)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got, _ := json.Marshal(fields)
-	want := `{"Assigned To:":[{"id":"ou_yayo"}],"Gitlab Diff Link":"https://gitlab.example.com/a/-/compare/x...y","Migration Type":"No Migration Required","Project":"DST","Release Request From":[{"id":"ou_me"},{"id":"ou_yj"}],"When":`
+	want := `{"Assigned To:":[{"id":"ou_luis"}],"Gitlab Diff Link":"https://gitlab.example.com/a/-/compare/x...y","Migration Type":"No Migration Required","Project":"DST","Release Request From":[{"id":"ou_me"},{"id":"ou_yj"}],"When":`
 	if !strings.HasPrefix(string(got), want) {
 		t.Fatalf("fields:\n got %s\nwant %s...", got, want)
 	}
-	if len(answers) != 6 || answers[1].Display != "Name of me, Name of yj@example.com" {
+	if len(answers) != 6 || answers[1].Display != "Name of me, Name of lee@example.com" {
 		t.Fatalf("answers: %+v", answers)
 	}
 }

@@ -475,7 +475,7 @@ func (s *Store) compose(d *Draft, text string) error {
 	}
 	if place.Direct {
 		if place.ID != s.cfg.OwnerChat {
-			return problem(400, "Chris does not write to people one to one. Use the private group of three with them.")
+			return problem(400, "The bot does not write to people one to one. Use the private group of three with them.")
 		}
 	}
 	place.Avatar = s.avatar(d, place, names)

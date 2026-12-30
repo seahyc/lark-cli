@@ -64,9 +64,7 @@ live behavior still need verification. The command names are searchable through
 
 This map records a selective desktop bridge implementation. It does not claim
 full desktop parity, and a command declaration or generated protobuf schema is
-not counted as implemented behavior. The [verification ledger](desktop-verification.md)
-contains the authoritative parent-run live observations, failures, cleanup, and
-remaining owner checks.
+not counted as implemented behavior.
 
 ### Live and UI evidence obtained
 

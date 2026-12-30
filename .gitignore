@@ -30,3 +30,4 @@ vendor/
 
 # Git worktrees
 .worktrees/
+/lark-linux

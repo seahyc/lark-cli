@@ -6,13 +6,13 @@ import (
 	"time"
 )
 
-var room = map[string]string{"ou_mei": "Mei Lin Tan", "ou_wei1": "Wei Chen", "ou_wei2": "Wei Chen", "ou_kam": "Syed Kamran", "ou_li": "李小明", "ou_ob": "Mary O'Brien"}
+var room = map[string]string{"ou_mei": "Mei Lin Tan", "ou_wei1": "Wei Chen", "ou_wei2": "Wei Chen", "ou_karim": "Abdel Karim", "ou_li": "李小明", "ou_ob": "Mary O'Brien"}
 
 func TestPlainTags(t *testing.T) {
 	for text, want := range map[string]string{
 		"Hi @Mei Lin Tan, look":            "Mei Lin Tan=ou_mei",
 		"Hi @Mei please look":              "Mei=ou_mei",
-		"(@Kamran) and @Kamran's list":     "Kamran=ou_kam Kamran=ou_kam",
+		"(@Karim) and @Karim's list":     "Karim=ou_karim Karim=ou_karim",
 		"@Wei Chen: yours":                 "Wei Chen=ou_wei1,ou_wei2",
 		"ask @Bob about it":                "Bob=",
 		"请@李小明看一下":                         "李小明=ou_li",

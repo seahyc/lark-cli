@@ -2,6 +2,12 @@
 
 A CLI tool for interacting with Lark/Feishu APIs, designed for use with Claude Code and other AI assistants.
 
+This is a fork of [yjwong/lark-cli](https://github.com/yjwong/lark-cli). You need a Lark or Feishu account and your own Lark app (app ID and secret). Some features also need the Lark desktop app or a Chromium browser with remote debugging turned on.
+
+## Install
+
+Download the archive for your system (Linux, macOS or Windows) from the [latest release](https://github.com/seahyc/lark-cli/releases/latest), check it against `checksums.txt`, and put `lark` on your `PATH`. A release build checks for updates once a day; set `auto_update: "false"` in `config.yaml` to turn that off. To build from source instead, see [Building](#building).
+
 ## Why This Tool?
 
 The official Lark MCP server exists, but its tools are not token-efficient. Each tool call returns verbose responses that consume significant context window space when used with AI assistants.

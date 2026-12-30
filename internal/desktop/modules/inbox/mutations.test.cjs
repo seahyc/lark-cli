@@ -7,11 +7,11 @@ test('mute setter changes only native ChatSetting.IS_REMIND', () => {
   const operation = operations['inbox.set-self-chat-mute'];
   assert.equal(operation.transport, 'server');
   assert.equal(operation.command, '60|chats.PatchChatSettingRequest|chats.PatchChatSettingResponse');
-  assert.deepEqual(operation.request({ chatId: '7358778195685949471', muted: 1, expectedMuted: 0 }), {
-    chatId: '7358778195685949471', chatSetting: { isRemind: false }, updateChatSettingField: [1],
+  assert.deepEqual(operation.request({ chatId: '7000000000000001009', muted: 1, expectedMuted: 0 }), {
+    chatId: '7000000000000001009', chatSetting: { isRemind: false }, updateChatSettingField: [1],
   });
-  assert.deepEqual(operation.request({ chatId: '7358778195685949471', muted: 0, expectedMuted: 1 }), {
-    chatId: '7358778195685949471', chatSetting: { isRemind: true }, updateChatSettingField: [1],
+  assert.deepEqual(operation.request({ chatId: '7000000000000001009', muted: 0, expectedMuted: 1 }), {
+    chatId: '7000000000000001009', chatSetting: { isRemind: true }, updateChatSettingField: [1],
   });
 });
 

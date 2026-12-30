@@ -6,7 +6,7 @@ const operation = require('./mutations.js').operations['messaging.recall-self-te
 
 test('recall reproduces the desktop ordinary-recall request', () => {
   assert.equal(operation.command, '2079|im.v1.RecallMessageRequest|im.v1.RecallMessageResponse|1|RECALL_MESSAGE');
-  assert.deepEqual(operation.request({messageId: '7522399349498757158', chatId: '7358778195685949471', expectedText: 'CLI fixture'}), {id: '7522399349498757158'});
+  assert.deepEqual(operation.request({messageId: '7000000000000001010', chatId: '7000000000000001009', expectedText: 'CLI fixture'}), {id: '7000000000000001010'});
   assert.deepEqual(operation.project({message: 'ok'}), {acknowledged: true, verified: false});
 });
 

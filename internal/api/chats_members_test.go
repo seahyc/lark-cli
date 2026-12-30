@@ -16,7 +16,7 @@ func TestGroupChatMemberIDs(t *testing.T) {
 	if !reflect.DeepEqual(groups["app_id"], []string{"cli_bot"}) {
 		t.Fatalf("app_id group = %v", groups["app_id"])
 	}
-	if ChatMemberIDType("cli_a8105c0b53f9902f") != "app_id" || ChatMemberIDType("ou_x") != "open_id" {
+	if ChatMemberIDType("cli_a0000000000000a1") != "app_id" || ChatMemberIDType("ou_x") != "open_id" {
 		t.Fatal("ChatMemberIDType")
 	}
 }

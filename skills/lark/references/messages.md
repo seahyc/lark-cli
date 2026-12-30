@@ -24,8 +24,8 @@ Full coverage for Lark chat + message operations via the `lark` CLI: send, read,
 **Send / reply:**
 ```bash
 # Safe send to a person: dry-run first, then the same command without --dry-run
-lark msg send --to "Oswald Yeo" --file ./deck.pptx --as user --dry-run
-lark msg send --to "Oswald Yeo" --file ./deck.pptx --as user
+lark msg send --to "Morgan Lee" --file ./deck.pptx --as user --dry-run
+lark msg send --to "Morgan Lee" --file ./deck.pptx --as user
 lark msg send --to user@example.com --text "Hello!"
 lark msg send --to oc_12345 --parent-id om_abcdef --msg-type text --text "Replying here"
 lark msg send --to oc_12345 --file ./report.pdf
@@ -64,12 +64,12 @@ For a Lark message, "Let this thread answer the replies" is ticked on the page f
 this topic and for facts and status only. The owner may untick it; his choice stays for later versions. The outcome says who answers.
 `--send-at 09:00` (or `"2026-01-31 09:00"`) proposes a time, for example the start of their working day; the owner approves text
 and time together, or picks another time. Then the state is `scheduled`: it goes out by itself, and only its text may still
-change, which needs a new approval. If anyone writes in that conversation first, the owner and Chris included, or it would
+change, which needs a new approval. If anyone writes in that conversation first, the owner and the bot included, or it would
 be more than 30 minutes late, it is not sent and the owner is asked again (`stopped` says why).
 `--app whatsapp` or `--app telegram` drafts a message the owner sends as himself: write it in his voice, and give the chat id
 from the app's own tool as `--to`. It takes one picture or video, no `@{…}` mentions, and works only on a machine with a
 courier (`lark config get drafts.courier_command`). The page shows the account and everybody who gets it.
-`--app gmail` or `--app glints-mail` drafts an email from the owner: `--to`, `--cc` and `--bcc` (commas between people), `--subject`,
+`--app gmail` or another configured mail app drafts an email from the owner: `--to`, `--cc` and `--bcc` (commas between people), `--subject`,
 `--attach` for files, plain text only. `--parent-id <message id>` answers in that thread; its people are not added for you, so
 name every recipient. `replace` may change any of these (`--cc none` clears it).
 A Lark message link in the text or in `--why` also shows the owner the message it points to (up to three).
@@ -115,7 +115,7 @@ lark msg link om_xxx --method position                        # browser-free app
 **Edit / recall / react:**
 ```bash
 lark msg edit --message-id <message-id> --text "Fixed typo"
-lark msg recall om_dc13264520392913993dd051dba21dcf
+lark msg recall om_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 lark msg react --message-id om_xxx --reaction SMILE
 ```
 
@@ -169,7 +169,7 @@ lark msg send --to oc_xxxx --parent-id om_xxxx --msg-type text --text "Replying 
 
 1. Address the person by name, email, or `me`. No open_id lookup needed:
    ```bash
-   lark msg send --to "Oswald Yeo" --file ./deck.pptx --as user --dry-run
+   lark msg send --to "Morgan Lee" --file ./deck.pptx --as user --dry-run
    ```
 2. Read the JSON. Check `ok`, `recipient.person` (name, email, open_id),
    `chat` (`chat_mode` p2p/group, group `name`, `user_count`, and for a p2p
@@ -184,7 +184,7 @@ lark msg send --to oc_xxxx --parent-id om_xxxx --msg-type text --text "Replying 
 Name resolution rules (`--to "Name"`, or `--to-type name` to force it):
 - Contact search runs and the CLI picks the **one** hit whose name equals the
   query (case/space-insensitive). Failing that, it picks the one hit whose name
-  contains every query token as a word prefix (`"os yeo"` matches `Oswald Yeo`).
+  contains every query token as a word prefix (`"mo lee"` matches `Morgan Lee`).
 - More than one plausible person fails with `AMBIGUOUS_RECIPIENT` and lists
   `candidates` (name, en_name, email, department, open_id). Re-run with the
   chosen open_id or email. The CLI never guesses.
@@ -205,7 +205,7 @@ oversize `--file` fails with `FILE_TOO_LARGE`. For a large deck or video,
 upload it to Drive and send the link:
 ```bash
 lark doc upload ./deck.pptx            # returns the Drive file URL
-lark msg send --to "Oswald Yeo" --text "Deck: <url>" --as user --dry-run
+lark msg send --to "Morgan Lee" --text "Deck: <url>" --as user --dry-run
 ```
 
 Identity: `msg send` already defaults to `--as user`, so you do not need to
@@ -213,7 +213,7 @@ pass it. Passing it anyway documents the intent. `--as bot` sends as the app
 bot; the dry run shows that as `identity.as: "bot"` with the `app_id`.
 
 Flags:
-- `--to` (required): Recipient: a person's name (`"Oswald Yeo"`), email, `me`, open_id (`ou_`), chat_id (`oc_`), or user_id
+- `--to` (required): Recipient: a person's name (`"Morgan Lee"`), email, `me`, open_id (`ou_`), chat_id (`oc_`), or user_id
 - `--to-type`: Explicitly specify the recipient type (`name`, `me`, `open_id`, `bot_open_id`, `user_id`, `email`, `chat_id`). It is auto-detected if omitted
 - `--dry-run`: Resolve and print recipient, chat, identity, and file size checks as JSON. Nothing is uploaded or sent
 - `--text`: Message text (markdown-lite). Use `{{image}}` to place images.
@@ -382,7 +382,7 @@ lark msg edit --message-id om_xxx --text "Fixed typo"
 ### Recall Messages
 
 ```bash
-lark msg recall om_dc13264520392913993dd051dba21dcf            # default --as user
+lark msg recall om_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx            # default --as user
 lark msg recall om_xxx --as bot                                # for bot-sent messages
 ```
 
@@ -401,7 +401,7 @@ lark msg react emojis    # list supported emoji types
 
 ```yaml
 custom_emojis:
-  "7405453485858095136": "ez-pepe"
+  "7000000000000001001": "ez-pepe"
 ```
 
 ### Read a copied message link without foregrounding the browser
@@ -605,7 +605,7 @@ All `lark chat` subcommands use the user token by default — override with `--a
 ```bash
 lark chat dm alice@example.com                       # by email
 lark chat dm "Francis Goh"                            # by name (fuzzy)
-lark chat dm ou_f8735159a11237cb442c3d72aee8b073      # passes through
+lark chat dm ou_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx      # passes through
 ```
 
 Returns the user's `open_id`, name, and a ready-to-use `lark msg send --to <open_id>` command. Lark auto-creates the P2P chat on first message — to read DM history afterward, capture the `chat_id` from the send response and use `lark msg history --chat-id <oc_id>`.
@@ -802,7 +802,7 @@ lark msg send --as bot --to oc_xxx --parent-id om_xxx --dry-run \
 If a message has a `thread_id`, it's part of a thread (or is the root):
 
 ```bash
-lark msg history --chat-id omt_1a3b99f9d2cfd982 --type thread
+lark msg history --chat-id omt_xxxxxxxxxxxxxxxx --type thread
 ```
 
 Thread messages have `is_reply: true` for replies (root has `is_reply: false`).

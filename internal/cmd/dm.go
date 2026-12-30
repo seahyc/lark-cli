@@ -53,10 +53,10 @@ Resolution order is deterministic:
 4) fuzzy name search (single best match or explicit ambiguity error)
 
 Examples:
-  lark dm "Kangrui He"
-  lark dm kangrui@glints.com --last 30
+  lark dm "Kim Chen"
+  lark dm kim@example.com --last 30
   lark dm ou_123 --reply "On it"
-  lark dm "Kangrui He" --last 20 --compact`,
+  lark dm "Kim Chen" --last 20 --compact`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		if dmAs != "user" && dmAs != "bot" {

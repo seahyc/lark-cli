@@ -219,7 +219,7 @@ var draftAddCmd = &cobra.Command{
 			}
 		}
 		if (draftSubject+draftCc+draftBcc != "" || len(draftFiles) > 0) && (outside == nil || outside.Subject == "") {
-			output.Fatalf("DRAFT_ERROR", "--subject, --cc, --bcc and --attach are for emails (--app gmail or glints-mail)")
+			output.Fatalf("DRAFT_ERROR", "--subject, --cc, --bcc and --attach are for emails (--app gmail or another mail app the page offers)")
 		}
 		text, images := draftMessage(outside != nil), uploadDraftImages()
 		draftFor(func(o drafts.Origin) (string, string, any) {

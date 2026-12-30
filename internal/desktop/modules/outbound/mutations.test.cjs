@@ -59,7 +59,7 @@ test('send-self-text uses the native SEND_MESSAGE channel payload', () => {
 
 test('send-self-text exposes only a canonical native response message ID', () => {
   const send = require('./mutations.js').operations['messaging.send-self-text'];
-  assert.deepEqual(send.project({messageId: '7358778195685949471', sensitive: 'omit'}), {acknowledged: true, verified: false, messageId: '7358778195685949471'});
+  assert.deepEqual(send.project({messageId: '7000000000000001009', sensitive: 'omit'}), {acknowledged: true, verified: false, messageId: '7000000000000001009'});
   assert.deepEqual(send.project({messageId: '01'}), {acknowledged: true, verified: false});
   assert.deepEqual(send.project({messageId: 1}), {acknowledged: true, verified: false});
 });

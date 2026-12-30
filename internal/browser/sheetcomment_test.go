@@ -22,19 +22,19 @@ func TestNormalizeCell(t *testing.T) {
 }
 
 func TestMentionNamesDistinctInOrder(t *testing.T) {
-	got := MentionNames("hi @{Abdul Mateen} and @{Kamran}, again @{Abdul Mateen}")
-	if len(got) != 2 || got[0] != "Abdul Mateen" || got[1] != "Kamran" {
+	got := MentionNames("hi @{Sam Rivera} and @{Karim}, again @{Sam Rivera}")
+	if len(got) != 2 || got[0] != "Sam Rivera" || got[1] != "Karim" {
 		t.Fatalf("got %v", got)
 	}
 }
 
 func TestBuildCommentContent(t *testing.T) {
-	users := map[string]MentionUser{"Abdul Mateen": {ID: "123", Name: "Abdul Mateen"}}
-	got, err := BuildCommentContent("@{Abdul Mateen} a < b & c", users)
+	users := map[string]MentionUser{"Sam Rivera": {ID: "123", Name: "Sam Rivera"}}
+	got, err := BuildCommentContent("@{Sam Rivera} a < b & c", users)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `<at type="0" href="" token="123">@Abdul Mateen</at> a &lt; b &amp; c`
+	want := `<at type="0" href="" token="123">@Sam Rivera</at> a &lt; b &amp; c`
 	if got != want {
 		t.Fatalf("got %q want %q", got, want)
 	}
@@ -62,9 +62,9 @@ func TestFormCarriesTheAnchor(t *testing.T) {
 func TestPickTarget(t *testing.T) {
 	ts := []cdpTarget{
 		{ID: "a", Type: "page", URL: "https://open.larksuite.com/app/x", WebSocketDebuggerURL: "ws://a"},
-		{ID: "b", Type: "page", URL: "https://glints.sg.larksuite.com/next/messenger/", WebSocketDebuggerURL: "ws://b"},
-		{ID: "c", Type: "page", URL: "https://glints.sg.larksuite.com/sheets/TOK1?sheet=x", WebSocketDebuggerURL: "ws://c"},
-		{ID: "d", Type: "service_worker", URL: "https://glints.sg.larksuite.com/sw.js", WebSocketDebuggerURL: "ws://d"},
+		{ID: "b", Type: "page", URL: "https://example.sg.larksuite.com/next/messenger/", WebSocketDebuggerURL: "ws://b"},
+		{ID: "c", Type: "page", URL: "https://example.sg.larksuite.com/sheets/TOK1?sheet=x", WebSocketDebuggerURL: "ws://c"},
+		{ID: "d", Type: "service_worker", URL: "https://example.sg.larksuite.com/sw.js", WebSocketDebuggerURL: "ws://d"},
 	}
 	if got := pickTarget(ts, "TOK1"); got == nil || got.ID != "c" {
 		t.Fatalf("want sheet tab c, got %+v", got)
@@ -92,14 +92,14 @@ func TestParseCommentThreads(t *testing.T) {
 }
 
 func TestBindOpMatchesWhatTheWebAppSends(t *testing.T) {
-	// Captured from the Lark web app binding comment 7719468475575455505 to A1 on sheet 450746.
-	want := "0a3d081d12063435303734362204080018002a2b7b22636f6d6d656e7473223a5b7b226964223a2237373139343638343735353735343535353035227d5d7d"
-	if got := fmt.Sprintf("%x", bindOp("450746", 0, 0, "7719468475575455505")); got != want {
+	// Captured from the Lark web app binding comment 7000000000000001005 to A1 on sheet 450746.
+	want := "0a3d081d12063435303734362204080018002a2b7b22636f6d6d656e7473223a5b7b226964223a2237303030303030303030303030303031303035227d5d7d"
+	if got := fmt.Sprintf("%x", bindOp("450746", 0, 0, "7000000000000001005")); got != want {
 		t.Fatalf("A1 op\n got %s\nwant %s", got, want)
 	}
 	// B1 differs only in the column byte.
-	wantB1 := "0a3d081d12063435303734362204080018012a2b7b22636f6d6d656e7473223a5b7b226964223a2237373139343638383736343839363431373435227d5d7d"
-	if got := fmt.Sprintf("%x", bindOp("450746", 0, 1, "7719468876489641745")); got != wantB1 {
+	wantB1 := "0a3d081d12063435303734362204080018012a2b7b22636f6d6d656e7473223a5b7b226964223a2237303030303030303030303030303031303036227d5d7d"
+	if got := fmt.Sprintf("%x", bindOp("450746", 0, 1, "7000000000000001006")); got != wantB1 {
 		t.Fatalf("B1 op\n got %s\nwant %s", got, wantB1)
 	}
 }

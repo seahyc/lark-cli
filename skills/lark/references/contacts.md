@@ -33,7 +33,7 @@ Output:
 }
 ```
 
-Email is returned only when the `contact:user.email:readonly` scope is granted (part of the `contacts` scope group as of the latest CLI). The Glints tenant does not expose `job_title` / `department` / `en_name` to this app's user token — the CLI surfaces whatever Lark returns, which is name + email for cross-department lookups.
+Email is returned only when the `contact:user.email:readonly` scope is granted (part of the `contacts` scope group as of the latest CLI). Some tenants does not expose `job_title` / `department` / `en_name` to this app's user token — the CLI surfaces whatever Lark returns, which is name + email for cross-department lookups.
 
 ### List Users in Department
 ```bash
@@ -62,7 +62,7 @@ Output:
 }
 ```
 
-**Tenant restriction:** the Glints workspace gates department member enumeration with admin policy. Calling `list-dept` against most department IDs returns `API_ERROR (code 40004): no dept authority error`. Root department (`0`) returns empty. If you need to find someone, prefer `lark contact search "Name"` followed by `lark contact get <open_id>`.
+**Tenant restriction:** some workspaces gates department member enumeration with admin policy. Calling `list-dept` against most department IDs returns `API_ERROR (code 40004): no dept authority error`. Root department (`0`) returns empty. If you need to find someone, prefer `lark contact search "Name"` followed by `lark contact get <open_id>`.
 
 ### Search Users by Name
 ```bash
@@ -169,6 +169,6 @@ lark auth status
 ## Notes
 
 - All four commands (`get`, `search`, `list-dept`, `search-dept`) use the user token; run `lark auth login` (or `lark auth login --add --scopes contacts`) before use.
-- `list-dept` is heavily restricted in the Glints tenant (`no dept authority error`); prefer `search` + `get` to find people.
+- `list-dept` is heavily restricted in some tenants (`no dept authority error`); prefer `search` + `get` to find people.
 - Department IDs typically start with `od_` (or `od-`).
 - User open_ids typically start with `ou_`.

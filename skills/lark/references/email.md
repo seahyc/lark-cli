@@ -181,9 +181,9 @@ scheduled time, then obtain explicit approval. Use an ISO 8601 timestamp with
 a timezone offset; Lark requires a time at least five minutes in the future.
 
 ```bash
-lark mail schedule draft --to rebecca@example.com --subject "PR reference letter" \
-  --body "Hi Rebecca, attached is the completed support letter." \
-  --attach ./PR_Referee_Letter_YingCongSeah.docx
+lark mail schedule draft --to jamie@example.com --subject "PR reference letter" \
+  --body "Hi Jamie, attached is the completed support letter." \
+  --attach ./support-letter.docx
 
 # After the user has reviewed the native Lark draft and explicitly approved:
 lark mail schedule send <draft-id> --at 2026-09-02T15:00:00+08:00 --confirm
@@ -193,9 +193,9 @@ If the user wants revisions after reviewing a native draft, update that same
 draft rather than create a competing copy. It remains unsent and unscheduled:
 
 ```bash
-lark mail schedule update <draft-id> --to rebecca@example.com \
+lark mail schedule update <draft-id> --to jamie@example.com \
   --subject "PR reference letter" --body "Revised email body" \
-  --attach ./Ying_Cong_Seah_Reference_Letter_for_Rebecca_Li_PR_Application.docx
+  --attach ./Ying_Cong_Seah_Reference_Letter_for_Jamie_Li_PR_Application.docx
 ```
 
 The draft output includes `draft_id` and `reference`; scheduled-send output
@@ -288,7 +288,7 @@ lark mail filter create --name "3rd-party alerts" --folder "3rd-party-alerts" \
 
 # Forward a sender to a Lark chat and/or email
 lark mail filter create --name "WhatsApp alerts" \
-  --forward-chat 7341233491117391903 --forward-email invoice-hq@glints.com \
+  --forward-chat 7000000000000001008 --forward-email invoices@example.com \
   --from @business.whatsapp.com
 ```
 

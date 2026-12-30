@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/yjwong/lark-cli/internal/api"
 	"github.com/yjwong/lark-cli/internal/browser"
+	"github.com/yjwong/lark-cli/internal/config"
 	"github.com/yjwong/lark-cli/internal/output"
 )
 
@@ -143,11 +144,11 @@ var sheetListCmd = &cobra.Command{
 	Long: `List all sheets (tabs) within a Lark spreadsheet.
 
 The spreadsheet_token is from the spreadsheet URL.
-For example, if the URL is https://xxx.larksuite.com/sheets/T4mHsrFyzhXrj0tVzRslUGx8gkA
-then the spreadsheet_token is T4mHsrFyzhXrj0tVzRslUGx8gkA.
+For example, if the URL is https://xxx.larksuite.com/sheets/ExampleToken000000000000007
+then the spreadsheet_token is ExampleToken000000000000007.
 
 Examples:
-  lark sheet list T4mHsrFyzhXrj0tVzRslUGx8gkA`,
+  lark sheet list ExampleToken000000000000007`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		token := args[0]
@@ -194,17 +195,17 @@ By default, reads the first sheet (index 0) and up to 1000 rows.
 Use --sheet to specify a sheet ID, and --range to specify a cell range.
 
 The spreadsheet_token is from the spreadsheet URL.
-For example, if the URL is https://xxx.larksuite.com/sheets/T4mHsrFyzhXrj0tVzRslUGx8gkA
-then the spreadsheet_token is T4mHsrFyzhXrj0tVzRslUGx8gkA.
+For example, if the URL is https://xxx.larksuite.com/sheets/ExampleToken000000000000007
+then the spreadsheet_token is ExampleToken000000000000007.
 
 Range format: A1:Z100 (columns A-Z, rows 1-100)
 If no range is specified, reads from A1 up to the sheet's actual dimensions (max 1000 rows).
 
 Examples:
-  lark sheet read T4mHsrFyzhXrj0tVzRslUGx8gkA
-  lark sheet read T4mHsrFyzhXrj0tVzRslUGx8gkA --sheet abc123
-  lark sheet read T4mHsrFyzhXrj0tVzRslUGx8gkA --range A1:D50
-  lark sheet read T4mHsrFyzhXrj0tVzRslUGx8gkA --sheet abc123 --range A1:Z100`,
+  lark sheet read ExampleToken000000000000007
+  lark sheet read ExampleToken000000000000007 --sheet abc123
+  lark sheet read ExampleToken000000000000007 --range A1:D50
+  lark sheet read ExampleToken000000000000007 --sheet abc123 --range A1:Z100`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		token := args[0]
@@ -323,9 +324,9 @@ By default, queries dropdown ("list") validations from the first sheet. Use --sh
 to specify a sheet ID and --range to narrow the query range.
 
 Examples:
-  lark sheet validation T4mHsrFyzhXrj0tVzRslUGx8gkA
-  lark sheet validation T4mHsrFyzhXrj0tVzRslUGx8gkA --sheet abc123 --range M:N
-  lark sheet validation T4mHsrFyzhXrj0tVzRslUGx8gkA --range A1:B100 --type list`,
+  lark sheet validation ExampleToken000000000000007
+  lark sheet validation ExampleToken000000000000007 --sheet abc123 --range M:N
+  lark sheet validation ExampleToken000000000000007 --range A1:B100 --type list`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		token := args[0]
@@ -377,8 +378,8 @@ Provide dropdown items with --values as a JSON array or a comma-separated list.
 Optionally provide one color per item with --colors.
 
 Examples:
-  lark sheet set-validation T4mHsrFyzhXrj0tVzRslUGx8gkA --sheet abc123 --range L2:L200 --values '["Migrate","Deprecate"]'
-  lark sheet set-validation T4mHsrFyzhXrj0tVzRslUGx8gkA --range M2:M200 --values 'Y,N' --colors '#bacefd,#fed4a4'`,
+  lark sheet set-validation ExampleToken000000000000007 --sheet abc123 --range L2:L200 --values '["Migrate","Deprecate"]'
+  lark sheet set-validation ExampleToken000000000000007 --range M2:M200 --values 'Y,N' --colors '#bacefd,#fed4a4'`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		token := args[0]
@@ -470,7 +471,7 @@ var sheetClearValidationCmd = &cobra.Command{
 	Long: `Delete dropdown validation rules that overlap a range in a Lark spreadsheet.
 
 Examples:
-  lark sheet clear-validation T4mHsrFyzhXrj0tVzRslUGx8gkA --sheet abc123 --range L2:L200`,
+  lark sheet clear-validation ExampleToken000000000000007 --sheet abc123 --range L2:L200`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		token := args[0]
@@ -578,7 +579,7 @@ var sheetCreateCmd = &cobra.Command{
 
 Examples:
   lark sheet create --title "My Spreadsheet"
-  lark sheet create --title "My Spreadsheet" --folder fldbcRho46N6MQ3mJkOAuPabcef`,
+  lark sheet create --title "My Spreadsheet" --folder ExampleToken000000000000002`,
 	Args: cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		title, _ := cmd.Flags().GetString("title")
@@ -622,9 +623,9 @@ Use --sheet to specify a sheet ID, and --range to specify a target range.
 The spreadsheet_token is from the spreadsheet URL.
 
 Examples:
-  lark sheet write T4mHsrFyzhXrj0tVzRslUGx8gkA --values '[["hello","world"],["foo","bar"]]'
-  lark sheet write T4mHsrFyzhXrj0tVzRslUGx8gkA --sheet abc123 --range A1:B2 --values '[["a","b"],["c","d"]]'
-  echo '[["a","b"]]' | lark sheet write T4mHsrFyzhXrj0tVzRslUGx8gkA`,
+  lark sheet write ExampleToken000000000000007 --values '[["hello","world"],["foo","bar"]]'
+  lark sheet write ExampleToken000000000000007 --sheet abc123 --range A1:B2 --values '[["a","b"],["c","d"]]'
+  echo '[["a","b"]]' | lark sheet write ExampleToken000000000000007`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		token := args[0]
@@ -760,9 +761,9 @@ var sheetStyleCmd = &cobra.Command{
 Currently supports bold formatting and number/date format. Specify the range with --range and the sheet with --sheet.
 
 Examples:
-  lark sheet style T4mHsrFyzhXrj0tVzRslUGx8gkA --sheet abc123 --range A1:Q1 --bold
-  lark sheet style T4mHsrFyzhXrj0tVzRslUGx8gkA --range H2:I122 --format "yyyy-MM-dd"
-  lark sheet style T4mHsrFyzhXrj0tVzRslUGx8gkA --range J2:K122 --format "#,##0"`,
+  lark sheet style ExampleToken000000000000007 --sheet abc123 --range A1:Q1 --bold
+  lark sheet style ExampleToken000000000000007 --range H2:I122 --format "yyyy-MM-dd"
+  lark sheet style ExampleToken000000000000007 --range J2:K122 --format "#,##0"`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		token := args[0]
@@ -813,7 +814,7 @@ Examples:
 			}
 		}
 		if wrap {
-			if err := browser.WrapSheetRange(token, rangeSpec); err != nil {
+			if err := browser.WrapSheetRange(config.Get().MessageLinks.WorkspaceURL, token, rangeSpec); err != nil {
 				output.Fatal("BROWSER_ERROR", fmt.Errorf("failed to persist wrapped text via browser fallback: %w", err))
 			}
 		}
@@ -844,8 +845,8 @@ Provide widths as a JSON object mapping 0-based column index to pixel width,
 or use --all to set a uniform width for all columns.
 
 Examples:
-  lark sheet resize T4mHsrFyzhXrj0tVzRslUGx8gkA --sheet abc123 --widths '{"0":60,"1":280,"2":200}'
-  lark sheet resize T4mHsrFyzhXrj0tVzRslUGx8gkA --all 200 --cols 17`,
+  lark sheet resize ExampleToken000000000000007 --sheet abc123 --widths '{"0":60,"1":280,"2":200}'
+  lark sheet resize ExampleToken000000000000007 --all 200 --cols 17`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		token := args[0]
@@ -899,8 +900,8 @@ var sheetAddTabCmd = &cobra.Command{
 	Long: `Add a new sheet tab to an existing Lark spreadsheet.
 
 Examples:
-  lark sheet add-tab T4mHsrFyzhXrj0tVzRslUGx8gkA --title "README"
-  lark sheet add-tab T4mHsrFyzhXrj0tVzRslUGx8gkA --title "README" --index 0`,
+  lark sheet add-tab ExampleToken000000000000007 --title "README"
+  lark sheet add-tab ExampleToken000000000000007 --title "README" --index 0`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		token := args[0]
@@ -937,8 +938,8 @@ You must specify the spreadsheet token with --spreadsheet so the API
 can authenticate the download.
 
 Examples:
-  lark sheet download JwhmbXFVeoeIkixnmMKlguhzgLe --spreadsheet WgKQsHcLDhfUM9tqo11lXPYLghh -o contract.pdf
-  lark sheet download JwhmbXFVeoeIkixnmMKlguhzgLe --spreadsheet WgKQsHcLDhfUM9tqo11lXPYLghh -o ~/Downloads/report.pdf`,
+  lark sheet download JwhmbXFVeoeIkixnmMKlguhzgLe --spreadsheet ExampleToken000000000000012 -o contract.pdf
+  lark sheet download JwhmbXFVeoeIkixnmMKlguhzgLe --spreadsheet ExampleToken000000000000012 -o ~/Downloads/report.pdf`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		fileToken := args[0]

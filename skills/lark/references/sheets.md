@@ -45,7 +45,7 @@ Lists all sheets (tabs) within a Lark spreadsheet. Returns sheet IDs, titles, di
 Output:
 ```json
 {
-  "spreadsheet_token": "T4mHsrFyzhXrj0tVzRslUGx8gkA",
+  "spreadsheet_token": "ExampleToken000000000000007",
   "sheets": [
     {
       "sheet_id": "abc123",
@@ -93,7 +93,7 @@ Options:
 Output:
 ```json
 {
-  "spreadsheet_token": "T4mHsrFyzhXrj0tVzRslUGx8gkA",
+  "spreadsheet_token": "ExampleToken000000000000007",
   "sheet_id": "abc123",
   "range": "abc123!A1:D10",
   "row_count": 10,
@@ -165,16 +165,16 @@ Options:
 Examples:
 ```bash
 # Write 2x2 data starting at A1
-lark sheet write T4mHsrFyzhXrj0tVzRslUGx8gkA --values '[["hello","world"],["foo","bar"]]'
+lark sheet write ExampleToken000000000000007 --values '[["hello","world"],["foo","bar"]]'
 
 # Write with auto-type (converts "2025-01-15" to serial 45672, "42" to number)
-lark sheet write T4mHsrFyzhXrj0tVzRslUGx8gkA --values '[["2025-01-15","42","text"]]' --auto-type
+lark sheet write ExampleToken000000000000007 --values '[["2025-01-15","42","text"]]' --auto-type
 
 # Write to specific sheet and range
-lark sheet write T4mHsrFyzhXrj0tVzRslUGx8gkA --sheet abc123 --range A1:B2 --values '[["a","b"],["c","d"]]'
+lark sheet write ExampleToken000000000000007 --sheet abc123 --range A1:B2 --values '[["a","b"],["c","d"]]'
 
 # Pipe values from stdin
-echo '[["a","b"]]' | lark sheet write T4mHsrFyzhXrj0tVzRslUGx8gkA
+echo '[["a","b"]]' | lark sheet write ExampleToken000000000000007
 ```
 
 ### Create a New Spreadsheet
@@ -192,7 +192,7 @@ Options:
 Example:
 ```bash
 lark sheet create --title "My Spreadsheet"
-lark sheet create --title "My Spreadsheet" --folder fldbcRho46N6MQ3mJkOAuPabcef
+lark sheet create --title "My Spreadsheet" --folder ExampleToken000000000000002
 ```
 
 ### Add a New Sheet Tab
@@ -209,8 +209,8 @@ Options:
 
 Examples:
 ```bash
-lark sheet add-tab T4mHsrFyzhXrj0tVzRslUGx8gkA --title "README"
-lark sheet add-tab T4mHsrFyzhXrj0tVzRslUGx8gkA --title "README" --index 0
+lark sheet add-tab ExampleToken000000000000007 --title "README"
+lark sheet add-tab ExampleToken000000000000007 --title "README" --index 0
 ```
 
 ### Apply Cell Formatting (Style)
@@ -241,16 +241,16 @@ Common format strings:
 Examples:
 ```bash
 # Bold the header row
-lark sheet style T4mHsrFyzhXrj0tVzRslUGx8gkA --range A1:Q1 --bold
+lark sheet style ExampleToken000000000000007 --range A1:Q1 --bold
 
 # Format date columns
-lark sheet style T4mHsrFyzhXrj0tVzRslUGx8gkA --range H2:I122 --format "yyyy-MM-dd"
+lark sheet style ExampleToken000000000000007 --range H2:I122 --format "yyyy-MM-dd"
 
 # Format number columns
-lark sheet style T4mHsrFyzhXrj0tVzRslUGx8gkA --range J2:K122 --format "#,##0"
+lark sheet style ExampleToken000000000000007 --range J2:K122 --format "#,##0"
 
 # Bold and format together
-lark sheet style T4mHsrFyzhXrj0tVzRslUGx8gkA --range A1:A1 --bold --format "#,##0"
+lark sheet style ExampleToken000000000000007 --range A1:A1 --bold --format "#,##0"
 ```
 
 ### Resize Column Widths
@@ -270,10 +270,10 @@ Options:
 Examples:
 ```bash
 # Set specific column widths (0-based index)
-lark sheet resize T4mHsrFyzhXrj0tVzRslUGx8gkA --sheet abc123 --widths '{"0":60,"1":280,"2":200}'
+lark sheet resize ExampleToken000000000000007 --sheet abc123 --widths '{"0":60,"1":280,"2":200}'
 
 # Set all 17 columns to 200px wide
-lark sheet resize T4mHsrFyzhXrj0tVzRslUGx8gkA --all 200 --cols 17
+lark sheet resize ExampleToken000000000000007 --all 200 --cols 17
 ```
 
 ### Comment on a Cell (anchored comments)
@@ -283,16 +283,16 @@ comment anchored to one cell, the same as the Comment button in the web app, and
 attaches it so the cell shows its marker.
 
 It works through the web app's own endpoints, run from inside a signed-in Lark
-tab of a browser with remote debugging on (ThinkPad Chrome on 9222, Mac Dia on
+tab of a browser with remote debugging on (Chrome on Linux at 9222, a Mac browser on
 9223, or set `LARK_CDP_PORT`). No cookies are read or stored. The comment is
 posted as the user signed in to that browser.
 
 ```bash
 # Show exactly what would be posted (resolves @mentions, posts nothing)
-lark sheet comment add <token> --sheet qY2J6z --cell G1 --text "@{Abdul Mateen} what this column means" --dry-run
+lark sheet comment add <token> --sheet qY2J6z --cell G1 --text "@{Sam Rivera} what this column means" --dry-run
 
 # Post it (this notifies anyone mentioned; it is a send, so follow the outbound-message rule)
-lark sheet comment add <token> --sheet qY2J6z --cell G1 --text "@{Abdul Mateen} what this column means"
+lark sheet comment add <token> --sheet qY2J6z --cell G1 --text "@{Sam Rivera} what this column means"
 
 # List comments with the cell each is anchored to
 lark sheet comment list <token> --sheet qY2J6z
@@ -306,11 +306,11 @@ lark sheet comment list <token> --sheet qY2J6z
 ## Extracting IDs from URLs
 
 The spreadsheet_token is from the spreadsheet URL:
-- URL: `https://xxx.larksuite.com/sheets/T4mHsrFyzhXrj0tVzRslUGx8gkA`
-- Token: `T4mHsrFyzhXrj0tVzRslUGx8gkA`
+- URL: `https://xxx.larksuite.com/sheets/ExampleToken000000000000007`
+- Token: `ExampleToken000000000000007`
 
 The sheet_id can be found in the URL query parameter:
-- URL: `https://xxx.larksuite.com/sheets/T4mHsrFyzhXrj0tVzRslUGx8gkA?sheet=abc123`
+- URL: `https://xxx.larksuite.com/sheets/ExampleToken000000000000007?sheet=abc123`
 - Sheet ID: `abc123`
 
 ## Which Command to Use
@@ -338,22 +338,22 @@ The sheet_id can be found in the URL query parameter:
 
 ```bash
 # List all sheets first
-lark sheet list T4mHsrFyzhXrj0tVzRslUGx8gkA
+lark sheet list ExampleToken000000000000007
 
 # Then read specific sheet
-lark sheet read T4mHsrFyzhXrj0tVzRslUGx8gkA --sheet abc123 --range A1:D20
+lark sheet read ExampleToken000000000000007 --sheet abc123 --range A1:D20
 ```
 
 ### Read Header Row Only
 
 ```bash
-lark sheet read T4mHsrFyzhXrj0tVzRslUGx8gkA --range A1:Z1
+lark sheet read ExampleToken000000000000007 --range A1:Z1
 ```
 
 ### Read First 50 Rows of Specific Sheet
 
 ```bash
-lark sheet read T4mHsrFyzhXrj0tVzRslUGx8gkA --sheet def456 --range A1:Z50
+lark sheet read ExampleToken000000000000007 --sheet def456 --range A1:Z50
 ```
 
 ### Create a Spreadsheet and Populate It
@@ -380,7 +380,7 @@ lark sheet add-tab <token> --title "Details"
 ```bash
 # Pipe JSON from a script
 echo '[["Alice","Done","2026-03-01"],["Bob","In Progress","2026-03-02"]]' | \
-  lark sheet write T4mHsrFyzhXrj0tVzRslUGx8gkA --sheet abc123 --range A2
+  lark sheet write ExampleToken000000000000007 --sheet abc123 --range A2
 ```
 
 ## Efficient Extraction with jq

@@ -39,7 +39,7 @@ Mention people with @{Display Name}. The name must match exactly one person.
 Use --dry-run to resolve mentions and print the exact comment without posting it.
 
 Examples:
-  lark sheet comment add T4mH... --sheet qY2J6z --cell G1 --text "@{Abdul Mateen} this column is the minimum floor"
+  lark sheet comment add T4mH... --sheet qY2J6z --cell G1 --text "@{Sam Rivera} this column is the minimum floor"
   lark sheet comment add T4mH... --sheet qY2J6z --cell H1 --text "..." --dry-run`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
