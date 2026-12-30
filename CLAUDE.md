@@ -43,6 +43,12 @@ When adding or updating lark-cli capabilities:
 - `origin` = `git@github.com:yjwong/lark-cli.git` (upstream)
 - `fork` = `git@github.com:seahyc/lark-cli.git` (our fork)
 
+## Public repository
+
+This repository is public. Use made-up names, ids and addresses. People, groups and ids are looked up
+in Lark when needed, never listed here; settings that are one owner's go in `config.yaml`.
+`scripts/leak-check.py` runs in CI and before each push (`git config core.hooksPath .githooks`).
+
 ## Code Conventions
 
 - JSON output by default
