@@ -76,16 +76,21 @@ func draftOrigin() (drafts.Origin, error) {
 
 func draftCall(method, path string, body, result any) error {
 	base, tokenFile := strings.TrimSuffix(config.GetDrafts("url"), "/"), config.GetDrafts("token_file")
-	if base == "" || tokenFile == "" {
+	// The forwarder that holds the Lark sign-in holds this token too.
+	forwarded := base != "" && strings.HasPrefix(config.GetAPIBaseURL()+"/", base+"/")
+	if base == "" || tokenFile == "" && !forwarded {
 		return errors.New("drafts.url and drafts.token_file are not set (lark config set drafts.url …)")
 	}
-	if rest, ok := strings.CutPrefix(tokenFile, "~/"); ok {
-		home, _ := os.UserHomeDir()
-		tokenFile = filepath.Join(home, rest)
-	}
-	token, err := os.ReadFile(tokenFile)
-	if err != nil {
-		return err
+	token := []byte(config.GetAPIKey())
+	var err error
+	if !forwarded {
+		if rest, ok := strings.CutPrefix(tokenFile, "~/"); ok {
+			home, _ := os.UserHomeDir()
+			tokenFile = filepath.Join(home, rest)
+		}
+		if token, err = os.ReadFile(tokenFile); err != nil {
+			return err
+		}
 	}
 	raw, isRaw := body.([]byte)
 	if !isRaw {

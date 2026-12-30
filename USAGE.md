@@ -63,8 +63,9 @@ Any other failure, or a hook slower than 15 seconds, only prints a warning. Mess
 
 `api.base_url` (or `LARK_API_BASE_URL`) sends every Lark API call to a forwarder you run instead of
 `https://open.larksuite.com/open-apis`. The forwarder adds the token and decides which calls to pass on. While it is
-set, this machine needs no sign-in, reads no stored token and sends none. Only the signed-in user's identity works;
-commands that act as the bot say so and stop.
+set, this machine needs no sign-in, reads no stored token and sends none. `LARK_API_KEY`, if set, goes along as the
+bearer token, so the forwarder can tell callers apart. Only the signed-in user's identity works; commands that act as
+the bot say so and stop. With `drafts.url` set to the same server, `lark draft` uses that key too, not a token file.
 
 #### Message drafts (optional)
 

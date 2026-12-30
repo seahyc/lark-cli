@@ -165,7 +165,7 @@ func (t *TokenStore) CanRefresh() bool {
 // GetAccessToken returns the current access token
 func (t *TokenStore) GetAccessToken() string {
 	if config.GetAPIBaseURL() != "" {
-		return "" // a forwarder adds its own; never hand it ours
+		return config.GetAPIKey() // the forwarder adds the sign-in; never hand it ours
 	}
 	t.mu.RLock()
 	defer t.mu.RUnlock()

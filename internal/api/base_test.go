@@ -21,6 +21,7 @@ func TestAForwarderGetsTheCallsAndNoToken(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("LARK_CONFIG_DIR", dir)
 	t.Setenv("LARK_API_BASE_URL", forwarder.URL+"/lark/")
+	t.Setenv("LARK_API_KEY", "door-key")
 	// A token left here from before must not leave the machine.
 	if err := os.WriteFile(filepath.Join(dir, "tokens.json"), []byte(`{"access_token":"left-over","expires_at":"2099-01-01T00:00:00Z"}`), 0600); err != nil {
 		t.Fatal(err)
@@ -39,8 +40,8 @@ func TestAForwarderGetsTheCallsAndNoToken(t *testing.T) {
 		t.Fatalf("called %q", got)
 	}
 	for _, a := range auths {
-		if strings.TrimSpace(a) != "Bearer" && a != "" {
-			t.Fatal("a stored token went to the forwarder")
+		if a != "Bearer door-key" {
+			t.Fatal("the forwarder did not get this caller's key, and only that")
 		}
 	}
 	if _, err := c.DoRawRequest("GET", "/im/v1/chats", nil, nil, nil, false, ""); err == nil || !strings.Contains(err.Error(), "no bot identity") {

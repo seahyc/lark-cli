@@ -158,6 +158,12 @@ func GetAPIBaseURL() string {
 	return strings.TrimRight(strings.TrimSpace(viper.GetString("api.base_url")), "/")
 }
 
+// GetAPIKey is this caller's key to that forwarder. It comes from the environment
+// only, so each agent on a machine has its own, or none.
+func GetAPIKey() string {
+	return strings.TrimSpace(os.Getenv("LARK_API_KEY"))
+}
+
 // GetTimezone returns the default timezone
 func GetTimezone() string {
 	return viper.GetString("defaults.timezone")
