@@ -604,7 +604,7 @@ var bitableFormFieldsCmd = &cobra.Command{
 type, required, visible, select options, and what a --field value may be.
 
 Examples:
-  lark bitable form fields EuqDbHsh4aCb2cs0082lX6L9g6g
+  lark bitable form fields ExampleToken000000000000008
   lark bitable form fields "https://x.larksuite.com/base/APP?table=tblX&view=vewY"
   lark bitable form fields APP --table tblX --form vewY`,
 	Args: cobra.ExactArgs(1),
@@ -647,7 +647,7 @@ Dates: ISO 8601 (2026-12-21, 2026-12-21T15:04) or Unix milliseconds.
 the exact records API request without sending it. Run it first.
 
 Examples:
-  lark bitable form submit EuqDbHsh4aCb2cs0082lX6L9g6g --dry-run \
+  lark bitable form submit ExampleToken000000000000008 --dry-run \
     --field Project=DST --field "Release Request From=me" \
     --field "Assigned To=luis@example.com" \
     --field "Gitlab Diff Link=https://gitlab.example.com/x/-/compare/a...b" \

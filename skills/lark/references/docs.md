@@ -52,7 +52,7 @@ Output:
   "query": "project plan",
   "results": [
     {
-      "token": "doxcntan34DX4QoKJu7jJyabcef",
+      "token": "ExampleToken000000000000001",
       "type": "docx",
       "title": "Q4 Project Plan",
       "owner_id": "ou_xxxx"
@@ -76,14 +76,14 @@ Lists items in a Lark Drive folder. If no folder token is provided, lists items 
 Output:
 ```json
 {
-  "folder_token": "fldbcRho46N6MQ3mJkOAuPabcef",
+  "folder_token": "ExampleToken000000000000002",
   "items": [
     {
-      "token": "doxcntan34DX4QoKJu7jJyabcef",
+      "token": "ExampleToken000000000000001",
       "name": "My Document",
       "type": "docx",
-      "parent_token": "fldbcRho46N6MQ3mJkOAuPabcef",
-      "url": "https://larksuite.com/docx/doxcntan34DX4QoKJu7jJyabcef",
+      "parent_token": "ExampleToken000000000000002",
+      "url": "https://larksuite.com/docx/ExampleToken000000000000001",
       "created_time": "2024-03-17T01:54:45+08:00",
       "modified_time": "2026-03-02T13:07:17+08:00",
       "owner_id": "ou_xxxx"
@@ -156,7 +156,7 @@ Options:
 Output:
 ```json
 {
-  "file_token": "HjItbLxidogQ7BxQfbDlENvLg4f",
+  "file_token": "ExampleToken000000000000013",
   "file_name": "report.pdf",
   "size": 1048576
 }
@@ -178,7 +178,7 @@ Options:
 Output:
 ```json
 {
-  "file_token": "FG3obxWuaoftXIx0CvxlQAabcef",
+  "file_token": "ExampleToken000000000000011",
   "filename": "report.pdf",
   "content_type": "application/pdf",
   "size": 1048576
@@ -198,8 +198,8 @@ Resolves a wiki node token to get the underlying document ID. **Required for wik
 Output:
 ```json
 {
-  "node_token": "X8Tawq431ifOYSklP2tlamKsgNh",
-  "obj_token": "QdqJdegH8oAKmuxqGBBlKjGMgAc",
+  "node_token": "ExampleToken000000000000003",
+  "obj_token": "ExampleToken000000000000014",
   "obj_type": "docx",
   "title": "Document Title",
   "space_id": "7000000000000001012",
@@ -221,7 +221,7 @@ Lists the immediate child nodes of a wiki node. Useful for browsing wiki hierarc
 Output:
 ```json
 {
-  "parent_node_token": "RBCmwZEqhili9ZkKS5fl1Ov2gKc",
+  "parent_node_token": "ExampleToken000000000000009",
   "space_id": "7000000000000001003",
   "children": [
     {
@@ -260,11 +260,11 @@ Output:
   "query": "meeting notes",
   "results": [
     {
-      "node_id": "BAgPwq6lIi5Nykk0E5fcJeabcef",
-      "obj_token": "AcnMdexrlokOShxe40Fc0Oabcef",
+      "node_id": "ExampleToken000000000000005",
+      "obj_token": "ExampleToken000000000000006",
       "obj_type": "docx",
       "title": "Weekly Meeting Notes",
-      "url": "https://sample.larksuite.com/wiki/BAgPwq6lIi5Nykk0E5fcJeabcef",
+      "url": "https://sample.larksuite.com/wiki/ExampleToken000000000000005",
       "space_id": "7000000000000001004"
     }
   ],
@@ -400,7 +400,7 @@ Output:
 ```json
 {
   "success": true,
-  "document_id": "BKlmdClegoCan5x5Rzbl73QQgEC",
+  "document_id": "ExampleToken000000000000015",
   "revision_id": 1,
   "title": "My Document"
 }
@@ -498,10 +498,10 @@ Options:
 Examples:
 ```bash
 # Save image to file
-lark doc image K1TQbpmDuokIq3xq1WVl9J7ygkc --doc ABC123xyz -o image.png
+lark doc image ExampleToken000000000000010 --doc ABC123xyz -o image.png
 
 # Pipe to stdout (e.g., for piping to another command)
-lark doc image K1TQbpmDuokIq3xq1WVl9J7ygkc --doc ABC123xyz > image.png
+lark doc image ExampleToken000000000000010 --doc ABC123xyz > image.png
 ```
 
 **Workflow:** Use `doc blocks` to find image blocks (block_type 27), extract the image token from the block data, then download with this command.
@@ -536,8 +536,8 @@ Output:
 ```json
 {
   "document_id": "ABC123xyz",
-  "block_id": "doxlgY4Rd74ecAbYgxhjuFGWRoY",
-  "file_token": "N0wWb6M5sodNqVx9EyRlrk3Ug5d"
+  "block_id": "ExampleToken000000000000016",
+  "file_token": "ExampleToken000000000000017"
 }
 ```
 

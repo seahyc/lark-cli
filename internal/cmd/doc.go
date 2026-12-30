@@ -215,7 +215,7 @@ then the node_token is ABC123xyz.
 This returns the obj_token (document ID) which can be used with 'doc get'.
 
 Examples:
-  lark doc wiki X8Tawq431ifOYSklP2tlamKsgNh`,
+  lark doc wiki ExampleToken000000000000003`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		nodeToken := args[0]
@@ -255,7 +255,7 @@ then the node_token is ABC123xyz.
 This first resolves the node to get the space_id, then fetches its children.
 
 Examples:
-  lark doc wiki-children RBCmwZEqhili9ZkKS5fl1Ov2gKc`,
+  lark doc wiki-children ExampleToken000000000000009`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		nodeToken := args[0]
@@ -683,8 +683,8 @@ By default, outputs the binary image data to stdout.
 Use -o/--output to save to a file instead.
 
 Examples:
-  lark doc image K1TQbpmDuokIq3xq1WVl9J7ygkc --doc ABC123xyz > image.png
-  lark doc image K1TQbpmDuokIq3xq1WVl9J7ygkc --doc ABC123xyz -o image.png`,
+  lark doc image ExampleToken000000000000010 --doc ABC123xyz > image.png
+  lark doc image ExampleToken000000000000010 --doc ABC123xyz -o image.png`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		imageToken := args[0]
@@ -833,8 +833,8 @@ Only files with type "file" can be downloaded (not docs, sheets, etc).
 You must specify an output filename with -o/--output.
 
 Examples:
-  lark doc download FG3obxWuaoftXIx0CvxlQAabcef -o report.pdf
-  lark doc download FG3obxWuaoftXIx0CvxlQAabcef -o ~/Downloads/report.pdf`,
+  lark doc download ExampleToken000000000000011 -o report.pdf
+  lark doc download ExampleToken000000000000011 -o ~/Downloads/report.pdf`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		fileToken := args[0]

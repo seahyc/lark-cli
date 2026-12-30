@@ -836,7 +836,7 @@ Output:
   "query": "project plan",
   "results": [
     {
-      "token": "doxcntan34DX4QoKJu7jJyabcef",
+      "token": "ExampleToken000000000000001",
       "type": "docx",
       "title": "Q4 Project Plan",
       "owner_id": "ou_xxxx"
@@ -856,26 +856,26 @@ Output:
 ./lark doc list
 
 # List items in specific folder
-./lark doc list fldbcRho46N6MQ3mJkOAuPabcef
+./lark doc list ExampleToken000000000000002
 ```
 
 Output:
 ```json
 {
-  "folder_token": "fldbcRho46N6MQ3mJkOAuPabcef",
+  "folder_token": "ExampleToken000000000000002",
   "items": [
     {
-      "token": "doxcntan34DX4QoKJu7jJyabcef",
+      "token": "ExampleToken000000000000001",
       "name": "My Document",
       "type": "docx",
-      "parent_token": "fldbcRho46N6MQ3mJkOAuPabcef",
-      "url": "https://larksuite.com/docx/doxcntan34DX4QoKJu7jJyabcef"
+      "parent_token": "ExampleToken000000000000002",
+      "url": "https://larksuite.com/docx/ExampleToken000000000000001"
     },
     {
       "token": "shtcnxxxxxxxxxxxxxxxxxxxxxx",
       "name": "My Sheet",
       "type": "sheet",
-      "parent_token": "fldbcRho46N6MQ3mJkOAuPabcef",
+      "parent_token": "ExampleToken000000000000002",
       "url": "https://larksuite.com/sheets/shtcnxxxxxxxxxxxxxxxxxxxxxx"
     }
   ],
@@ -894,14 +894,14 @@ For shortcuts, a `shortcut_info` field is included with `target_type` and `targe
 ```
 
 Resolve a wiki node token to get the underlying document information. The node_token is from the wiki URL. For example:
-- URL: `https://xxx.larksuite.com/wiki/X8Tawq431ifOYSklP2tlamKsgNh`
-- Node token: `X8Tawq431ifOYSklP2tlamKsgNh`
+- URL: `https://xxx.larksuite.com/wiki/ExampleToken000000000000003`
+- Node token: `ExampleToken000000000000003`
 
 Output:
 ```json
 {
-  "node_token": "X8Tawq431ifOYSklP2tlamKsgNh",
-  "obj_token": "DoccnzAaODNqyKC8g9hOWgSpprd",
+  "node_token": "ExampleToken000000000000003",
+  "obj_token": "ExampleToken000000000000004",
   "obj_type": "docx",
   "title": "Document Title",
   "space_id": "6946843325487912356",
@@ -939,11 +939,11 @@ Output:
   "query": "meeting notes",
   "results": [
     {
-      "node_id": "BAgPwq6lIi5Nykk0E5fcJeabcef",
-      "obj_token": "AcnMdexrlokOShxe40Fc0Oabcef",
+      "node_id": "ExampleToken000000000000005",
+      "obj_token": "ExampleToken000000000000006",
       "obj_type": "docx",
       "title": "Weekly Meeting Notes",
-      "url": "https://sample.larksuite.com/wiki/BAgPwq6lIi5Nykk0E5fcJeabcef",
+      "url": "https://sample.larksuite.com/wiki/ExampleToken000000000000005",
       "space_id": "7000000000000001004"
     }
   ],
@@ -1288,8 +1288,8 @@ Cell comments: `lark sheet comment add|list` (anchored comments via a signed-in 
 Read and write Lark Sheets (spreadsheets).
 
 The spreadsheet_token is from the URL:
-- URL: `https://xxx.larksuite.com/sheets/T4mHsrFyzhXrj0tVzRslUGx8gkA`
-- Token: `T4mHsrFyzhXrj0tVzRslUGx8gkA`
+- URL: `https://xxx.larksuite.com/sheets/ExampleToken000000000000007`
+- Token: `ExampleToken000000000000007`
 
 #### List Sheet Tabs
 
@@ -1300,7 +1300,7 @@ The spreadsheet_token is from the URL:
 Output:
 ```json
 {
-  "spreadsheet_token": "T4mHsrFyzhXrj0tVzRslUGx8gkA",
+  "spreadsheet_token": "ExampleToken000000000000007",
   "sheets": [
     {
       "sheet_id": "abc123",
@@ -1341,7 +1341,7 @@ Flags:
 Output:
 ```json
 {
-  "spreadsheet_token": "T4mHsrFyzhXrj0tVzRslUGx8gkA",
+  "spreadsheet_token": "ExampleToken000000000000007",
   "sheet_id": "abc123",
   "range": "abc123!A1:D3",
   "row_count": 3,
@@ -1384,7 +1384,7 @@ Flags:
 
 ```bash
 ./lark sheet create --title "My Spreadsheet"
-./lark sheet create --title "My Spreadsheet" --folder fldbcRho46N6MQ3mJkOAuPabcef
+./lark sheet create --title "My Spreadsheet" --folder ExampleToken000000000000002
 ```
 
 #### Add Sheet Tab
