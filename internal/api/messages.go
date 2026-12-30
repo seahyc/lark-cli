@@ -224,7 +224,7 @@ func (c *Client) uploadImage(image io.Reader, name, imageType, token string) (st
 		return "", fmt.Errorf("failed to finalize upload: %w", err)
 	}
 
-	url := baseURL + "/im/v1/images"
+	url := apiBase() + "/im/v1/images"
 	req, err := http.NewRequest("POST", url, &buf)
 	if err != nil {
 		return "", fmt.Errorf("failed to create request: %w", err)
@@ -333,7 +333,7 @@ func (c *Client) uploadFileWithToken(filePath, fileType, token string, durationM
 		return "", fmt.Errorf("failed to finalize upload: %w", err)
 	}
 
-	url := baseURL + "/im/v1/files"
+	url := apiBase() + "/im/v1/files"
 	req, err := http.NewRequest("POST", url, &buf)
 	if err != nil {
 		return "", fmt.Errorf("failed to create request: %w", err)

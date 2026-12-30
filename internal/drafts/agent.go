@@ -15,6 +15,28 @@ import (
 	"time"
 )
 
+// draftsOnly is Client.Only for a machine that is trusted with less: it writes
+// messages, changes its own and reads what became of them.
+const draftsOnly = "drafts"
+
+// onlyFor is everything a single-purpose credential may call. A call that is not
+// listed here is refused, so a new one is closed to them until someone adds it.
+var onlyFor = map[string][]string{
+	recipientsOnly: {"GET /agent/recipients", "POST /agent/recipients"},
+	draftsOnly: {
+		"POST /agent/drafts", "GET /agent/drafts", "POST /agent/images",
+		"POST /agent/drafts/{id}/replace", "POST /agent/drafts/{id}/withdraw", "POST /agent/drafts/{id}/hold",
+		"GET /agent/events", "POST /agent/events/{seq}/taken",
+	},
+}
+
+func (c Client) may(pattern string) bool {
+	if c.Only == "" {
+		return !slices.Contains(onlyFor[recipientsOnly], pattern)
+	}
+	return slices.Contains(onlyFor[c.Only], pattern)
+}
+
 // AgentHandler is the door for programs that write drafts. A credential covers
 // one machine's sessions. There is deliberately no call here that approves,
 // edits as the owner, or sends.
@@ -27,7 +49,7 @@ func (s *Store) AgentHandler() http.Handler {
 				answer(w, nil, problem(401, "This machine's credential is not accepted."))
 				return
 			}
-			if (c.Only != "" || strings.HasSuffix(pattern, " /agent/recipients")) && !strings.HasSuffix(pattern, " /agent/"+c.Only) {
+			if !c.may(pattern) {
 				answer(w, nil, problem(403, "This credential is not for that."))
 				return
 			}
@@ -70,7 +92,8 @@ func (s *Store) AgentHandler() http.Handler {
 		return s.brief(s.Question(q))
 	})
 	// An answer the owner typed to a session. The machine reads the message in its
-	// own tool; any session there may record it, also for another session's question.
+	// own tool; any session there may record it, also for another session's question,
+	// but not for a question from another machine.
 	handle("POST /agent/questions/{id}/answer", func(c Client, r *http.Request) (any, error) {
 		var q struct {
 			Choice int    `json:"choice"`
@@ -85,6 +108,9 @@ func (s *Store) AgentHandler() http.Handler {
 		}
 		if !strings.HasPrefix(q.Said.URL, "https://") {
 			q.Said.URL = ""
+		}
+		if !s.asked(r.PathValue("id"), c.Prefix) {
+			return nil, problem(403, "Another machine asked that, or nobody did. The owner answers it on the page, or in a session there.")
 		}
 		return s.brief(s.Record(r.PathValue("id"), q.Choice, q.Words, q.Said))
 	})

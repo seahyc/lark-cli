@@ -24,9 +24,13 @@ type Claim struct {
 	Text   string `json:"text"` // exactly what goes out, mentions as @{ou_…}
 }
 
-func (s *Store) isBot(prefix string) bool {
-	return slices.ContainsFunc(s.cfg.Clients, func(c Client) bool { return c.Bot && c.Prefix == prefix })
+func (s *Store) fetches(prefix string) bool {
+	return slices.ContainsFunc(s.cfg.Clients, func(c Client) bool { return c.fetches() && c.Prefix == prefix })
 }
+
+// fetches says that this client reads its outcomes with GET /agent/events, also
+// when the others are woken through the queue: the queue may not know it.
+func (c Client) fetches() bool { return c.Bot || c.Only == draftsOnly }
 
 // Claims are those that wait for an answer now, and a channel that closes when anything changes.
 func (s *Store) Claims(prefix string) ([]Claim, <-chan struct{}) {

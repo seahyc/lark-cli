@@ -59,6 +59,13 @@ command (`msg send`, `dm`, `api`). It reads one JSON object on stdin:
 
 Any other failure, or a hook slower than 15 seconds, only prints a warning. Messages sent as the user run no hook.
 
+#### A machine without Lark credentials (optional)
+
+`api.base_url` (or `LARK_API_BASE_URL`) sends every Lark API call to a forwarder you run instead of
+`https://open.larksuite.com/open-apis`. The forwarder adds the token and decides which calls to pass on. While it is
+set, this machine needs no sign-in, reads no stored token and sends none. Only the signed-in user's identity works;
+commands that act as the bot say so and stop.
+
 #### Message drafts (optional)
 
 `lark draft` leaves a message for its owner to approve on a web page instead of sending it. `lark draft serve` runs
@@ -94,6 +101,13 @@ the page's own, or a parent of it. There is no way to add one from the page. `ow
 with the bot; no other direct chat is accepted. Put a TLS proxy that keeps the `Host` header in front of `web`, and
 never expose `agent`. `owner_id` and `owner_name` are needed for drafts to one person: their private group is called
 "<person> & <owner_name>". A client's sessions must have ids that start with its `prefix`, and it sees only those.
+
+A client with `"only": "drafts"` is for a machine you trust with less. It writes messages, changes or withdraws its own
+and reads what became of them. Every other call is refused: questions, answers, the vault, errands, claims and other
+machines' items. It reads its outcomes with `GET /agent/events`, never through `wakes`.
+
+A session may record an answer you typed there (`lark draft answer`) only for a question its own machine asked. The page
+shows it as reported by that machine, not as your tap.
 
 A client with `"only": "recipients"` is a checker: it may only ask where the waiting messages go (`GET
 /agent/recipients`) and say whom the owner has never written to and whom that looks like (`POST /agent/recipients`).

@@ -104,6 +104,7 @@ func Init() error {
 	viper.SetEnvPrefix("LARK")
 	viper.BindEnv("app_id", "LARK_APP_ID")
 	viper.BindEnv("app_secret", "LARK_APP_SECRET")
+	viper.BindEnv("api.base_url", "LARK_API_BASE_URL")
 
 	// Read config file (if exists)
 	if err := viper.ReadInConfig(); err != nil {
@@ -149,6 +150,12 @@ func GetBotSendHook() string {
 // origin_command, said_command, courier_command or owner_file.
 func GetDrafts(key string) string {
 	return strings.TrimSpace(viper.GetString("drafts." + key))
+}
+
+// GetAPIBaseURL returns the forwarder that stands in for Lark's API and adds the
+// token itself (api.base_url), "" for Lark.
+func GetAPIBaseURL() string {
+	return strings.TrimRight(strings.TrimSpace(viper.GetString("api.base_url")), "/")
 }
 
 // GetTimezone returns the default timezone

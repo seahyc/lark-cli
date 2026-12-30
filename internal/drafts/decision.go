@@ -238,6 +238,14 @@ func (s *Store) Record(id string, choice int, words string, said Spoken) (*Draft
 	return s.settle(id, 0, choice, plain(words), &said)
 }
 
+// asked says whether a session with this prefix asked the question.
+func (s *Store) asked(id, prefix string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.data.Drafts[id]
+	return d != nil && d.Question != nil && slices.ContainsFunc(d.Origins, func(o Origin) bool { return strings.HasPrefix(o.ID, prefix) })
+}
+
 func (s *Store) settle(id string, rev, choice int, w Words, said *Spoken) (*Draft, error) {
 	words, full := strings.TrimSpace(w.Own), strings.TrimSpace(w.Full)
 	if utf8.RuneCountInString(words) > maxText {
