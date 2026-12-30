@@ -2,7 +2,7 @@
   color-scheme: light dark;
   --ink: #1b1b1e; --soft: #66666f; --faint: #8b8b95; --line: #e4e4e8; --edge: #d3d3d9;
   --paper: #fff; --side: #f7f7f8; --pick: #eaeaed; --said: #f1f1f4; --hover: #f1f1f3;
-  --primary: #1b1b1e; --on-primary: #fff; --link: #1f5fbf; --wait: #a8500b; --work: #1f5fbf; --good: #1f7a47; --bad: #b3261e; --mark: #fbe7a6;
+  --primary: #1b1b1e; --on-primary: #fff; --link: #1f5fbf; --wait: #a8500b; --work: #1f5fbf; --good: #1f7a47; --bad: #b3261e; --mark: #fbe7a6; --mark-lit: #f5c94c;
   --lift: 0 1px 2px #0000000a, 0 6px 24px #0000000d;
   font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
   color: var(--ink); background: var(--paper); -webkit-text-size-adjust: 100%; -webkit-font-smoothing: antialiased;
@@ -11,7 +11,7 @@
   :root {
     --ink: #ececef; --soft: #a3a3ad; --faint: #7f7f8a; --line: #2a2a2f; --edge: #3a3a41;
     --paper: #161618; --side: #101012; --pick: #26262b; --said: #232327; --hover: #232327;
-    --primary: #f1f1f3; --on-primary: #161618; --link: #8db8f7; --wait: #eda04a; --work: #8db8f7; --good: #6cc792; --bad: #ff9d93; --mark: #574716;
+    --primary: #f1f1f3; --on-primary: #161618; --link: #8db8f7; --wait: #eda04a; --work: #8db8f7; --good: #6cc792; --bad: #ff9d93; --mark: #574716; --mark-lit: #8a6d12;
     --lift: 0 1px 2px #0004, 0 8px 28px #0005;
   }
 }
@@ -237,22 +237,43 @@ textarea:focus-visible { outline: none; }
 .box textarea { border: 1px solid var(--edge); border-radius: 12px; background: var(--paper); transition: border-color .12s; }
 .box textarea:focus { border-color: var(--faint); }
 textarea::placeholder { color: var(--faint); opacity: 1; }
-.pins { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 8px; max-height: 26vh; overflow-y: auto; }
-.pins li { display: flex; align-items: center; border-left: 2px solid var(--edge); }
-.pins button:first-child { flex: 1; min-width: 0; padding: 0 10px; text-align: left; font-size: 14px; }
+.pins { list-style: none; margin: 0; padding: 0; }
+.pins li { display: flex; flex-wrap: wrap; align-items: center; border-left: 2px solid var(--edge); }
+.pins .body { flex: 1; min-width: 0; padding: 0 10px; text-align: left; font-size: 14px; }
 .box .keep { display: block; margin: 2px 2px 0 auto; padding: 4px; font-size: 14px; }
 .box .keep[hidden] { display: none; }
 .item .mine { color: var(--soft); font-style: italic; }
 .box .left { margin: 4px 0; white-space: pre-wrap; }
 .pins em { display: block; color: var(--soft); font-style: normal; font-size: 13px; line-height: 1.4; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .note mark { color: var(--ink); }
-.pins span { overflow-wrap: anywhere; }
-.pins li { flex-wrap: wrap; }
+.pins span { display: block; overflow-wrap: anywhere; }
 .pinned-links { flex-basis: 100%; min-width: 0; padding: 0 10px 6px; font-size: 13px; overflow-wrap: anywhere; }
 .drop { flex: none; width: 38px; min-height: 32px; color: var(--soft); font-size: 18px; }
 @media (hover: hover) and (pointer: fine) { .pins li:not(:hover):not(:focus-within) .drop { opacity: 0; } }
+.box .pinned { display: inline-flex; min-height: 34px; margin: 0 0 4px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 9px; font-size: 14px; }
+.note.every h2 { margin: 0 18px 10px; font-size: 15px; }
+.note.every .pins { display: grid; gap: 12px; max-height: 60dvh; overflow-y: auto; margin: 0 8px 4px 18px; }
+/* Beside the message. The column moves left only as far as the cards need, and by the
+   screen's width alone, so a new comment moves nothing. */
+@media (min-width: 1280px) {
+  #main { container-type: inline-size; --rail: clamp(212px, 100vw - 1140px, 300px); }
+  .reason, #message, .dock { position: relative; left: calc(-1 * max(0px, min((100cqw - 784px) / 2, var(--rail) - 22px - (100cqw - 784px) / 2))); }
+  #log { position: relative; }
+  #message.question { max-width: 784px; padding-inline: 32px; }
+  .pins.beside { position: absolute; top: 0; width: calc(var(--rail) - 24px); left: calc((100% - 784px) / 2 + 768px - max(0px, min((100cqw - 784px) / 2, var(--rail) - 22px - (100cqw - 784px) / 2))); }
+  .pins.beside li { position: absolute; left: 0; width: 100%; align-content: flex-start; padding: 4px 0; border-radius: 0 8px 8px 0; }
+  .pins.beside .body { flex-basis: 100%; padding-right: 30px; }
+  .pins.beside span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
+  .pins.beside li.on span { -webkit-line-clamp: unset; }
+  .pins.beside li.lit { border-left-color: var(--ink); background: var(--said); }
+  .pins.beside .edit { margin-left: 10px; min-height: 28px; }
+  .pins.beside li:not(.on) .edit { display: none; }
+  .pins.beside .drop { position: absolute; top: 0; right: 0; width: 30px; min-height: 28px; }
+  .picture.lit { outline: 2px solid var(--ink); outline-offset: -2px; }
+}
 #cite { position: fixed; z-index: 4; min-height: 34px; padding: 0 13px; font-size: 14px; box-shadow: var(--lift); }
 ::highlight(noted) { background-color: var(--mark); }
+::highlight(lit) { background-color: var(--mark-lit); }
 .note { width: min(440px, calc(100vw - 24px)); padding: 16px 0 0; }
 .note blockquote { margin: 0 18px; padding-left: 11px; border-left: 2px solid var(--edge); color: var(--soft); font-size: 14px; max-height: 20vh; overflow: auto; overflow-wrap: anywhere; }
 .note textarea { min-height: 84px; padding: 12px 18px; }
