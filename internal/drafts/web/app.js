@@ -181,6 +181,7 @@ function segment(s) {
   if (s.image) {
     const picture = make("img", { src: "/api/images/" + s.image, alt: s.name });
     const node = make("button", { type: "button", className: "picture" }, picture, make("small", { textContent: `${s.name} · Enlarge` }));
+    node.dataset.image = s.image;
     node.onclick = () => enlarge(picture, s);
     picture.onerror = () => node.replaceWith(make("span", { className: "warn", textContent: `${s.name} could not be shown.${find(chosen)?.decided ? "" : " Reload the page before you approve this."}` }));
     return node;
@@ -318,18 +319,141 @@ function comment(d, about, done) {
   area.focus();
 }
 
-// The comments so far, above the box they are sent with.
-function pinned(d) {
-  if (!of(d).length) return "";
-  return make("ul", { className: "pins" }, ...of(d).map((n) => {
-    const open = make("button", { type: "button", title: "Change this comment" }, n.quote || n.image ? make("em", {}, earlier(d, n) ? "Earlier version: " : "", n.quote ? `“${n.quote}”` : n.name) : "", make("span", { textContent: n.comment }));
-    const drop = make("button", { type: "button", className: "drop", textContent: "×", ariaLabel: "Remove this comment" });
-    open.onclick = () => comment(d, n);
-    drop.onclick = () => { pin(d.id, of(d).filter((o) => o.id !== n.id)); render(true); };
-    const links = inline(n.comment).filter((p) => typeof p !== "string");
-    return make("li", {}, open, drop, links.length ? make("p", { className: "pinned-links" }, ...links) : "");
-  }));
+// Comments stand in the right margin, level with their passage, where the screen is
+// wide enough, and behind one row that counts them where it is not. Neither takes any
+// height from the message.
+const roomy = matchMedia("(min-width: 1280px)");
+let marks = []; // where each comment on the page belongs: {id, range} or {id, node}
+let noteOn = ""; // the comment he picked
+
+// One comment in a list. The margin picks it and offers "Edit"; the sheet opens it.
+function card(d, n, open, removed) {
+  const body = make("button", { type: "button", className: "body" }, n.quote || n.image ? make("em", {}, earlier(d, n) ? "Earlier version: " : "", n.quote ? `“${n.quote}”` : n.name) : "", make("span", { textContent: n.comment }));
+  const drop = make("button", { type: "button", className: "drop", textContent: "×", ariaLabel: "Remove this comment" });
+  const links = inline(n.comment).filter((p) => typeof p !== "string");
+  const li = make("li", {}, body, drop, links.length ? make("p", { className: "pinned-links" }, ...links) : "");
+  drop.onclick = () => { pin(d.id, of(d).filter((o) => o.id !== n.id)); render(true); removed?.(li); };
+  body.onclick = () => open(n);
+  li.dataset.note = n.id;
+  return li;
 }
+
+// The row above the box on a narrow screen. It opens the list.
+function pinned(d) {
+  if (!of(d).length || roomy.matches) return "";
+  const gone = of(d).filter((n) => (n.quote || n.image) && earlier(d, n)).length;
+  return action(count(of(d).length) + (gone ? ` · ${gone} on the earlier version` : ""), () => listing(d), "quiet pinned");
+}
+
+// In the order their passages stand on the page; one with no passage comes first.
+function inOrder(d, ids) {
+  const at = (n) => marks.find((m) => m.id === n.id), all = of(d).filter((n) => !ids || ids.includes(n.id));
+  const start = (m) => m?.range || (m && (() => { const r = document.createRange(); r.selectNode(m.node); return r; })());
+  return all.sort((a, b) => { const x = start(at(a)), y = start(at(b)); return x && y ? x.compareBoundaryPoints(Range.START_TO_START, y) : !!x - !!y; });
+}
+
+// The comments over the page: all of them, or the ones on what he tapped.
+function listing(d, ids) {
+  const close = make("button", { type: "button", className: "quiet", textContent: "Close", autofocus: true }), title = make("h2");
+  const list = make("ul", { className: "pins" });
+  const box = make("dialog", { className: "note every" }, title, list, make("div", { className: "does" }, ids && of(d).length > ids.length ? action(`All ${count(of(d).length)}`, () => { box.close(); listing(d); }, "text") : "", close));
+  const open = (n) => { box.close(); comment(d, n); };
+  const name = () => { title.textContent = count(list.children.length); };
+  list.append(...inOrder(d, ids).map((n) => card(d, n, open, (li) => { li.remove(); name(); if (!list.children.length) box.close(); })));
+  for (const body of list.querySelectorAll(".body")) body.title = "Change this comment";
+  name();
+  dialog(box, close);
+}
+
+// The margin beside the message.
+function margin(d) {
+  const log = $("log"), message = $("message");
+  if (!roomy.matches || !message || !of(d).length) return;
+  const list = make("ul", { className: "pins beside", ariaLabel: "Comments" });
+  list.append(...inOrder(d).map((n) => {
+    const li = card(d, n, () => { pick(n.id); reveal(n.id); });
+    li.querySelector(".drop").before(action("Edit", () => comment(d, n), "text edit"));
+    return li;
+  }));
+  log.append(list);
+  pick(of(d).some((n) => n.id === noteOn) ? noteOn : "");
+  // A picture that arrives, or a narrower window, moves the passages.
+  const moved = new ResizeObserver(() => (list.isConnected ? level() : moved.disconnect()));
+  for (const part of [...message.children, ...list.children]) moved.observe(part);
+}
+
+// Each card level with its passage, pushed down where two would overlap. The picked
+// one stands level with its own, and those before it make room above.
+function level() {
+  const list = document.querySelector(".pins.beside"), message = $("message");
+  if (!list) return;
+  const from = list.getBoundingClientRect().top, GAP = 8;
+  const cards = [...list.children].map((li) => {
+    const m = marks.find((m) => m.id === li.dataset.note), r = m?.range ? m.range.getClientRects()[0] : m?.node.getBoundingClientRect();
+    return { li, at: r ? Math.max(0, r.top - from) : 0, height: li.offsetHeight };
+  });
+  let end = 0;
+  for (const c of cards) { c.top = Math.max(c.at, end); end = c.top + c.height + GAP; }
+  const on = cards.findIndex((c) => c.li.dataset.note === noteOn);
+  if (on >= 0) {
+    cards[on].top = cards[on].at;
+    for (let i = on + 1; i < cards.length; i++) cards[i].top = Math.max(cards[i].at, cards[i - 1].top + cards[i - 1].height + GAP);
+    for (let i = on - 1; i >= 0; i--) cards[i].top = Math.min(cards[i].at, cards[i + 1].top - GAP - cards[i].height);
+  }
+  for (const c of cards) c.li.style.top = c.top + "px";
+  // The page scrolls as far as the lowest card, whichever is picked.
+  const low = Math.max(end, ...cards.map((c) => c.top + c.height + GAP));
+  message.style.minHeight = low + 12 + "px"; // clear of the fade at the bottom
+}
+
+// A comment and its passage, marked together: the picked one, or the one pointed at.
+function pair(ids) {
+  const on = ids?.length ? ids : noteOn ? [noteOn] : [];
+  for (const li of document.querySelectorAll(".pins.beside li")) li.classList.toggle("lit", on.includes(li.dataset.note));
+  for (const m of marks) m.node?.classList.toggle("lit", on.includes(m.id));
+  if (!globalThis.Highlight) return;
+  const lit = new Highlight(...marks.filter((m) => m.range && on.includes(m.id)).map((m) => m.range));
+  lit.priority = 1;
+  CSS.highlights.set("lit", lit);
+}
+function pick(id) {
+  noteOn = id;
+  for (const li of document.querySelectorAll(".pins.beside li")) li.classList.toggle("on", li.dataset.note === id);
+  pair();
+  level();
+}
+function reveal(id) {
+  const m = marks.find((m) => m.id === id), list = document.querySelector(".pins.beside");
+  (m?.node || m?.range.startContainer.parentElement)?.scrollIntoView({ block: "nearest" });
+  list?.querySelector(`[data-note="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" });
+}
+// The comments on what is under the pointer, the shortest passage first.
+function under(e) {
+  if (!e.target.closest?.("#message")) return [];
+  const over = (r) => e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+  return marks.filter((m) => (m.node ? m.node.contains(e.target) : [...m.range.getClientRects()].some(over)))
+    .sort((a, b) => (a.range?.toString().length || 0) - (b.range?.toString().length || 0)).map((m) => m.id);
+}
+const pointed = (e) => { const li = e.target.closest?.(".pins.beside li"); return li ? [li.dataset.note] : under(e); };
+let lit = "";
+const follow_pointer = (ids) => { if (String(ids) !== lit) { lit = String(ids); pair(ids); } };
+$("main").addEventListener("mousemove", (e) => { if (marks.length) follow_pointer(pointed(e)); });
+$("main").addEventListener("mouseleave", () => follow_pointer([]));
+$("main").addEventListener("focusin", (e) => follow_pointer(pointed(e)));
+$("main").addEventListener("focusout", () => follow_pointer([]));
+// A tap on a marked passage shows its comment.
+$("main").addEventListener("click", (e) => {
+  const d = find(chosen);
+  if (!d || !marks.length || e.target.closest("a, button, input, label, video, dialog, .pins") || !getSelection().isCollapsed) return;
+  const ids = under(e);
+  if (!roomy.matches) { if (ids.length) listing(d, ids); return; }
+  // Pressed again on the same words, the next comment there.
+  const next = ids.length ? ids[(ids.indexOf(noteOn) + 1) % ids.length] : "";
+  if (next === noteOn) return;
+  pick(next);
+  if (next) document.querySelector(`.pins.beside [data-note="${CSS.escape(next)}"]`)?.scrollIntoView({ block: "nearest" });
+});
+roomy.onchange = () => { if (!$("app").hidden) render(true); };
 
 // The passage with a little of the text around it. A comment saved before the page
 // kept that text shows the passage alone.
@@ -396,22 +520,25 @@ cite.onclick = () => { const now = selected(); if (now) { const about = passage(
 
 // What has a comment stays marked in the text.
 function highlight(d) {
-  if (!globalThis.Highlight) return;
-  CSS.highlights.delete("noted");
-  const notes = of(d).filter((n) => n.quote);
-  if (!notes.length) return;
-  const { text, at } = reading($("message")), tight = (t = "") => t.replace(/\s+/g, "");
+  const message = $("message");
+  marks = [];
+  lit = "";
+  globalThis.CSS?.highlights?.delete("noted");
+  globalThis.CSS?.highlights?.delete("lit");
+  if (!message || !of(d).length) return;
+  for (const n of of(d)) if (n.image) { const node = message.querySelector(`[data-image="${CSS.escape(n.image)}"]`); if (node) marks.push({ id: n.id, node }); }
+  const { text, at } = reading(message), tight = (t = "") => t.replace(/\s+/g, "");
   const seen = at.filter((p, i) => text[i].trim()), all = tight(text);
-  const marks = notes.map((n) => { // the text around it tells two equal passages apart
-    const q = tight(n.quote), before = tight(n.before), i = all.indexOf(before + q + tight(n.after));
-    return [i < 0 ? all.indexOf(q) : i + before.length, q.length];
-  }).filter(([i, n]) => i >= 0 && n).map(([i, n]) => {
-    const r = document.createRange();
-    r.setStart(...seen[i]);
-    r.setEnd(seen[i + n - 1][0], seen[i + n - 1][1] + 1);
-    return r;
-  });
-  CSS.highlights.set("noted", new Highlight(...marks));
+  for (const n of of(d).filter((n) => n.quote)) { // the text around it tells two equal passages apart
+    const q = tight(n.quote), before = tight(n.before), found = all.indexOf(before + q + tight(n.after));
+    const i = found < 0 ? all.indexOf(q) : found + before.length;
+    if (i < 0 || !q.length) continue;
+    const range = document.createRange();
+    range.setStart(...seen[i]);
+    range.setEnd(seen[i + q.length - 1][0], seen[i + q.length - 1][1] + 1);
+    marks.push({ id: n.id, range });
+  }
+  if (globalThis.Highlight) CSS.highlights.set("noted", new Highlight(...marks.filter((m) => m.range).map((m) => m.range)));
 }
 
 function frame(a, picture) {
@@ -1218,13 +1345,14 @@ function render(force) {
   if (read.of !== d.id + d.rev) read = { of: d.id + d.rev, at: Date.now() };
   const node = d.vault ? vault(d) : d.question ? decision(d) : message(d), log = make("div", { id: "log" }, node);
   $("main").replaceChildren(...[header(d), reason(d), log, dock(d)].filter(Boolean));
+  highlight(d);
+  margin(d);
   // A long one opens with all of our message in view, or its start, and what it answers above it.
   const ours = node.querySelector(".bubble"), tags = node.querySelector(".tags") || ours, top = ours && tags.offsetTop - log.offsetTop;
   const start = ours ? Math.min(top - 60, ours.offsetTop - log.offsetTop + ours.offsetHeight + 70 - log.clientHeight) : 0;
   log.scrollTop = at === false || at === undefined ? (d.question || d.vault ? 0 : start) : at;
   if (placed !== d.id || idle) ready();
   placed = d.id;
-  highlight(d);
   if (!d.decided && !d.vault && looked !== d.id) { looked = d.id; call("/api/look", { id: d.id, rev: d.rev }).catch(() => {}); }
 }
 
