@@ -1356,7 +1356,9 @@ function sidebar() {
   if (!seek.isConnected) {
     const help = make("button", { type: "button", className: "quiet help" }, "Keyboard shortcuts", cap(chord("help")));
     help.onclick = shortcuts;
-    $("side").replaceChildren(seek, chips, lists, help);
+    const keys = make("button", { type: "button", className: "quiet keyring", textContent: "Passkeys" });
+    keys.onclick = () => passkeys().catch((error) => say(error.message));
+    $("side").replaceChildren(seek, chips, lists, help, keys);
   }
   const apps = new Set(OPEN.flatMap((k) => items.get(k)).map(kind));
   if (vaulted) apps.add("Approvals");
@@ -1487,6 +1489,61 @@ function header(d) {
   const where = (d.parent && d.said?.[0]?.link) || d.chat, name = make("h1", {}, where ? make("a", { href: where, target: "_blank", rel: "noreferrer", title: `Open in ${d.app}` }, d.to.name, outside()) : make("span", {}, ...inline(d.to.name, !!d.question)));
   return make("header", { className: "top" }, everything(), face(d), make("div", { className: "name" }, name, recipients(d), firstTime(d), ...landing(d)),
     make("div", { className: "pager" }, make("span", { className: "place", textContent: stay?.id === d.id && d.group !== "needs" ? `${listed("pending").length} pending` : `${among.indexOf(d) + 1} of ${among.length}` }), go(`Previous (${chord("previous")})`, "M11 4 6 9l5 5", -1), go(`Next (${chord("next")})`, "m7 4 5 5-5 5", 1)));
+}
+
+// The passkeys that can sign in and approve. Adding or removing one is signed by
+// one that works now; being signed in is not enough.
+async function passkeys(done = "") {
+  const { passkeys: keys } = await call("/api/passkeys");
+  const note = make("p", { className: "said", textContent: done, role: "status" });
+  const close = make("button", { type: "button", className: "quiet", textContent: "Close" });
+  const box = make("dialog", { className: "passkeys" });
+  const button = (textContent, className, work) => {
+    const b = make("button", { type: "button", className, textContent });
+    b.onclick = async () => {
+      b.disabled = true;
+      note.textContent = "";
+      try { await work(b); } catch (error) {
+        note.textContent = error.name === "NotAllowedError" ? "The passkey was not confirmed. Nothing changed."
+          : error.name === "InvalidStateError" ? "That password manager already has a passkey for this page. Choose another one." : error.message;
+      }
+      b.disabled = false;
+    };
+    return b;
+  };
+  const sign = async (asking, done) => {
+    await call("/api/passkeys/confirm", { ticket: asking.ticket, credential: await passkey(asking.options) });
+    box.close();
+    await passkeys(done);
+  };
+  // Asking the passkey needs a tap of its own, so each change has two steps.
+  const then = (at, text, asking, done) => {
+    const step = button(text, "primary", () => sign(asking, done));
+    at.replaceWith(step);
+    step.focus();
+  };
+  const rows = keys.map((k) => {
+    const row = make("li", {}, make("span", {}, make("strong", { textContent: k.name }), make("small", { textContent: k.added ? "Added " + clock(k.added) : "" })));
+    if (keys.length > 1) row.append(button("Remove", "quiet", async (b) => {
+      const asking = await call("/api/passkeys/remove", { id: k.id });
+      note.textContent = `Removing ${k.name}. Other devices will be signed out.`;
+      then(b, "Confirm removal", asking, `${k.name} was removed.`);
+    }));
+    return row;
+  });
+  const name = make("input", { type: "text", maxLength: 40, placeholder: "Bitwarden", ariaLabel: "Name of the new passkey", autocomplete: "off" });
+  const add = button("Add passkey", "primary", async (b) => {
+    const called = name.value.trim() || name.placeholder;
+    const { ticket, options } = await call("/api/passkeys/add", { name: called });
+    const made = await navigator.credentials.create({ publicKey: { ...options, challenge: bytes(options.challenge), user: { ...options.user, id: bytes(options.user.id) }, excludeCredentials: options.excludeCredentials.map((c) => ({ ...c, id: bytes(c.id) })) } });
+    const asking = await call("/api/passkeys/made", { ticket, id: made.id, client_data: text64(made.response.clientDataJSON), auth_data: text64(made.response.getAuthenticatorData()), public_key: text64(made.response.getPublicKey()) });
+    note.textContent = "Now confirm it with a passkey that already works.";
+    name.disabled = true;
+    then(b, "Confirm with current passkey", asking, `${called} was added.`);
+  });
+  box.append(make("h2", { textContent: "Passkeys" }), make("p", { className: "hint", textContent: "Each one can sign in and approve." }),
+    make("ul", {}, ...rows), make("h3", { textContent: "Add a passkey" }), name, note, make("div", { className: "row" }, close, add));
+  dialog(box, close);
 }
 
 function shortcuts() {

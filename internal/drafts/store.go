@@ -204,6 +204,7 @@ type file struct {
 	Vault    map[string][]VaultRequest `json:"vault,omitempty"`  // by client prefix
 	Groups   map[string]string         `json:"groups,omitempty"` // person to the private group made for them
 	Moved    *Moved                    `json:"moved,omitempty"`  // see move.go
+	Keys     []KeyChange               `json:"keys,omitempty"`   // see keys.go
 }
 
 // Problem is an error whose text is meant for whoever asked.
@@ -267,6 +268,7 @@ type Messenger interface {
 type Store struct {
 	path  string
 	at    atomic.Pointer[Owner] // the page's address and passkeys now; see move.go
+	from  atomic.Pointer[Owner] // the same before the passkeys added and removed
 	cfg   *Config
 	lark  Messenger
 	now   func() time.Time

@@ -13,8 +13,9 @@ import (
 )
 
 // Key is the public half of one of the owner's passkeys (ES256, the algorithm
-// every phone and password manager offers). Nothing here can add a key: they
-// come from the configuration file, which only the administrator writes.
+// every phone and password manager offers). The first come from the
+// configuration file, which only the administrator writes; others only with the
+// signature of one that already works (keys.go, move.go).
 type Key struct {
 	ID string `json:"id"` // base64url, no padding
 	X  string `json:"x"`

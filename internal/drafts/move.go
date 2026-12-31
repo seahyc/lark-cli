@@ -56,7 +56,17 @@ func (m *Moved) next(o *Owner) (*Owner, error) {
 	return &Owner{said.Move, said.RPID, []Key{said.Key}}, nil
 }
 
-// settleAddress works out which address is the page's now.
+// base is the owner before the passkeys they added or removed: from the
+// settings, or from the move.
+func (s *Store) base() *Owner {
+	if b := s.from.Load(); b != nil {
+		return b
+	}
+	return &Owner{s.cfg.Origin, s.cfg.RPID, s.cfg.Keys}
+}
+
+// settleAddress works out which address is the page's now, and whose passkeys it
+// takes. The caller holds s.mu or is alone.
 func (s *Store) settleAddress() {
 	at := &Owner{s.cfg.Origin, s.cfg.RPID, s.cfg.Keys}
 	if m := s.cfg.Move; m != nil && s.data.Moved != nil {
@@ -67,7 +77,13 @@ func (s *Store) settleAddress() {
 			log.Printf("error: the recorded move does not hold, so the page stays at %s (%v)", at.Origin, err)
 		}
 	}
-	s.at.Store(at)
+	s.from.Store(at)
+	now, err := at.with(s.data.Keys)
+	if err != nil {
+		log.Printf("error: the recorded passkey changes do not hold, so only the passkeys of the settings count (%v)", err)
+		now = at
+	}
+	s.at.Store(now)
 }
 
 // here is where the page is now and whose passkeys it takes.

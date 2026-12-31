@@ -43,7 +43,8 @@ type approvalTicket struct {
 type Page struct {
 	store     *Store
 	cfg       *Config
-	move      *moving // under mu
+	move      *moving     // under mu
+	adding    *pendingKey // under mu
 	boot      string
 	version   string // of the page's files; a tab that has older ones may show a message incompletely
 	mu        sync.Mutex
@@ -188,6 +189,7 @@ func (p *Page) Handler() http.Handler {
 	if p.cfg.Move != nil {
 		p.routeMove(mux)
 	}
+	p.routeKeys(mux)
 	mux.HandleFunc("POST /api/approve/begin", p.beginApproval)
 	handle(p, mux, "POST /api/approve/finish", p.finishApproval)
 

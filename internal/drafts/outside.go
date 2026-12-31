@@ -155,7 +155,8 @@ type Delivery struct {
 	Images  []Image   `json:"images,omitempty"`
 	Proof   Proof     `json:"proof"`
 	SendAt  time.Time `json:"send_at"`
-	Moved   *Moved    `json:"moved,omitempty"` // when the passkey that signed Proof came with a move
+	Moved   *Moved      `json:"moved,omitempty"` // when the passkey that signed Proof came with a move
+	Keys    []KeyChange `json:"keys,omitempty"`  // the passkeys added and removed since
 }
 
 type Watched struct {
@@ -167,7 +168,8 @@ type Watched struct {
 // Errand is what a machine's courier should do now.
 type Errand struct {
 	Read []Watched  `json:"read"`
-	Send []Delivery `json:"send"`
+	Send []Delivery  `json:"send"`
+	Keys []KeyChange `json:"keys,omitempty"` // so a courier hears of a removed passkey at once
 }
 
 // Errands also notes that the courier is there.
@@ -178,14 +180,14 @@ func (s *Store) Errands(prefix string) (e Errand, moved <-chan struct{}) {
 		s.touch() // the page says it is offline
 	}
 	s.couriers[prefix] = s.now()
-	e = Errand{Read: []Watched{}, Send: []Delivery{}}
+	e = Errand{Read: []Watched{}, Send: []Delivery{}, Keys: s.data.Keys}
 	for _, d := range s.in(Waiting, Held, Changes, Scheduled) {
 		if d.Payload.Outside == nil || !strings.HasPrefix(d.Origins[0].ID, prefix) {
 			continue
 		}
 		e.Read = append(e.Read, Watched{d.ID, d.Payload.ParentID, *d.Payload.Outside})
 		if d.State == Scheduled && d.Proof != nil && !s.now().Before(d.SendAt) {
-			e.Send = append(e.Send, Delivery{d.ID, d.Rev, d.Payload, d.Images, *d.Proof, d.SendAt, s.data.Moved})
+			e.Send = append(e.Send, Delivery{d.ID, d.Rev, d.Payload, d.Images, *d.Proof, d.SendAt, s.data.Moved, s.data.Keys})
 		}
 	}
 	return e, s.moved
@@ -320,9 +322,11 @@ func (d *Delivery) Verify(o *Owner, now time.Time) error {
 		SendAt  string `json:"send_at"`
 	}
 	digest := sha256.Sum256([]byte(d.Proof.Statement))
-	err := verifyAssertion(d.Proof.Assertion, o.Keys, o.RPID, o.Origin, digest[:])
+	mine := o.keyed(d.Keys)
+	err := verifyAssertion(d.Proof.Assertion, mine.Keys, mine.RPID, mine.Origin, digest[:])
 	if err != nil && d.Moved != nil {
 		if next, moved := d.Moved.next(o); moved == nil {
+			next = next.keyed(d.Keys)
 			err = verifyAssertion(d.Proof.Assertion, next.Keys, next.RPID, next.Origin, digest[:])
 		}
 	}
