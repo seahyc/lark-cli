@@ -155,6 +155,7 @@ type Delivery struct {
 	Images  []Image   `json:"images,omitempty"`
 	Proof   Proof     `json:"proof"`
 	SendAt  time.Time `json:"send_at"`
+	Moved   *Moved    `json:"moved,omitempty"` // when the passkey that signed Proof came with a move
 }
 
 type Watched struct {
@@ -184,7 +185,7 @@ func (s *Store) Errands(prefix string) (e Errand, moved <-chan struct{}) {
 		}
 		e.Read = append(e.Read, Watched{d.ID, d.Payload.ParentID, *d.Payload.Outside})
 		if d.State == Scheduled && d.Proof != nil && !s.now().Before(d.SendAt) {
-			e.Send = append(e.Send, Delivery{d.ID, d.Rev, d.Payload, d.Images, *d.Proof, d.SendAt})
+			e.Send = append(e.Send, Delivery{d.ID, d.Rev, d.Payload, d.Images, *d.Proof, d.SendAt, s.data.Moved})
 		}
 	}
 	return e, s.moved
@@ -319,7 +320,13 @@ func (d *Delivery) Verify(o *Owner, now time.Time) error {
 		SendAt  string `json:"send_at"`
 	}
 	digest := sha256.Sum256([]byte(d.Proof.Statement))
-	if err := verifyAssertion(d.Proof.Assertion, o.Keys, o.RPID, o.Origin, digest[:]); err != nil {
+	err := verifyAssertion(d.Proof.Assertion, o.Keys, o.RPID, o.Origin, digest[:])
+	if err != nil && d.Moved != nil {
+		if next, moved := d.Moved.next(o); moved == nil {
+			err = verifyAssertion(d.Proof.Assertion, next.Keys, next.RPID, next.Origin, digest[:])
+		}
+	}
+	if err != nil {
 		return err
 	}
 	if json.Unmarshal([]byte(d.Proof.Statement), &said) != nil || said.Approve != d.ID || said.Rev != d.Rev || said.Hash != d.Payload.Hash() || d.Payload.Outside == nil {

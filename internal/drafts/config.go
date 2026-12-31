@@ -32,6 +32,9 @@ type Config struct {
 	Keys       []Key    `json:"keys"`
 	Clients    []Client `json:"clients"`
 	Wakes      *Wakes   `json:"wakes,omitempty"` // where outcomes go, instead of GET /agent/events
+	Move       *Address `json:"move,omitempty"`  // where the page is to move; see move.go
+	// VaultLinks are the only addresses a reported vault request may link to; any https one when empty.
+	VaultLinks []string `json:"vault_links,omitempty"`
 }
 
 func ReadConfig(path string) (*Config, error) {
@@ -49,13 +52,28 @@ func ReadConfig(path string) (*Config, error) {
 	return &c, c.check()
 }
 
-func (c *Config) check() error {
-	u, err := url.Parse(c.Origin)
-	if err != nil || u.Scheme != "https" || u.Host == "" || c.Origin != "https://"+u.Host {
+func (a Address) check() error {
+	u, err := url.Parse(a.Origin)
+	if err != nil || u.Scheme != "https" || u.Host == "" || a.Origin != "https://"+u.Host {
 		return fmt.Errorf("origin must be an https origin")
 	}
-	if host := u.Hostname(); host != c.RPID && !strings.HasSuffix(host, "."+c.RPID) || !strings.Contains(c.RPID, ".") {
+	if host := u.Hostname(); host != a.RPID && !strings.HasSuffix(host, "."+a.RPID) || !strings.Contains(a.RPID, ".") {
 		return fmt.Errorf("rp_id must be the origin's host name or a parent of it")
+	}
+	return nil
+}
+
+func (c *Config) check() error {
+	if err := (Address{c.Origin, c.RPID}).check(); err != nil {
+		return err
+	}
+	if c.Move != nil {
+		if err := c.Move.check(); err != nil {
+			return fmt.Errorf("move: %w", err)
+		}
+		if host(c.Move.Origin) == host(c.Origin) {
+			return fmt.Errorf("move: the new origin must be another host")
+		}
 	}
 	if !chatID.MatchString(c.OwnerChat) || c.SenderName == "" || c.Web == "" || c.Agent == "" {
 		return fmt.Errorf("owner_chat, sender_name, web and agent are required")

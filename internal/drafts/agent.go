@@ -151,7 +151,7 @@ func (s *Store) AgentHandler() http.Handler {
 				others++
 			}
 		}
-		return map[string]any{"drafts": out, "page": s.cfg.Origin, "waiting_on_other_machines": others}, nil
+		return map[string]any{"drafts": out, "page": s.here().Origin, "waiting_on_other_machines": others}, nil
 	})
 	// Everything on the page, to read, for a machine of the owner's own sessions.
 	reader := func(c Client, id string) (any, error) {
@@ -165,7 +165,7 @@ func (s *Store) AgentHandler() http.Handler {
 			}
 			return all[0], nil
 		}
-		return map[string]any{"items": all, "page": s.cfg.Origin}, nil
+		return map[string]any{"items": all, "page": s.here().Origin}, nil
 	}
 	handle("GET /agent/items", func(c Client, r *http.Request) (any, error) { return reader(c, "") })
 	handle("GET /agent/items/{id}", func(c Client, r *http.Request) (any, error) { return reader(c, r.PathValue("id")) })
@@ -356,7 +356,7 @@ func (s *Store) brief(d *Draft, err error) (any, error) {
 	s.mu.Unlock()
 	return &Brief{Tags: tags, Unsettled: unsettled, Question: d.Question, Answer: d.Answer, Feedback: feedback, ID: d.ID, State: d.State, Origin: d.Origins[0].ID, Title: d.Origins[0].Title, To: d.To, Reply: d.Reply, Why: d.Why,
 		Text: d.Readable(), Images: d.Images, Warnings: d.Warnings, Note: d.Note, Until: d.Until, SendAt: d.SendAt, Stopped: d.Stopped, MessageID: d.MessageID, Expires: d.Expires,
-		Outside: d.Payload.Outside, ReplyTo: d.Payload.ParentID, Rev: d.Rev, Ref: d.Ref, Claiming: d.Claiming, Page: s.cfg.Origin + "/#" + d.ID}, nil
+		Outside: d.Payload.Outside, ReplyTo: d.Payload.ParentID, Rev: d.Rev, Ref: d.Ref, Claiming: d.Claiming, Page: s.here().Origin + "/#" + d.ID}, nil
 }
 
 func (s *Store) client(r *http.Request) (Client, bool) {

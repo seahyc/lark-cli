@@ -224,10 +224,10 @@ func (s *Store) noticeCard(n *notice, replaced bool) string {
 			if d.Stopped != "" {
 				why = cardText(d.Stopped)
 			}
-			text += fmt.Sprintf("\n- **%s**: %s%s [Open](%s/#%s)", cardText(d.whom(s.cfg.OwnerName)), why, due, s.cfg.Origin, d.ID)
+			text += fmt.Sprintf("\n- **%s**: %s%s [Open](%s/#%s)", cardText(d.whom(s.cfg.OwnerName)), why, due, s.here().Origin, d.ID)
 		}
 		if more := len(waiting) - noticeMost; more > 0 {
-			text += fmt.Sprintf("\n- [+%d more](%s/)", more, s.cfg.Origin)
+			text += fmt.Sprintf("\n- [+%d more](%s/)", more, s.here().Origin)
 		}
 		if len(done) > 0 {
 			text += "\n" + strings.Join(done[max(0, len(done)-3):], "\n")
