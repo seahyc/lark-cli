@@ -1,0 +1,31 @@
+:root {
+  color-scheme: light dark;
+  --ink: #1b1b1e; --soft: #66666f; --line: #e4e4e8; --paper: #fff; --side: #f7f7f8; --link: #1f5fbf; --wait: #a8500b; --bad: #b3261e;
+  font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  color: var(--ink); background: var(--paper); -webkit-text-size-adjust: 100%;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --ink: #ececef; --soft: #a3a3ad; --line: #2a2a2f; --paper: #161618; --side: #101012; --link: #8db8f7; --wait: #eda04a; --bad: #ff9d93; }
+}
+* { box-sizing: border-box; }
+body { max-width: 760px; margin: 0 auto; padding: 14px 16px calc(40px + env(safe-area-inset-bottom)); overflow-wrap: anywhere; }
+h1 { margin: 4px 0 0; font-size: 22px; }
+h2, h3, p, ul { margin: 0; padding: 0; font-size: inherit; }
+ul { list-style: none; }
+a { color: var(--link); text-underline-offset: 2px; }
+#fresh { color: var(--soft); font-size: 13.5px; }
+#fresh.bad { color: var(--bad); }
+input { width: 100%; min-height: 44px; margin: 12px 0 8px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: inherit; font: inherit; font-size: 16px; }
+nav { display: flex; flex-wrap: wrap; gap: 6px; }
+nav a { display: inline-flex; align-items: center; min-height: 40px; padding: 0 12px; border-radius: 20px; background: var(--side); color: inherit; text-decoration: none; font-size: 14px; }
+nav b { margin-left: 6px; font-variant-numeric: tabular-nums; }
+details { margin-top: 18px; border-top: 1px solid var(--line); }
+summary { min-height: 48px; display: flex; align-items: center; justify-content: space-between; font-weight: 640; font-size: 17px; cursor: pointer; }
+.you summary { color: var(--wait); }
+.stuck summary { color: var(--bad); }
+.none { color: var(--soft); padding: 4px 0 8px; }
+h3 { margin: 14px 0 2px; font-size: 14px; font-weight: 600; }
+h3 small, .meta { color: var(--soft); font-weight: 400; font-size: 13px; }
+li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.meta a { display: inline-block; padding: 2px 0; }
+.late { color: var(--bad); }

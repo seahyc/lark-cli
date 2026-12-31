@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#161618" media="(prefers-color-scheme: dark)">
+  <title>Board</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="stylesheet" href="/board.css">
+  <script src="/board.js" defer></script>
+</head>
+<body>
+  <header>
+    <p><a href="/">‹ Messages</a></p>
+    <h1>Board</h1>
+    <p id="fresh" role="status">Loading…</p>
+    <input id="seek" type="search" placeholder="Search" aria-label="Search the board" autocomplete="off">
+    <nav id="counts" aria-label="Groups"></nav>
+  </header>
+  <main id="groups"></main>
+  <noscript>This page needs JavaScript.</noscript>
+</body>
+</html>

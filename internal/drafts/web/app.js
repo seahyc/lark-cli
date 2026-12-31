@@ -1631,7 +1631,7 @@ function sidebar() {
     help.onclick = shortcuts;
     const keys = make("button", { type: "button", className: "quiet keyring", textContent: "Passkeys" });
     keys.onclick = () => passkeys().catch((error) => say(error.message));
-    $("side").replaceChildren(seek, chips, lists, help, keys);
+    $("side").replaceChildren(seek, make("a", { className: "quiet boardlink", href: "/board", textContent: "Board: what waits on whom" }), chips, lists, help, keys);
   }
   const apps = new Set(OPEN.flatMap((k) => items.get(k)).map(kind));
   if (vaulted) apps.add("Approvals");
@@ -1856,6 +1856,8 @@ function take(answer, force) {
     chosen = answer.instead;
     history.replaceState(null, "", "#" + chosen);
   }
+  // Sent here by the board to sign in: back there.
+  if (location.search === "?to=board") { location.replace("/board"); return; }
   $("gate").hidden = true;
   $("app").hidden = false;
   const now = JSON.stringify(answer);
