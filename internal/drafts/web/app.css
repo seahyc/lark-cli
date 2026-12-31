@@ -36,7 +36,12 @@ button:disabled { opacity: .4; cursor: default; }
 kbd { font: inherit; font-size: 12px; opacity: .5; }
 @media (pointer: coarse), (max-width: 800px) { kbd { display: none; } }
 
-#gate { max-width: 340px; margin: 30vh auto 0; padding: 0 24px; text-align: center; }
+#gate { max-width: 340px; margin: 24vh auto 0; padding: 28px 24px 24px; text-align: center; border: 1px solid var(--edge); border-radius: 24px; background: var(--paper); box-shadow: 0 18px 60px rgb(20 0 40 / .45); }
+@media (max-width: 400px) { #gate { margin-inline: 18px; } }
+/* Behind the card. The gradient stands in where the drawing cannot run. */
+#gate::before, #trip { content: ""; position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; }
+#gate::before { z-index: -2; background: conic-gradient(from 20deg at 50% 45%, #5b1a9e, #d9308c, #f08a24, #e9d52f, #27b36a, #1f7fd0, #5b1a9e); }
+#gate .primary { box-shadow: 0 0 0 3px var(--paper), 0 0 0 6px #d9308c; }
 #gate h1 { font-size: 22px; font-weight: 640; letter-spacing: -.012em; }
 #gate p { color: var(--soft); margin: 4px 0 22px; }
 #gate .primary { width: 100%; min-height: 50px; font-size: 16px; }
@@ -302,6 +307,7 @@ textarea::placeholder { color: var(--faint); opacity: 1; }
   .picture.lit { outline: 2px solid var(--ink); outline-offset: -2px; }
 }
 #cite { position: fixed; z-index: 4; min-height: 34px; padding: 0 13px; font-size: 14px; box-shadow: var(--lift); }
+#cite.bar { left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); justify-content: center; min-height: 50px; font-size: 16px; }
 ::highlight(noted) { background-color: var(--mark); }
 ::highlight(lit) { background-color: var(--mark-lit); }
 .note { width: min(440px, calc(100vw - 24px)); padding: 16px 0 0; }

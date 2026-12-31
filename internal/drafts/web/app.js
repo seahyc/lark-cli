@@ -130,6 +130,62 @@ function door(heading, text, label, meanwhile, work) {
 }
 door("Waiting for you", "Use your passkey to see it.", "Continue with passkey", "Waiting for passkey…", enter);
 
+// ---- the colours behind the sign-in card ----
+
+// A slow kaleidoscope. It only drifts: nothing blinks or cuts, and with reduced
+// motion it is one still picture. It draws while the card is up and seen.
+function trip() {
+  const canvas = $("trip"), gl = canvas.getContext("webgl", { antialias: false });
+  if (!gl) return;
+  const program = gl.createProgram();
+  for (const [type, source] of [[gl.VERTEX_SHADER, "attribute vec2 p;void main(){gl_Position=vec4(p,0,1);}"], [gl.FRAGMENT_SHADER, `precision mediump float;
+uniform vec2 size; uniform float t;
+vec3 hue(float x){return .52+.48*cos(6.2832*(x+vec3(0.,.33,.67)));}
+void main(){
+  vec2 p=(2.*gl_FragCoord.xy-size)/min(size.x,size.y);
+  float r=length(p), a=atan(p.y,p.x)+t*.05+.25*sin(r*2.-t*.21);
+  float slice=6.2832/8.; a=abs(mod(a,slice)-.5*slice);
+  vec2 q=r*vec2(cos(a),sin(a))*(2.6+.4*sin(t*.11));
+  for(int i=1;i<5;i++){float k=float(i); q+=.55/k*vec2(sin(k*q.y+t*.23+k),cos(k*q.x-t*.19+2.*k));}
+  float v=.5*sin(q.x*1.7)+.5*cos(q.y*1.9);
+  vec3 c=hue(v*.55+log(r+.2)*.35-t*.035);
+  c*=.72+.28*cos(5.*v+r*3.-t*.4);
+  gl_FragColor=vec4(c,1.);
+}`]]) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    gl.attachShader(program, shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) { canvas.hidden = true; return; }
+  gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  const size = gl.getUniformLocation(program, "size"), time = gl.getUniformLocation(program, "t");
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  let frame = 0;
+  const draw = (ms) => {
+    frame = 0;
+    if ($("gate").hidden) return;
+    // Half the pixels is plenty for soft colours, and easier on a phone.
+    const w = Math.ceil(canvas.clientWidth / 2), h = Math.ceil(canvas.clientHeight / 2);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; gl.viewport(0, 0, w, h); }
+    gl.uniform2f(size, w, h);
+    gl.uniform1f(time, still.matches ? 12 : 12 + ms / 1000);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (!still.matches) frame = requestAnimationFrame(draw);
+  };
+  const wake = () => { if (!frame) frame = requestAnimationFrame(draw); };
+  new MutationObserver(wake).observe($("gate"), { attributeFilter: ["hidden"] });
+  addEventListener("resize", wake);
+  still.addEventListener("change", wake);
+  wake();
+}
+trip();
+
 // ---- moving to a new address ----
 
 // Three screens: start it (old address), make a passkey there (new address), and
@@ -723,10 +779,13 @@ function selected() {
   const quote = s.toString().trim();
   return quote && inside?.contains(range.commonAncestorContainer) ? { d, quote, range } : null;
 }
+const coarse = matchMedia("(pointer: coarse)");
 function follows() {
   const now = selected();
   cite.hidden = !now;
   if (!now) return;
+  // A touch screen puts its own menu beside the selection: there the button is a bar at the foot.
+  if (cite.classList.toggle("bar", coarse.matches)) { cite.style.left = cite.style.top = ""; return; }
   const r = now.range.getBoundingClientRect(), high = cite.offsetHeight;
   cite.style.left = Math.min(innerWidth - cite.offsetWidth - 8, Math.max(8, r.left + r.width / 2 - cite.offsetWidth / 2)) + "px";
   cite.style.top = Math.max(8, Math.min(innerHeight - high - 8, r.bottom + 10)) + "px";
