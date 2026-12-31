@@ -24,6 +24,7 @@ var (
 // unmarked is a message as words. Only a message that begins as HTML is touched, so
 // one that talks about a tag keeps it.
 func unmarked(text string) string {
+	text = atNames(text)
 	s := strings.TrimSpace(text)
 	if !htmlStart.MatchString(s) {
 		return text
