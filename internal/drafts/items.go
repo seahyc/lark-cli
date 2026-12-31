@@ -46,7 +46,7 @@ func (s *Store) Everything(id string) []Item {
 	out := []Item{}
 	for prefix, all := range s.data.Vault {
 		for _, r := range all {
-			if id == "" || r.ID == id {
+			if (id == "" || r.ID == id) && r.waits(s.now()) {
 				out = append(out, Item{Kind: "vault", Machine: machine(prefix), Vault: &VaultItem{ID: r.ID, Title: r.Title, Covers: r.Reason, State: r.State, Link: r.Link}})
 			}
 		}

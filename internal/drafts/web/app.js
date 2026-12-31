@@ -33,9 +33,8 @@ let shown = "", drawn = "";
 let version = ""; // of the list on the page
 let app = ""; // only this app's messages; empty for all
 let sought = ""; // what he searches the list for
-let record = {}; // {list, at}: every approval ever settled, asked for when he looks
 let moving = ""; // the address the page can move to
-let approvals = 0; // how many the page knows of
+let vaulted = false; // a machine reports its vault, so approvals have their tab
 
 async function call(path, body, signal) {
   const response = await fetch(path, body === undefined ? { headers: { "X-Page": VERSION }, signal } : {
@@ -186,10 +185,7 @@ const ended = { sent: "Sent", rejected: "Rejected", withdrawn: "Withdrawn", expi
 // How it ended, or who works on it now: a mark, words and a colour, and the message itself fades.
 function outcome(d) {
   const say = (mark, text, kind) => ({ mark, text, kind });
-  if (d.vault) {
-    if (d.group === "needs") return null;
-    return ["approved", "partly approved", "claimed"].includes(d.state) ? say("✓", vaultWord[d.state], "good") : say("×", vaultWord[d.state] || vaultState[d.state] || d.state, "gone");
-  }
+  if (d.vault) return null; // listed only while it waits
   if (d.group === "scheduled" && stay?.id === d.id) return say("✓", `Approved. Goes out ${when(d.send_at).replace(/^(?=\d)/, "at ")}`, "good");
   if (d.group === "sent") return say("✓", `Sent ${clock(d.decided)}`, "good");
   if (d.group === "changing" && d.bot) return say("↻", `Feedback sent, ${d.sender} is rewriting it`, "work");
@@ -1033,21 +1029,15 @@ function answering(d) {
 
 // ---- a vault request: decided on the vault's own page, only linked here ----
 
-const vaultWord = { approved: "Approved", "partly approved": "Partly approved", claimed: "Approved", denied: "Refused", expired: "Expired", replaced: "Replaced by a newer request", revoked: "Revoked", "policy changed": "No longer valid", ended: "Ended" };
-const vaultState = { waiting: "Waits for you", approved: "Approved, not used yet", "partly approved": "Partly approved, not used yet", denied: "You denied it", expired: "Expired", claimed: "Approved and in use", replaced: "A newer request took its place", revoked: "Revoked", "policy changed": "No longer valid: the vault’s rules changed", ended: "Ended. The answer was not recorded" };
 function vault(d) {
-  const v = d.vault, node = make("article", { id: "message", className: "question " + d.group + faded(d) }), waits = d.group === "needs";
-  node.append(waits ? "" : make("h2", { textContent: vaultState[d.state] || d.state }), v.reason ? make("p", { textContent: v.reason }) : "");
-  const some = v.approved_operations && v.approved_operations < v.operations ? `${v.approved_operations} of ${v.operations} operations approved.` : v.operations ? `${v.operations} ${v.operations === 1 ? "operation" : "operations"}.` : "";
-  node.append(make("p", { textContent: [some, waits ? `Expires ${clock(d.expires)}.` : ""].filter(Boolean).join(" ") }));
-  // What a record needs: who asked and when, and when it was answered.
-  const at = (seconds) => clock(new Date(seconds * 1000).toISOString());
-  if (v.requested_at) node.append(make("p", { textContent: `Asked ${at(v.requested_at)}${v.requester ? " by " + v.requester : ""}, ${v.machine}.` }));
-  const answered = v.approved_at ? `Approved ${at(v.approved_at)}.` : d.state === "denied" ? `The vault doesn’t record when you denied it.${v.changed ? ` This page heard ${at(v.changed)}.` : ""}` : d.state === "expired" && v.expires_at ? `Expired ${at(v.expires_at)}, unanswered.` : "";
-  if (answered) node.append(make("p", { textContent: answered }));
+  const v = d.vault, node = make("article", { id: "message", className: "question " + d.group });
+  if (v.reason) node.append(make("p", { textContent: v.reason }));
+  const some = v.operations ? `${v.operations} ${v.operations === 1 ? "operation" : "operations"}.` : "";
+  node.append(make("p", { textContent: [some, v.expires_at ? `Expires ${clock(d.expires)}.` : ""].filter(Boolean).join(" ") }));
+  if (v.requested_at) node.append(make("p", { textContent: `Asked ${clock(new Date(v.requested_at * 1000).toISOString())}${v.requester ? " by " + v.requester : ""}, ${v.machine}.` }));
   const thread = d.threads?.[0];
   if (thread?.title || thread?.url) node.append(make("p", {}, "Thread: ", threadLink(thread)));
-  if (waits && !v.link) node.append(make("p", { className: "soft", textContent: "Its public address has closed. The thread that asked must send a new link." }));
+  if (!v.link) node.append(make("p", { className: "soft", textContent: "Its public address has closed. The thread that asked must send a new link." }));
   return node;
 }
 
@@ -1135,7 +1125,6 @@ function dock(d) {
     if (d.group !== "needs") return make("div", { className: "dock" }, settled(d));
     if (!/^https:/.test(d.vault.link || "")) return "";
     const open = make("a", { className: "primary wide", href: d.vault.link, target: "_blank", rel: "noreferrer" }, "Open in agent-vault", cap(chord("go")));
-    open.onclick = () => { sessionStorage.vaultOpened = d.id; }; // back here, its end is shown
     return make("div", { className: "dock" }, open);
   }
   if (d.decided || d.state === "sending") return make("div", { className: "dock" }, settled(d), said(d) ? make("div", { className: "box" }, make("label", {}, "Never shared", make("em", { textContent: "This was settled before you shared what you wrote." })), pinned(d), typed.has(d.id) ? make("p", { className: "left", textContent: typed.get(d.id) }) : "") : "");
@@ -1237,29 +1226,9 @@ const release = (d, button) => during(button, "Taking back…", async () => {
 const OWN = ["Decisions", "To read", "Approvals"];
 const kind = (d) => (OWN.includes(d.app) ? d.app : "Outbound");
 // Everything a search looks through: what was asked, by whom, and how it ended.
-const haystack = (d) => [d.to.name, d.why, d.text, d.note, d.answer?.label, d.vault && [d.vault.reason, d.vault.machine, vaultState[d.state] || d.state], ...(d.threads || []).map((t) => t.title), ...(d.lines || []).flat().map((s) => s.text || s.at)].flat().filter(Boolean).join(" ").toLowerCase();
+const haystack = (d) => [d.to.name, d.why, d.text, d.note, d.answer?.label, d.vault && [d.vault.reason, d.vault.machine], ...(d.threads || []).map((t) => t.title), ...(d.lines || []).flat().map((s) => s.text || s.at)].flat().filter(Boolean).join(" ").toLowerCase();
 const found = (d) => !sought || sought.split(/\s+/).every((w) => haystack(d).includes(w));
-// The old approvals are listed only under Approvals and in a search.
-const listed = (key) => items.get(key).filter((d) => (!app || kind(d) === app) && found(d) && (!d.old || app === "Approvals" || sought));
-function merge() {
-  const have = new Set(LISTS.flatMap((l) => items.get(l.key)).map((d) => d.id)), list = items.get("settled");
-  list.push(...(record.list || []).filter((d) => !have.has(d.id)).map((d) => ({ ...d, group: "closed", old: true })));
-  list.sort((a, b) => new Date(b.decided) - new Date(a.decided));
-}
-async function recall() {
-  if (record.at === version) return;
-  record.at = version;
-  try {
-    record.list = (await call("/api/approvals")).past;
-  } catch (error) {
-    record.at = "";
-    throw error;
-  }
-  items.set("settled", items.get("settled").filter((d) => !d.old));
-  merge();
-  sidebar();
-}
-const looking = () => app === "Approvals" || !!sought;
+const listed = (key) => items.get(key).filter((d) => (!app || kind(d) === app) && found(d));
 // Swiping and the shortcuts go through everything that is not decided, or through the settled ones.
 function order() {
   const d = find(chosen), open = OPEN.flatMap(listed);
@@ -1360,7 +1329,7 @@ function step(by) {
 
 function row(d) {
   const asks = d.question && !d.question.link ? title(d.threads[0]) : d.why;
-  const line = d.vault ? d.group === "needs" ? d.vault.reason || (d.why ? "Asked by " + d.why : "Vault access") : vaultState[d.state] || d.state : { needs: () => d.stopped || (fresh(d) ? "New version. " : d.stale ? "Check again. " : "") + asks,
+  const line = d.vault ? d.vault.reason || (d.why ? "Asked by " + d.why : "Vault access") : { needs: () => d.stopped || (fresh(d) ? "New version. " : d.stale ? "Check again. " : "") + asks,
     scheduled: () => `Sends ${when(d.send_at)}`, changing: () => (d.feedback.at(-1)?.taken || d.bot ? "Writing a new version" : "Waiting for the thread"), held: () => (d.until ? "On hold until " + d.until : "On hold"),
     sent: () => d.why, closed: () => (d.answer?.label ? (d.question?.link ? "" : "Answered: ") + d.answer.label : ended[d.state] || d.state) }[d.group]();
   const due = d.group === "needs" && d.due;
@@ -1378,7 +1347,6 @@ const seek = make("input", { type: "search", className: "seek", placeholder: "Se
 const chips = make("div", { className: "apps" }), lists = make("div");
 seek.oninput = () => {
   sought = seek.value.trim().toLowerCase();
-  if (sought) recall().catch((error) => say(error.message));
   sidebar();
 };
 function sidebar() {
@@ -1389,13 +1357,12 @@ function sidebar() {
     $("side").replaceChildren(seek, chips, lists, help);
   }
   const apps = new Set(OPEN.flatMap((k) => items.get(k)).map(kind));
-  if (approvals) apps.add("Approvals");
-  chips.replaceChildren(...(apps.size > 1 || approvals ? ["", ...[...apps].sort()] : []).map((name) => {
+  if (vaulted) apps.add("Approvals");
+  chips.replaceChildren(...(apps.size > 1 || vaulted ? ["", ...[...apps].sort()] : []).map((name) => {
     const chip = make("button", { type: "button", className: "quiet", textContent: name || "All" });
     chip.setAttribute("aria-pressed", String(app === name));
     chip.onclick = () => {
       app = name;
-      if (app === "Approvals") recall().catch((error) => say(error.message));
       const list = document.body.classList.contains("listing");
       if (!list && !order().some((d) => d.id === chosen)) choose(order()[0]?.id || "");
       document.body.classList.toggle("listing", list);
@@ -1403,14 +1370,14 @@ function sidebar() {
     };
     return chip;
   }));
-  const only = app === "Approvals", names = only ? { pending: "Waiting", working: "Approved, not used yet", settled: "Past" } : {};
-  const none = (l) => (sought ? "Nothing matches." : only && l.key === "settled" ? (record.list ? "No approval has been settled yet." : "Loading…") : only ? "None." : l.empty);
+  const only = app === "Approvals"; // nothing but what waits is known of the vault
+  const none = (l) => (sought ? "Nothing matches." : only ? "No vault request waits for you." : l.empty);
   const move = make("button", { type: "button", className: "quiet", textContent: "Move now" });
   move.onclick = () => { location.hash = "move"; };
-  lists.replaceChildren(moving ? make("p", { className: "moving" }, `This page can move to ${new URL(moving).host}. `, move) : "", ...LISTS.map((l) => {
-    const list = listed(l.key), name = names[l.key] || l.name;
+  lists.replaceChildren(moving ? make("p", { className: "moving" }, `This page can move to ${new URL(moving).host}. `, move) : "", ...LISTS.filter((l) => !only || l.key === "pending").map((l) => {
+    const list = listed(l.key), name = only ? "Waiting" : l.name;
     const rows = list.length ? list.map(row) : [make("p", { className: "none", textContent: none(l) })];
-    if (l.key !== "settled" || looking()) return make("section", { className: l.key }, make("h2", {}, name, make("span", { className: "count", textContent: list.length || "" })), ...rows);
+    if (l.key !== "settled" || sought) return make("section", { className: l.key }, make("h2", {}, name, make("span", { className: "count", textContent: list.length || "" })), ...rows);
     const fold = make("details", { open: past, className: l.key }, make("summary", {}, name), ...rows);
     fold.ontoggle = () => { past = fold.open; };
     return fold;
@@ -1556,18 +1523,12 @@ function take(answer, force) {
   shown = now;
   const before = find(chosen), was = before?.id;
   if (before?.parts) parts.set(was, before.parts);
-  // A vault request ends on the vault's own page. Back here, that end is shown like any other.
-  const asked = [...answer.drafts, ...answer.decided].find((d) => d.id === chosen && d.vault), ended = !!asked && asked.state !== "waiting" && (before?.group === "needs" || sessionStorage.vaultOpened === chosen);
-  if (ended && before) stays(before);
-  if (ended) delete sessionStorage.vaultOpened;
   items = new Map(LISTS.map((l) => [l.key, []]));
-  for (const d of answer.drafts) { d.group = d.vault ? (d.state === "waiting" ? "needs" : "changing") : d.scheduled ? "scheduled" : d.changes ? "changing" : d.held ? "held" : "needs"; items.get(d.group === "needs" ? "pending" : "working").push(d); }
+  for (const d of answer.drafts) { d.group = d.vault ? "needs" : d.scheduled ? "scheduled" : d.changes ? "changing" : d.held ? "held" : "needs"; items.get(d.group === "needs" ? "pending" : "working").push(d); }
   for (const d of answer.decided) { d.group = d.state === "sent" ? "sent" : "closed"; items.get("settled").push(d); }
   for (const k of OPEN) items.set(k, arrange(items.get(k)));
-  approvals = answer.approvals || 0;
+  vaulted = !!answer.vault;
   moving = answer.move || "";
-  merge();
-  if (looking()) recall().catch(() => {});
   if (app && app !== "Approvals" && !answer.drafts.some((d) => kind(d) === app)) app = "";
   goAlong();
   if (chosen && !find(chosen)) { // a combined one was separated: he stays with its first part
@@ -1579,9 +1540,7 @@ function take(answer, force) {
     choose("");
   }
   if (!chosen) choose(listed("pending")[0]?.id || "");
-  if (ended && stay?.id !== chosen) stays(find(chosen));
   if (!force && typing() && was === chosen) sidebar(); else render(force);
-  if (ended) moveOn(chosen);
 }
 addEventListener("hashchange", () => {
   if (MOVING.test(location.hash)) return movePage();
