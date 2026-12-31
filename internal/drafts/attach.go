@@ -146,6 +146,12 @@ func (d *Draft) files() (out []Attached) {
 			}
 		}
 	}
+	for _, c := range d.Comments {
+		add(c.Files)
+		for _, r := range c.Replies {
+			add(r.Files)
+		}
+	}
 	for _, f := range d.Feedback {
 		add(f.Files)
 		for _, n := range f.Notes {
