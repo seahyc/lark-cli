@@ -146,6 +146,8 @@ type Draft struct {
 	Sources  []string          `json:"sources,omitempty"`
 	Feedback []Feedback        `json:"feedback,omitempty"`
 	Before   string            `json:"before,omitempty"`  // the text the last feedback was about
+	Comments []Comment         `json:"comments,omitempty"`
+	Versions []Version         `json:"versions,omitempty"`
 	Changed  string            `json:"changed,omitempty"` // what its session says is new since then
 	Due      time.Time         `json:"due,omitzero"`      // when it stops being useful, as its session says
 	Until    string            `json:"until,omitempty"`   // what must happen before it goes out; why it is or was on hold
@@ -191,7 +193,8 @@ type Event struct {
 	Changed    bool   `json:"changed"`          // the owner edited or merged it
 	Merged     int    `json:"merged,omitempty"` // how many drafts went into it
 
-	Answer *Answer `json:"answer,omitempty"` // to a question
+	Answer   *Answer `json:"answer,omitempty"`   // to a question
+	Comments []Told  `json:"comments,omitempty"` // what was shared, to answer each under its id
 
 	Posted time.Time `json:"posted,omitzero"` // to the queue its machine reads; see wakes.go
 }
@@ -717,6 +720,16 @@ func (s *Store) Replace(id string, r Request) (*Draft, error) {
 			return problem(400, "That is a question. Ask it again with --replaces.")
 		}
 		edited := d.Edited
+		was, asked := Version{Rev: d.Rev, Text: d.Readable(), At: d.Updated}, d.State == Changes
+		defer func() {
+			if d.Readable() != was.Text {
+				d.Versions = append(d.Versions, was)
+				d.Versions = d.Versions[max(0, len(d.Versions)-maxVersions):]
+			}
+			if d.Bot && asked {
+				d.answered(s.cfg.SenderName, changed, s.now())
+			}
+		}()
 		if len(images) > 0 {
 			d.Images = images
 		} else if named, kept := fromNames(text, d.Images); len(kept) > 0 {
@@ -1047,8 +1060,9 @@ func (s *Store) Ask(id string, rev int, w Words) error {
 			t.Before = t.Readable()
 		}
 		t.State, t.Expires = Changes, s.now().Add(t.life())
+		told := t.keep(w, s.now())
 		t.Rev++
-		s.tell(t, Event{State: Changes, To: t.To, Note: text, Text: about, Changed: d.Edited || merged > 0, Merged: merged})
+		s.tell(t, Event{State: Changes, To: t.To, Note: text + replyHint(t.ID, told), Text: about, Changed: d.Edited || merged > 0, Merged: merged, Comments: told})
 		t.Feedback = append(t.Feedback, Feedback{Text: text, Own: own, Notes: w.Notes, Files: w.Files, At: s.now(), Seq: s.data.Seq})
 	}
 	return s.save()

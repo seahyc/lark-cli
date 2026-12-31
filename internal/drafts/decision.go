@@ -281,9 +281,13 @@ func (s *Store) settle(id string, rev, choice int, w Words, said *Spoken) (*Draf
 	}
 	d.Answer = a
 	d.State, d.Note, d.Decided = Decided, a.brief(), s.now()
+	var told []Told
+	if said == nil { // written on the page, so it stands there to be answered
+		told = d.keep(w, s.now())
+	}
 	log.Printf("%s %s, %s", d.ID, Decided, a.How)
 	if said == nil || said.Recorded.ID != d.Origins[0].ID { // who recorded it knows
-		s.tell(d, Event{State: Decided, To: d.To, Note: d.Note, Text: d.Text, Answer: a})
+		s.tell(d, Event{State: Decided, To: d.To, Note: d.Note + replyHint(d.ID, told), Text: d.Text, Answer: a, Comments: told})
 	}
 	return clone(d), s.save()
 }

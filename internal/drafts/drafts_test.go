@@ -426,7 +426,7 @@ func TestFeedbackHoldsTheDraftUntilItIsReplaced(t *testing.T) {
 		t.Fatal("editing made it approvable")
 	}
 	e := w.events("t3:")
-	if len(e) != 1 || e[0].State != Changes || e[0].Note != words || e[0].DraftID != d.ID || e[0].Own {
+	if len(e) != 1 || e[0].State != Changes || spoken(e[0].Note) != words || e[0].DraftID != d.ID || e[0].Own {
 		t.Fatalf("%+v", e)
 	}
 	w.reopen() // nothing of this may live in memory only

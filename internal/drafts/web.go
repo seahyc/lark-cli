@@ -159,6 +159,13 @@ func (p *Page) Handler() http.Handler {
 		}
 		return ok, p.store.Ask(q.ID, q.Rev, text)
 	})
+	handle(p, mux, "POST /api/resolve", func(q struct {
+		ID       string `json:"id"`
+		Comment  string `json:"comment"`
+		Resolved bool   `json:"resolved"`
+	}) (any, error) {
+		return ok, p.store.Resolve(q.ID, q.Comment, "", q.Resolved)
+	})
 	handle(p, mux, "POST /api/answer", func(q struct {
 		Pick
 		Choice int        `json:"choice"`
@@ -547,6 +554,8 @@ type view struct {
 	Changes  bool          `json:"changes,omitempty"` // waits for the thread, not for the owner
 	Feedback []Feedback    `json:"feedback,omitempty"`
 	Before   string        `json:"before,omitempty"`
+	Comments []Comment     `json:"comments,omitempty"`
+	Versions []Version     `json:"versions,omitempty"`
 	Changed  string        `json:"changed,omitempty"`
 	Held     bool          `json:"held,omitempty"`
 	Due      time.Time     `json:"due,omitzero"`
@@ -630,7 +639,7 @@ func (p *Page) view(d *Draft, around *talk) view {
 	v := view{ID: d.ID, Rev: d.Rev, Hash: d.Payload.Hash(), To: d.To, Reply: d.Reply, Why: atNames(d.Why),
 		Lines: lines(d.Payload, d.Names), Text: d.Readable(), Images: d.Images, Sender: p.cfg.SenderName, Threads: d.Origins,
 		Expires: d.Expires, Warnings: d.Warnings, Edited: d.Edited, Merged: len(d.Sources) > 0, Parts: d.Sources,
-		Changes: d.State == Changes, Held: d.State == Held, Feedback: d.Feedback, Before: d.Before, Changed: d.Changed,
+		Changes: d.State == Changes, Held: d.State == Held, Feedback: d.Feedback, Before: d.Before, Changed: d.Changed, Versions: d.Versions, Comments: p.store.Comments(d),
 		Due: d.Due, Updated: d.Updated, Decided: d.Decided, Note: d.Note, App: d.app(), Outside: d.Payload.Outside, Offline: p.store.offline(d), Kind: d.kind(), Until: d.Until,
 		SendAt: d.SendAt, Stopped: d.Stopped, Later: d.State == Scheduled, Bot: d.Bot, Check: p.store.recipient(d)}
 	if d.Payload.Outside != nil {

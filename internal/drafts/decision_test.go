@@ -43,7 +43,7 @@ func TestAQuestionIsAnsweredOnceOnThePage(t *testing.T) {
 		t.Fatal("it was answered again in words")
 	}
 	e := w.events("t3:")
-	if len(e) != 1 || e[0].State != Decided || e[0].Note != "2. Monday\nbut tell Ann" || e[0].Answer == nil || e[0].Answer.How != "page" || e[0].Answer.By != "Owner" {
+	if len(e) != 1 || e[0].State != Decided || spoken(e[0].Note) != "2. Monday\nbut tell Ann" || e[0].Answer == nil || e[0].Answer.How != "page" || e[0].Answer.By != "Owner" {
 		t.Fatalf("the session heard %+v", e)
 	}
 	w.now = w.now.Add(100 * 24 * time.Hour)
@@ -243,7 +243,7 @@ func TestCommentsReachTheThreadWithWhatTheyAreAbout(t *testing.T) {
 		t.Fatal(code)
 	}
 	want := "On “on Thursday”:\nwhich one?\n\nOn picture 1, page.png (the area 300×40 pixels, from x 10, y 20):\nblur this\n\nShorter please."
-	if e := w.events("t3:"); len(e) != 1 || e[0].Note != want {
+	if e := w.events("t3:"); len(e) != 1 || spoken(e[0].Note) != want {
 		t.Fatalf("%q", e[0].Note)
 	}
 	q := w.question()
@@ -300,7 +300,7 @@ func TestACommentCarriesTheTextAroundIt(t *testing.T) {
 		t.Fatal(code)
 	}
 	want := "On “come late: only”, in “…That would [come late: only] when the job…” (" + d.ID + " version 1, characters 11–26):\nwhat is late?\n\nOn “job”:\nwhich?"
-	if e := w.events("t3:"); len(e) != 1 || e[0].Note != want {
+	if e := w.events("t3:"); len(e) != 1 || spoken(e[0].Note) != want {
 		t.Fatalf("%q", e[0].Note)
 	}
 	f := w.store.data.Drafts[d.ID].Feedback[0]
