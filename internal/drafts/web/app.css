@@ -79,6 +79,7 @@ kbd { font: inherit; font-size: 12px; opacity: .5; }
 .item span { grid-column: 1 / 3; color: var(--soft); font-size: 13.5px; line-height: 1.4; }
 .item.sent strong, .item.closed strong { color: var(--soft); font-weight: 500; }
 .help { margin: 22px 1px 0; }
+.boardlink { display: flex; margin: 0 0 10px; }
 .keyring { margin: 12px 1px 0; }
 
 /* One message, in the conversation it joins. */

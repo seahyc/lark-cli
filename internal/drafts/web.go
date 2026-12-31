@@ -61,7 +61,7 @@ func NewPage(s *Store) *Page {
 func (p *Page) Handler() http.Handler {
 	mux := http.NewServeMux()
 	p.version = pageVersion()
-	for path, name := range map[string]string{"/{$}": "index.html", "/app.js": "app.js", "/app.css": "app.css", "/icon.svg": "icon.svg"} {
+	for path, name := range map[string]string{"/{$}": "index.html", "/app.js": "app.js", "/app.css": "app.css", "/icon.svg": "icon.svg", "/board.js": "board.js", "/board.css": "board.css"} {
 		kind := map[string]string{"html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml"}[name[strings.LastIndex(name, ".")+1:]]
 		body, err := assets.ReadFile("web/" + name)
 		if err != nil {
@@ -200,6 +200,7 @@ func (p *Page) Handler() http.Handler {
 	}
 	p.routeKeys(mux)
 	p.routeAttached(mux)
+	p.routeBoard(mux)
 	mux.HandleFunc("POST /api/approve/begin", p.beginApproval)
 	handle(p, mux, "POST /api/approve/finish", p.finishApproval)
 

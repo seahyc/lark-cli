@@ -36,6 +36,9 @@ func (s *Store) AgentHandler() http.Handler {
 			if pattern == "POST /agent/images" { // or a file
 				limit = maxVideo + 1
 			}
+			if pattern == "POST /agent/board" {
+				limit = 1 << 20
+			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
 			got, err := do(c, r)
 			answer(w, got, err)
@@ -96,6 +99,16 @@ func (s *Store) AgentHandler() http.Handler {
 			return nil, problem(400, "The request is not valid JSON.")
 		}
 		return ok, s.Vault(c, page)
+	})
+	handle("POST /agent/board", func(c Client, r *http.Request) (any, error) {
+		var b Board
+		if c.Name != boardFrom || c.Bot {
+			return nil, problem(403, "This machine does not send the board.")
+		}
+		if json.NewDecoder(r.Body).Decode(&b) != nil {
+			return nil, problem(400, "The request is not a board.")
+		}
+		return ok, s.keepBoard(b)
 	})
 	handle("GET /agent/recipients", func(c Client, r *http.Request) (any, error) { return s.Goings(), nil })
 	handle("POST /agent/recipients", func(c Client, r *http.Request) (any, error) {
