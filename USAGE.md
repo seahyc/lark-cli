@@ -144,6 +144,8 @@ Other apps: the service has no login for them. The machine that wrote the draft 
 - `drafts.owner_file` is a JSON file with `origin`, `rp_id` and `keys` as above. The courier checks the owner's signature
   against it, looks again at the account and at everybody who gets the message, and refuses if anything differs from what
   was approved. An approval is used once. While the courier is away the page says so and nothing goes out.
+  Passkeys added or removed on the page reach the courier with the owner's signature, and it remembers them. A courier set
+  up afresh has only this file to start from: after removing a passkey that is listed here, take it out of the file too.
 - `drafts.courier_command` reads one JSON request on stdin. `{"do": "describe", "app", "to" or "outside", "parent_id"}`
   answers `app`, `account`, `account_id`, `chat`, `to`, `name`, `group`, `reply` and `said` (`id`, `from`, `text`, `at`).
   `{"do": "send", "outside", "text", "files", "parent_id"}` answers `message_id` once the app has it. Exit code 3 means

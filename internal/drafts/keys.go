@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -162,15 +163,18 @@ func (p *Page) askChange(w http.ResponseWriter, said keySaid) {
 	}
 	statement, _ := json.Marshal(said)
 	sum := sha256.Sum256(statement)
+	p.mu.Lock() // one change waits at a time, so two signed ones cannot fork the chain
+	maps.DeleteFunc(p.approvals, func(_ string, t approvalTicket) bool { return t.id == passkeyTicket })
+	p.mu.Unlock()
 	p.ask(w, p.approvals, approvalTicket{challenge: sum[:], statement: string(statement), id: passkeyTicket})
 }
 
 // changeKeys records one signed change, if the chain still holds with it. keep
 // is the session of the browser that made it: a removal signs the others out.
 func (s *Store) changeKeys(c KeyChange, keep string) error {
-	base := s.base()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	base := s.base() // read under the lock: a move changes it
 	chain := s.data.Keys
 	if _, err := base.with(chain); err != nil {
 		chain = nil // it was about other passkeys, as after the settings changed
