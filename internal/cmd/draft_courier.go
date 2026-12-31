@@ -90,6 +90,7 @@ type courier struct {
 	read  map[string]time.Time // emails, by draft: they are read less often
 	owner *drafts.Owner
 	done  string // a file with the approvals that were used, one per line
+	added string // a file with the passkey changes heard of; see drafts.Owner.Newer
 }
 
 type courierWord struct {
@@ -111,7 +112,12 @@ func (c *courier) round() error {
 	if err := draftCall("GET", "/agent/errands?wait=20", nil, &e); err != nil {
 		return err
 	}
+	keys, err := c.learn(e.Keys)
+	if err != nil {
+		return err // nothing is sent on passkeys that may have been removed
+	}
 	for _, d := range e.Send {
+		d.Keys = keys
 		c.send(d)
 	}
 	if len(e.Send) > 0 {
@@ -131,6 +137,26 @@ func (c *courier) round() error {
 		}
 	}
 	return nil
+}
+
+// learn keeps the owner's passkey changes on this machine, so that one removed
+// stays removed.
+func (c *courier) learn(offered []drafts.KeyChange) ([]drafts.KeyChange, error) {
+	var kept []drafts.KeyChange
+	raw, err := os.ReadFile(c.added)
+	if err == nil {
+		err = json.Unmarshal(raw, &kept)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("%s: %w", c.added, err)
+	}
+	now := c.owner.Newer(kept, offered)
+	if next, _ := json.Marshal(now); len(now) > 0 && !bytes.Equal(next, raw) {
+		if err := errors.Join(os.WriteFile(c.added+".new", next, 0o600), os.Rename(c.added+".new", c.added)); err != nil {
+			return nil, err
+		}
+	}
+	return now, nil
 }
 
 // send sends one approved message. The owner's signature is checked here, the
@@ -235,7 +261,7 @@ Settings: drafts.courier_command, which talks to the apps, and drafts.owner_file
 "keys" as in the service's configuration. See "Message drafts" in USAGE.md.`,
 	Args: cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		c := &courier{read: map[string]time.Time{}, owner: &drafts.Owner{}, done: filepath.Join(config.GetConfigDir(), "courier-sent")}
+		c := &courier{read: map[string]time.Time{}, owner: &drafts.Owner{}, done: filepath.Join(config.GetConfigDir(), "courier-sent"), added: filepath.Join(config.GetConfigDir(), "courier-keys.json")}
 		raw, err := os.ReadFile(inHome(config.GetDrafts("owner_file")))
 		if err == nil {
 			err = json.Unmarshal(raw, c.owner)
