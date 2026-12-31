@@ -124,7 +124,7 @@ func Auto(current, configValue string, args []string, stderr io.Writer) {
 		return
 	}
 	u, err := New(current)
-	if err != nil || !autoUpdatable(u.Exe) {
+	if err != nil || u.Pinned() != "" || !autoUpdatable(u.Exe) {
 		return
 	}
 	path, err := StatePath(u.Exe)
@@ -173,6 +173,9 @@ func RunAuto(current string) {
 
 // runAuto is RunAuto with the updater and state file given (for tests).
 func runAuto(u *Updater, path string) {
+	if u.Pinned() != "" {
+		return
+	}
 	current := u.Current
 	lock := path + ".lock"
 	if fi, err := os.Stat(lock); err == nil && time.Since(fi.ModTime()) >= lockStale {

@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -229,6 +230,9 @@ func (u *Updater) Compare(rel *Release) Check {
 
 // Install downloads rel, verifies it and swaps it in. It returns the new version.
 func (u *Updater) Install(ctx context.Context, rel *Release) (string, error) {
+	if why := u.Pinned(); why != "" {
+		return "", errors.New(why)
+	}
 	if u.GOOS == "windows" {
 		return "", fmt.Errorf("self-update is not supported on Windows; download the release zip by hand")
 	}
@@ -303,6 +307,19 @@ func extractBinary(archive []byte, name string) ([]byte, error) {
 
 // PrevPath is where the replaced binary is kept.
 func (u *Updater) PrevPath() string { return u.Exe + ".prev" }
+
+// PinnedSuffix names the marker file that whoever pins a release writes next to
+// the binary. A pinned copy is replaced by its installer and by nothing else.
+const PinnedSuffix = ".pinned"
+
+// Pinned says why this copy must not replace itself, or "" when it may.
+func (u *Updater) Pinned() string {
+	// Anything but a clear "no such file" counts as pinned.
+	if _, err := os.Lstat(u.Exe + PinnedSuffix); errors.Is(err, fs.ErrNotExist) {
+		return ""
+	}
+	return "this copy is pinned by " + u.Exe + PinnedSuffix + "; change the pin where it is deployed"
+}
 
 // swap writes bin beside the running binary, checks it runs, keeps the old
 // binary as <exe>.prev and renames the new one into place.
@@ -381,6 +398,9 @@ func copyFile(src, dst string) error {
 
 // Rollback swaps <exe>.prev and the current binary.
 func (u *Updater) Rollback() error {
+	if why := u.Pinned(); why != "" {
+		return errors.New(why)
+	}
 	prev := u.PrevPath()
 	if _, err := os.Stat(prev); err != nil {
 		return fmt.Errorf("no previous binary at %s", prev)

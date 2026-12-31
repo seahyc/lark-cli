@@ -37,6 +37,9 @@ you run "lark update". Turn it off with LARK_NO_AUTO_UPDATE=1 (or
 LARK_AUTO_UPDATE=false), or "lark config set auto_update false". Development
 builds (not a plain release version) are never updated automatically.
 
+A file named <binary>.pinned next to the binary stops every update and
+rollback of that copy, automatic or asked for.
+
 Examples:
   lark update                 # install the latest release if newer
   lark update --check         # only report
@@ -61,6 +64,8 @@ Examples:
 			reason := ""
 			if !selfupdate.IsReleaseBuild(version) {
 				reason = "development build"
+			} else if pinned := u.Pinned(); pinned != "" {
+				reason = pinned
 			} else if off {
 				reason = why
 			}
