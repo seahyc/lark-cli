@@ -115,7 +115,7 @@ func (s *Store) threadOf(r VaultRequest) Origin {
 	}
 	for _, d := range s.data.Drafts {
 		for _, have := range d.Origins {
-			if strings.HasSuffix(have.ID, r.Thread) {
+			if have.ID == r.Thread || strings.HasSuffix(have.ID, ":"+r.Thread) {
 				return have
 			}
 		}

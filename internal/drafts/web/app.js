@@ -133,7 +133,7 @@ door("Waiting for you", "Use your passkey to see it.", "Continue with passkey", 
 
 // Three screens: start it (old address), make a passkey there (new address), and
 // sign the move with the old passkey (old address again).
-function movePage() {
+async function movePage() {
   const [, step, ticket] = location.hash.match(/^#(move|enrol)=?(.*)$/);
   $("app").hidden = true;
   $("gate").hidden = false;
@@ -145,7 +145,11 @@ function movePage() {
     const answer = await call("/api/enrol/finish", { ticket, id: made.id, client_data: text64(made.response.clientDataJSON), auth_data: text64(made.response.getAuthenticatorData()), public_key: text64(made.response.getPublicKey()) });
     location.assign(answer.url);
   });
-  if (ticket) return door("Confirm the move", "Step 2 of 2. Use your current passkey. After this, old links lead to the new address.", "Confirm with passkey", "Waiting for passkey…", async () => {
+  const answer = await call("/api/move").catch(() => null); // signed out: the gate is up, and comes back here
+  if (!answer) return;
+  const { to } = answer;
+  if (!to) return location.replace("/"); // it has moved already: an old link to these steps
+  if (ticket) return door("Confirm the move", `Step 2 of 2. This moves the page to ${new URL(to).host}, and only the passkey you added there will work. Continue only if you added it just now.`, "Confirm with passkey", "Waiting for passkey…", async () => {
     const asking = await call("/api/move/sign", { ticket });
     const answer = await call("/api/move/finish", { ticket: asking.ticket, credential: await passkey(asking.options) });
     location.assign(answer.url);

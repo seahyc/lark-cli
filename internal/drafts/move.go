@@ -105,7 +105,16 @@ func (p *Page) pending(ticket string) (*moving, error) {
 // and not done.
 func (p *Page) routeMove(mux *http.ServeMux) {
 	to := p.cfg.Move
+	handle(p, mux, "GET /api/move", func(struct{}) (any, error) {
+		if p.store.hasMoved() {
+			return map[string]string{"to": ""}, nil
+		}
+		return map[string]string{"to": to.Origin}, nil
+	})
 	handle(p, mux, "POST /api/move/begin", func(struct{}) (any, error) {
+		if p.store.hasMoved() { // an old link to this step must not replace the passkey again
+			return nil, problem(409, "This page has already moved. There is nothing to do.")
+		}
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		p.move = &moving{ticket: rand.Text(), expires: p.store.now().Add(moveLife)}
@@ -209,8 +218,12 @@ const moveTicket = "move"
 
 func (s *Store) moveTo(m Moved, session string) error {
 	s.mu.Lock()
+	before := s.data.Moved
 	s.data.Moved = &m
 	s.settleAddress()
+	if !s.hasMoved() {
+		s.data.Moved = before // or the next save would keep a move that does not hold
+	}
 	s.mu.Unlock()
 	if !s.hasMoved() {
 		return problem(500, "The move could not be recorded. The page stays here.")

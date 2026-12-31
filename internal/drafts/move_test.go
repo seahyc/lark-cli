@@ -147,6 +147,14 @@ func TestThePageMovesWhenTheOldPasskeySaysSo(t *testing.T) {
 		if rec := w.call(newOrigin, "GET", "/api/drafts", nil, nil); rec.Code != 200 {
 			t.Fatal("not signed in after arriving", rec.Code)
 		}
+		// An old link to the move starts no second one.
+		var left struct{ To string }
+		if w.call(newOrigin, "GET", "/api/move", nil, &left); left.To != "" {
+			t.Fatal("still to move", left.To)
+		}
+		if rec := w.call(newOrigin, "POST", "/api/move/begin", struct{}{}, nil); rec.Code != 409 {
+			t.Fatal("moved twice", rec.Code)
+		}
 	}
 	check()
 	w.reopen()
