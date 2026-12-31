@@ -26,7 +26,9 @@ let chosen = MOVING.test(location.hash) ? "" : location.hash.slice(1); // the me
 // in this browser when he closes the page.
 const typed = new Map(); // draft id -> feedback he began to write
 let compare = false; // the earlier version is open
-let past = false; // the settled ones are listed
+const FOLDS = "folds";
+let folded = { settled: true }; // the parts of the list he keeps closed, in this browser
+try { folded = { ...folded, ...JSON.parse(localStorage.getItem(FOLDS)) }; } catch { /* nothing readable is kept */ }
 const notes = new Map(); // draft id -> his comments, sent together
 const picks = new Map(); // question id -> the choice he marked; 0 is his own answer
 let shown = "", drawn = "";
@@ -1377,9 +1379,15 @@ function sidebar() {
   lists.replaceChildren(moving ? make("p", { className: "moving" }, `This page can move to ${new URL(moving).host}. `, move) : "", ...LISTS.filter((l) => !only || l.key === "pending").map((l) => {
     const list = listed(l.key), name = only ? "Waiting" : l.name;
     const rows = list.length ? list.map(row) : [make("p", { className: "none", textContent: none(l) })];
-    if (l.key !== "settled" || sought) return make("section", { className: l.key }, make("h2", {}, name, make("span", { className: "count", textContent: list.length || "" })), ...rows);
-    const fold = make("details", { open: past, className: l.key }, make("summary", {}, name), ...rows);
-    fold.ontoggle = () => { past = fold.open; };
+    const forced = sought || only; // a search or a narrowed list shows what it found
+    const count = l.key === "settled" ? "" : list.length || "";
+    const fold = make("details", { open: Boolean(forced) || !folded[l.key], className: l.key },
+      make("summary", {}, name, make("span", { className: "count", textContent: count })), ...rows);
+    fold.ontoggle = () => {
+      if (forced || folded[l.key] === !fold.open) return;
+      folded[l.key] = !fold.open;
+      try { localStorage.setItem(FOLDS, JSON.stringify(folded)); } catch { /* kept until the page closes */ }
+    };
     return fold;
   }));
   $("side").scrollTop = at;
