@@ -1,6 +1,7 @@
 package drafts
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -405,7 +406,9 @@ func answer(w http.ResponseWriter, v any, err error) {
 	if err != nil {
 		var p *Problem
 		if !errors.As(err, &p) {
-			log.Printf("error: %v", err)
+			if !errors.Is(err, context.Canceled) { // the caller hung up on a wait
+				log.Printf("error: %v", err)
+			}
 			p = &Problem{500, "The service had a problem. Try again."}
 		}
 		status, v = p.Status, map[string]string{"error": p.Text}
