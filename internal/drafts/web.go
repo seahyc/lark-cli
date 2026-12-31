@@ -43,7 +43,7 @@ type approvalTicket struct {
 type Page struct {
 	store     *Store
 	cfg       *Config
-	host      string
+	move      *moving // under mu
 	boot      string
 	version   string // of the page's files; a tab that has older ones may show a message incompletely
 	mu        sync.Mutex
@@ -53,8 +53,7 @@ type Page struct {
 }
 
 func NewPage(s *Store) *Page {
-	u, _ := url.Parse(s.cfg.Origin)
-	return &Page{store: s, cfg: s.cfg, host: u.Host, boot: rand.Text()[:8],
+	return &Page{store: s, cfg: s.cfg, boot: rand.Text()[:8],
 		logins: map[string]approvalTicket{}, approvals: map[string]approvalTicket{}}
 }
 
@@ -186,6 +185,16 @@ func (p *Page) Handler() http.Handler {
 		return map[string]string{"id": d.ID}, nil
 	})
 	handle(p, mux, "POST /api/split", func(q Pick) (any, error) { return ok, p.store.Split(q.ID, q.Rev) })
+	if p.cfg.Move != nil {
+		p.routeMove(mux)
+	}
+	// Every approval that was settled, however long ago.
+	mux.HandleFunc("GET /api/approvals", func(w http.ResponseWriter, r *http.Request) {
+		if p.admit(w, r, nil) {
+			_, past := p.store.vaultViews()
+			answer(w, map[string]any{"past": append([]view{}, past...)}, nil)
+		}
+	})
 	mux.HandleFunc("POST /api/approve/begin", p.beginApproval)
 	handle(p, mux, "POST /api/approve/finish", p.finishApproval)
 
@@ -197,11 +206,11 @@ func (p *Page) Handler() http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Robots-Tag", "noindex")
 		h.Set("Strict-Transport-Security", "max-age=31536000")
-		if r.Host != p.host {
-			http.Error(w, "not found", http.StatusNotFound)
+		origin, in := p.door(w, r)
+		if !in {
 			return
 		}
-		if r.Method == http.MethodPost && (r.Header.Get("Origin") != p.cfg.Origin || r.Header.Get("Content-Type") != "application/json") {
+		if r.Method == http.MethodPost && (r.Header.Get("Origin") != origin || r.Header.Get("Content-Type") != "application/json") {
 			answer(w, nil, problem(403, "That request did not come from this page."))
 			return
 		}
@@ -212,6 +221,34 @@ func (p *Page) Handler() http.Handler {
 		r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// door says which origin a request is for, or answers it itself. The page is at
+// one address. While it is moving, the new one serves only the files and the
+// making of its passkey; afterwards the old one only points to the new.
+func (p *Page) door(w http.ResponseWriter, r *http.Request) (origin string, open bool) {
+	at, to := p.store.here().Origin, p.cfg.Move
+	switch {
+	case r.Host == host(at):
+		return at, true
+	case to != nil && p.store.hasMoved() && r.Host == host(p.cfg.Origin):
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && !strings.HasPrefix(r.URL.Path, "/api/") {
+			http.Redirect(w, r, to.Origin+r.URL.RequestURI(), http.StatusFound)
+		} else { // an open tab of the old address: it reloads, and is sent on
+			answer(w, nil, problem(http.StatusPreconditionFailed, "This page has moved. Close it and open it again."))
+		}
+	case to != nil && !p.store.hasMoved() && r.Host == host(to.Origin):
+		if strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/api/enrol/") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			json.NewEncoder(w).Encode(map[string]string{"error": "This address is not set up yet. Start the move from the old one.", "move_from": p.cfg.Origin})
+			return "", false
+		}
+		return to.Origin, true
+	default:
+		http.Error(w, "not found", http.StatusNotFound)
+	}
+	return "", false
 }
 
 func pageVersion() string {
@@ -276,12 +313,13 @@ func (p *Page) ask(w http.ResponseWriter, in map[string]approvalTicket, t approv
 	}
 	in[name] = t
 	p.mu.Unlock()
+	at := p.store.here()
 	keys := []map[string]string{}
-	for _, k := range p.cfg.Keys {
+	for _, k := range at.Keys {
 		keys = append(keys, map[string]string{"type": "public-key", "id": k.ID})
 	}
 	answer(w, map[string]any{"ticket": name, "options": map[string]any{
-		"challenge": b64.EncodeToString(t.challenge), "rpId": p.cfg.RPID, "allowCredentials": keys,
+		"challenge": b64.EncodeToString(t.challenge), "rpId": at.RPID, "allowCredentials": keys,
 		"userVerification": "required", "timeout": ticketLife.Milliseconds(),
 	}}, nil)
 }
@@ -300,7 +338,8 @@ func (p *Page) redeem(in map[string]approvalTicket, q signed) (approvalTicket, e
 	if !found || !p.store.now().Before(t.expires) {
 		return t, problem(400, "That took too long. Try again.")
 	}
-	if err := verifyAssertion(q.Credential, p.cfg.Keys, p.cfg.RPID, p.cfg.Origin, t.challenge); err != nil {
+	at := p.store.here()
+	if err := verifyAssertion(q.Credential, at.Keys, at.RPID, at.Origin, t.challenge); err != nil {
 		return t, problem(403, "The passkey could not be verified. Nothing was sent.")
 	}
 	return t, nil
@@ -321,9 +360,13 @@ func (p *Page) signIn(w http.ResponseWriter, r *http.Request) {
 		answer(w, nil, err)
 		return
 	}
+	setSession(w, token)
+	answer(w, ok, nil)
+}
+
+func setSession(w http.ResponseWriter, token string) {
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: "/", Secure: true, HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionLife.Seconds())})
-	answer(w, ok, nil)
 }
 
 type approval struct {
@@ -699,9 +742,17 @@ func (p *Page) list(item string) any {
 		past = append(past, p.view(d, nil))
 	}
 	asked, answered := p.store.vaultViews()
-	open, past = append(open, asked...), append(past, answered...)
+	open = append(open, asked...)
+	for _, v := range answered { // older ones are under Approvals
+		if p.store.now().Sub(v.Decided) < recentApprovals || v.ID == item {
+			past = append(past, v)
+		}
+	}
 	slices.SortStableFunc(past, func(a, b view) int { return b.Decided.Compare(a.Decided) })
-	out := map[string]any{"drafts": open, "decided": past, "version": now}
+	out := map[string]any{"drafts": open, "decided": past, "version": now, "approvals": len(asked) + len(answered)}
+	if p.cfg.Move != nil && !p.store.hasMoved() {
+		out["move"] = p.cfg.Move.Origin
+	}
 	if d := p.store.Linked(item); d != nil {
 		if d.ID != item {
 			out["instead"] = d.ID

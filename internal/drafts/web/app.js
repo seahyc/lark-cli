@@ -20,7 +20,8 @@ const LISTS = [
 ];
 const OPEN = ["pending", "working"]; // what is not decided yet
 let items = new Map(LISTS.map((l) => [l.key, []]));
-let chosen = location.hash.slice(1); // the message in the main pane
+const MOVING = /^#(move|enrol)(=|$)/; // the steps of moving to a new address are not items
+let chosen = MOVING.test(location.hash) ? "" : location.hash.slice(1); // the message in the main pane
 // What he wrote and has not sent. It waits for him while he looks at another draft, and
 // in this browser when he closes the page.
 const typed = new Map(); // draft id -> feedback he began to write
@@ -31,6 +32,10 @@ const picks = new Map(); // question id -> the choice he marked; 0 is his own an
 let shown = "", drawn = "";
 let version = ""; // of the list on the page
 let app = ""; // only this app's messages; empty for all
+let sought = ""; // what he searches the list for
+let record = {}; // {list, at}: every approval ever settled, asked for when he looks
+let moving = ""; // the address the page can move to
+let approvals = 0; // how many the page knows of
 
 async function call(path, body, signal) {
   const response = await fetch(path, body === undefined ? { headers: { "X-Page": VERSION }, signal } : {
@@ -44,7 +49,7 @@ async function call(path, body, signal) {
     await new Promise(() => {});
   }
   if (response.status === 401) { gate(); throw new Error(answer.error || "Sign in again."); }
-  if (!response.ok) throw new Error(answer.error || "The server didn’t answer. Try again.");
+  if (!response.ok) throw Object.assign(new Error(answer.error || "The server didn’t answer. Try again."), { from: answer.move_from });
   return answer;
 }
 
@@ -96,6 +101,7 @@ function gate() {
   $("app").hidden = true;
   $("side").replaceChildren();
   $("main").replaceChildren();
+  door("Waiting for you", "Use your passkey to see it.", "Continue with passkey", "Waiting for passkey…", enter);
   $("gate").hidden = false;
   const able = !!window.PublicKeyCredential;
   $("gate-help").hidden = able;
@@ -110,9 +116,49 @@ function gate() {
 async function enter() {
   const asking = await call("/api/login/begin", {});
   await call("/api/login/finish", { ticket: asking.ticket, credential: await passkey(asking.options) });
+  if (MOVING.test(location.hash)) return movePage();
   await refresh(true);
 }
-$("sign-in").onclick = () => during($("sign-in"), "Waiting for passkey…", enter);
+
+// The one button of the page in front of the app: what it says and does.
+function door(heading, text, label, meanwhile, work) {
+  $("gate").querySelector("h1").textContent = heading;
+  $("gate-text").textContent = text;
+  $("sign-in").textContent = label;
+  $("sign-in").onclick = () => during($("sign-in"), meanwhile, work);
+}
+door("Waiting for you", "Use your passkey to see it.", "Continue with passkey", "Waiting for passkey…", enter);
+
+// ---- moving to a new address ----
+
+// Three screens: start it (old address), make a passkey there (new address), and
+// sign the move with the old passkey (old address again).
+async function movePage() {
+  const [, step, ticket] = location.hash.match(/^#(move|enrol)=?(.*)$/);
+  $("app").hidden = true;
+  $("gate").hidden = false;
+  $("gate-help").hidden = !!window.PublicKeyCredential;
+  $("sign-in").hidden = !window.PublicKeyCredential;
+  if (step === "enrol") return door("Add a passkey", `Step 1 of 2. It is for ${location.host}. Your old one stays until step 2.`, "Add passkey", "Waiting for passkey…", async () => {
+    const { options } = await call("/api/enrol/begin", { ticket });
+    const made = await navigator.credentials.create({ publicKey: { ...options, challenge: bytes(options.challenge), user: { ...options.user, id: bytes(options.user.id) } } });
+    const answer = await call("/api/enrol/finish", { ticket, id: made.id, client_data: text64(made.response.clientDataJSON), auth_data: text64(made.response.getAuthenticatorData()), public_key: text64(made.response.getPublicKey()) });
+    location.assign(answer.url);
+  });
+  const answer = await call("/api/move").catch(() => null); // signed out: the gate is up, and comes back here
+  if (!answer) return;
+  const { to } = answer;
+  if (!to) return location.replace("/"); // it has moved already: an old link to these steps
+  if (ticket) return door("Confirm the move", `Step 2 of 2. This moves the page to ${new URL(to).host}, and only the passkey you added there will work. Continue only if you added it just now.`, "Confirm with passkey", "Waiting for passkey…", async () => {
+    const asking = await call("/api/move/sign", { ticket });
+    const answer = await call("/api/move/finish", { ticket: asking.ticket, credential: await passkey(asking.options) });
+    location.assign(answer.url);
+  });
+  door("Move this page", "You add a passkey at the new address, then confirm with your current one. Old links keep working.", "Start the move", "Starting…", async () => {
+    const answer = await call("/api/move/begin", {});
+    location.assign(answer.url);
+  });
+}
 
 // ---- words ----
 
@@ -987,13 +1033,20 @@ function answering(d) {
 
 // ---- a vault request: decided on the vault's own page, only linked here ----
 
-const vaultWord = { approved: "Approved", "partly approved": "Partly approved", claimed: "Approved", denied: "Refused", expired: "Expired", replaced: "Replaced by a newer request", revoked: "Revoked", "policy changed": "No longer valid" };
-const vaultState = { waiting: "Waits for you", approved: "Approved, not used yet", "partly approved": "Partly approved, not used yet", denied: "You denied it", expired: "Expired", claimed: "Approved and in use", replaced: "A newer request took its place", revoked: "Revoked", "policy changed": "No longer valid: the vault’s rules changed" };
+const vaultWord = { approved: "Approved", "partly approved": "Partly approved", claimed: "Approved", denied: "Refused", expired: "Expired", replaced: "Replaced by a newer request", revoked: "Revoked", "policy changed": "No longer valid", ended: "Ended" };
+const vaultState = { waiting: "Waits for you", approved: "Approved, not used yet", "partly approved": "Partly approved, not used yet", denied: "You denied it", expired: "Expired", claimed: "Approved and in use", replaced: "A newer request took its place", revoked: "Revoked", "policy changed": "No longer valid: the vault’s rules changed", ended: "Ended. The answer was not recorded" };
 function vault(d) {
   const v = d.vault, node = make("article", { id: "message", className: "question " + d.group + faded(d) }), waits = d.group === "needs";
   node.append(waits ? "" : make("h2", { textContent: vaultState[d.state] || d.state }), v.reason ? make("p", { textContent: v.reason }) : "");
   const some = v.approved_operations && v.approved_operations < v.operations ? `${v.approved_operations} of ${v.operations} operations approved.` : v.operations ? `${v.operations} ${v.operations === 1 ? "operation" : "operations"}.` : "";
   node.append(make("p", { textContent: [some, waits ? `Expires ${clock(d.expires)}.` : ""].filter(Boolean).join(" ") }));
+  // What a record needs: who asked and when, and when it was answered.
+  const at = (seconds) => clock(new Date(seconds * 1000).toISOString());
+  if (v.requested_at) node.append(make("p", { textContent: `Asked ${at(v.requested_at)}${v.requester ? " by " + v.requester : ""}, ${v.machine}.` }));
+  const answered = v.approved_at ? `Approved ${at(v.approved_at)}.` : d.state === "denied" ? `The vault doesn’t record when you denied it.${v.changed ? ` This page heard ${at(v.changed)}.` : ""}` : d.state === "expired" && v.expires_at ? `Expired ${at(v.expires_at)}, unanswered.` : "";
+  if (answered) node.append(make("p", { textContent: answered }));
+  const thread = d.threads?.[0];
+  if (thread?.title || thread?.url) node.append(make("p", {}, "Thread: ", threadLink(thread)));
   if (waits && !v.link) node.append(make("p", { className: "soft", textContent: "Its public address has closed. The thread that asked must send a new link." }));
   return node;
 }
@@ -1181,9 +1234,32 @@ const release = (d, button) => during(button, "Taking back…", async () => {
 // ---- the list ----
 
 // Every message that goes out is one kind, whatever app carries it.
-const OWN = ["Decisions", "To read", "Vault"];
+const OWN = ["Decisions", "To read", "Approvals"];
 const kind = (d) => (OWN.includes(d.app) ? d.app : "Outbound");
-const listed = (key) => items.get(key).filter((d) => !app || kind(d) === app);
+// Everything a search looks through: what was asked, by whom, and how it ended.
+const haystack = (d) => [d.to.name, d.why, d.text, d.note, d.answer?.label, d.vault && [d.vault.reason, d.vault.machine, vaultState[d.state] || d.state], ...(d.threads || []).map((t) => t.title), ...(d.lines || []).flat().map((s) => s.text || s.at)].flat().filter(Boolean).join(" ").toLowerCase();
+const found = (d) => !sought || sought.split(/\s+/).every((w) => haystack(d).includes(w));
+// The old approvals are listed only under Approvals and in a search.
+const listed = (key) => items.get(key).filter((d) => (!app || kind(d) === app) && found(d) && (!d.old || app === "Approvals" || sought));
+function merge() {
+  const have = new Set(LISTS.flatMap((l) => items.get(l.key)).map((d) => d.id)), list = items.get("settled");
+  list.push(...(record.list || []).filter((d) => !have.has(d.id)).map((d) => ({ ...d, group: "closed", old: true })));
+  list.sort((a, b) => new Date(b.decided) - new Date(a.decided));
+}
+async function recall() {
+  if (record.at === version) return;
+  record.at = version;
+  try {
+    record.list = (await call("/api/approvals")).past;
+  } catch (error) {
+    record.at = "";
+    throw error;
+  }
+  items.set("settled", items.get("settled").filter((d) => !d.old));
+  merge();
+  sidebar();
+}
+const looking = () => app === "Approvals" || !!sought;
 // Swiping and the shortcuts go through everything that is not decided, or through the settled ones.
 function order() {
   const d = find(chosen), open = OPEN.flatMap(listed);
@@ -1191,7 +1267,7 @@ function order() {
     const pending = listed("pending"), i = pending.findIndex((o) => stay.after.includes(o.id));
     return pending.toSpliced(i < 0 ? pending.length : i, 0, d);
   }
-  return d?.decided ? items.get("settled") : open;
+  return d?.decided ? (listed("settled").some((o) => o.id === d.id) ? listed("settled") : items.get("settled")) : open;
 }
 const find = (id) => LISTS.flatMap((l) => items.get(l.key)).find((d) => d.id === id);
 
@@ -1296,32 +1372,49 @@ function row(d) {
   return node;
 }
 
+// The search box stays where it is while the list around it is drawn again, or
+// every letter typed would lose its place.
+const seek = make("input", { type: "search", className: "seek", placeholder: "Search", ariaLabel: "Search the list", autocomplete: "off" });
+const chips = make("div", { className: "apps" }), lists = make("div");
+seek.oninput = () => {
+  sought = seek.value.trim().toLowerCase();
+  if (sought) recall().catch((error) => say(error.message));
+  sidebar();
+};
 function sidebar() {
   const at = $("side").scrollTop;
-  const apps = [...new Set(OPEN.flatMap((k) => items.get(k)).map(kind))].sort();
-  const filter = apps.length > 1 ? [make("div", { className: "apps" }, ...["", ...apps].map((name) => {
+  if (!seek.isConnected) {
+    const help = make("button", { type: "button", className: "quiet help" }, "Keyboard shortcuts", cap(chord("help")));
+    help.onclick = shortcuts;
+    $("side").replaceChildren(seek, chips, lists, help);
+  }
+  const apps = new Set(OPEN.flatMap((k) => items.get(k)).map(kind));
+  if (approvals) apps.add("Approvals");
+  chips.replaceChildren(...(apps.size > 1 || approvals ? ["", ...[...apps].sort()] : []).map((name) => {
     const chip = make("button", { type: "button", className: "quiet", textContent: name || "All" });
     chip.setAttribute("aria-pressed", String(app === name));
     chip.onclick = () => {
       app = name;
+      if (app === "Approvals") recall().catch((error) => say(error.message));
       const list = document.body.classList.contains("listing");
-      if (!order().some((d) => d.id === chosen)) choose(order()[0]?.id || "");
+      if (!list && !order().some((d) => d.id === chosen)) choose(order()[0]?.id || "");
       document.body.classList.toggle("listing", list);
       render(true);
     };
     return chip;
-  }))] : [];
-  $("side").replaceChildren(...filter, ...LISTS.map((l) => {
-    const list = listed(l.key);
-    const rows = list.length ? list.map(row) : [make("p", { className: "none", textContent: l.empty })];
-    if (l.key !== "settled") return make("section", { className: l.key }, make("h2", {}, l.name, make("span", { className: "count", textContent: list.length || "" })), ...rows);
-    const fold = make("details", { open: past, className: l.key }, make("summary", {}, l.name), ...rows);
+  }));
+  const only = app === "Approvals", names = only ? { pending: "Waiting", working: "Approved, not used yet", settled: "Past" } : {};
+  const none = (l) => (sought ? "Nothing matches." : only && l.key === "settled" ? (record.list ? "No approval has been settled yet." : "Loading…") : only ? "None." : l.empty);
+  const move = make("button", { type: "button", className: "quiet", textContent: "Move now" });
+  move.onclick = () => { location.hash = "move"; };
+  lists.replaceChildren(moving ? make("p", { className: "moving" }, `This page can move to ${new URL(moving).host}. `, move) : "", ...LISTS.map((l) => {
+    const list = listed(l.key), name = names[l.key] || l.name;
+    const rows = list.length ? list.map(row) : [make("p", { className: "none", textContent: none(l) })];
+    if (l.key !== "settled" || looking()) return make("section", { className: l.key }, make("h2", {}, name, make("span", { className: "count", textContent: list.length || "" })), ...rows);
+    const fold = make("details", { open: past, className: l.key }, make("summary", {}, name), ...rows);
     fold.ontoggle = () => { past = fold.open; };
     return fold;
   }));
-  const help = make("button", { type: "button", className: "quiet help" }, "Keyboard shortcuts", cap(chord("help")));
-  help.onclick = shortcuts;
-  $("side").append(help);
   $("side").scrollTop = at;
 }
 
@@ -1471,7 +1564,11 @@ function take(answer, force) {
   for (const d of answer.drafts) { d.group = d.vault ? (d.state === "waiting" ? "needs" : "changing") : d.scheduled ? "scheduled" : d.changes ? "changing" : d.held ? "held" : "needs"; items.get(d.group === "needs" ? "pending" : "working").push(d); }
   for (const d of answer.decided) { d.group = d.state === "sent" ? "sent" : "closed"; items.get("settled").push(d); }
   for (const k of OPEN) items.set(k, arrange(items.get(k)));
-  if (app && !answer.drafts.some((d) => kind(d) === app)) app = "";
+  approvals = answer.approvals || 0;
+  moving = answer.move || "";
+  merge();
+  if (looking()) recall().catch(() => {});
+  if (app && app !== "Approvals" && !answer.drafts.some((d) => kind(d) === app)) app = "";
   goAlong();
   if (chosen && !find(chosen)) { // a combined one was separated: he stays with its first part
     const part = OPEN.flatMap((k) => items.get(k)).find((d) => before?.parts?.includes(d.id));
@@ -1486,7 +1583,11 @@ function take(answer, force) {
   if (!force && typing() && was === chosen) sidebar(); else render(force);
   if (ended) moveOn(chosen);
 }
-addEventListener("hashchange", () => { chosen = location.hash.slice(1); if (!$("app").hidden) refresh(true).catch(() => {}); });
+addEventListener("hashchange", () => {
+  if (MOVING.test(location.hash)) return movePage();
+  chosen = location.hash.slice(1);
+  if (!$("app").hidden) refresh(true).catch(() => {});
+});
 
 // The server answers as soon as anything changes, so the page is never behind.
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -1509,4 +1610,12 @@ async function follow() {
 document.addEventListener("visibilitychange", () => { if (document.hidden) line?.abort(); });
 setInterval(() => { if (!document.hidden && !$("app").hidden) sidebar(); }, 60000); // the ages
 load();
-refresh(true).catch((error) => { if ($("gate").hidden) say(error.message); }).finally(follow);
+// At a new address that is not set up yet, the only way in starts from the old one.
+function arriving(error) {
+  if (!error.from) { if ($("gate").hidden) say(error.message); return; }
+  $("app").hidden = true;
+  $("gate").hidden = false;
+  door("Not set up yet", "Start the move from the address you use now.", "Go there", "Opening…", async () => location.assign(error.from + "/#move"));
+}
+if (MOVING.test(location.hash)) movePage();
+else refresh(true).catch(arriving).finally(follow);

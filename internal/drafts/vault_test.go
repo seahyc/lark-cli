@@ -2,6 +2,7 @@ package drafts
 
 import (
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,17 +28,53 @@ func TestVaultRequestsAreOnlyLinks(t *testing.T) {
 	if open, past = w.store.vaultViews(); len(open) != 1 || len(past) != 2 {
 		t.Fatalf("%+v %+v", open, past)
 	}
+	// The vault forgets a finished request; the page does not.
 	w.reopen()
 	w.store.Vault(thinkpad, VaultPage{Snapshot: true})
-	if open, past = w.store.vaultViews(); len(open) != 1 || len(past) != 0 {
+	if open, past = w.store.vaultViews(); len(open) != 1 || len(past) != 2 {
 		t.Fatalf("%+v %+v", open, past)
 	}
-	// One nobody answered is not left waiting when its machine is away.
-	one.State, one.Open = "waiting", true
-	w.store.Vault(thinkpad, VaultPage{Requests: []VaultRequest{one}})
-	w.now = w.now.Add(2 * time.Hour)
-	if _, past = w.store.vaultViews(); len(past) != 1 || past[0].State != "expired" {
+	// One that stops being reported while waiting has ended, and one nobody
+	// answered is not left waiting when its machine is away.
+	three := VaultRequest{ID: "three", Title: "Gone", State: "waiting", Open: true, Requested: at(0), Expires: at(time.Hour)}
+	w.store.Vault(thinkpad, VaultPage{Requests: []VaultRequest{three}})
+	w.store.Vault(thinkpad, VaultPage{Snapshot: true})
+	if _, past = w.store.vaultViews(); len(past) != 3 || past[0].State != "ended" {
 		t.Fatalf("%+v", past)
+	}
+	three.ID, three.Title = "four", "Unanswered"
+	w.store.Vault(thinkpad, VaultPage{Requests: []VaultRequest{three}})
+	w.now = w.now.Add(2 * time.Hour)
+	if _, past = w.store.vaultViews(); len(past) != 4 || !slices.ContainsFunc(past, func(v view) bool { return v.ID == "v-four" && v.State == "expired" }) {
+		t.Fatalf("%+v", past)
+	}
+	// After a few days they are only under Approvals, unless one is asked for by its link.
+	w.now = w.now.Add(10 * 24 * time.Hour)
+	w.signIn()
+	var page struct {
+		Decided   []view
+		Approvals int
+		Past      []view
+	}
+	get := func(path string) {
+		t.Helper()
+		page.Decided, page.Past = nil, nil
+		if code := w.call(origin, "GET", path, nil, &page).Code; code != 200 {
+			t.Fatal(path, code)
+		}
+	}
+	if get("/api/drafts"); len(page.Decided) != 0 || page.Approvals != 5 {
+		t.Fatalf("%+v", page)
+	}
+	if get("/api/drafts?item=v-one"); len(page.Decided) != 1 || page.Decided[0].ID != "v-one" {
+		t.Fatalf("%+v", page)
+	}
+	if get("/api/approvals"); len(page.Past) != 4 {
+		t.Fatalf("%+v", page)
+	}
+	w.cookie = nil
+	if code := w.call(origin, "GET", "/api/approvals", nil, nil).Code; code != 401 {
+		t.Fatal("approvals without signing in", code)
 	}
 	// Nothing on the page can act on one.
 	w.signIn()
@@ -56,5 +93,26 @@ func TestTheVaultDoorNeedsAMachine(t *testing.T) {
 		if code := w.do(w.agent, r, nil); code != want {
 			t.Errorf("%s got %d", token, code)
 		}
+	}
+}
+
+func TestOnlyTheVaultsOwnLinksAreOffered(t *testing.T) {
+	w := newWorld(t)
+	w.cfg.VaultLinks = []string{"https://vault.example.com"}
+	ask := func(id, link string) VaultRequest {
+		return VaultRequest{ID: id, State: "waiting", Open: true, Requested: w.now.Unix(), Link: link, Thread: "one"}
+	}
+	w.add("hello") // names the thread
+	w.store.Vault(w.cfg.Clients[0], VaultPage{Requests: []VaultRequest{ask("a", "https://vault.example.com/r/1"), ask("b", "https://vault.example.com.evil.test/r/1")}})
+	open, _ := w.store.vaultViews()
+	links := map[string]string{}
+	for _, v := range open {
+		links[v.ID] = v.Vault.Link
+		if v.Threads[0].Title != w.session.Title || v.Threads[0].URL != w.session.URL {
+			t.Errorf("thread %+v", v.Threads[0])
+		}
+	}
+	if links["v-a"] == "" || links["v-b"] != "" {
+		t.Fatal(links)
 	}
 }

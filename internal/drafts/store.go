@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -201,6 +202,7 @@ type file struct {
 	Notice   *notice                   `json:"notice,omitempty"`
 	Vault    map[string][]VaultRequest `json:"vault,omitempty"`  // by client prefix
 	Groups   map[string]string         `json:"groups,omitempty"` // person to the private group made for them
+	Moved    *Moved                    `json:"moved,omitempty"`  // see move.go
 }
 
 // Problem is an error whose text is meant for whoever asked.
@@ -263,6 +265,7 @@ type Messenger interface {
 
 type Store struct {
 	path  string
+	at    atomic.Pointer[Owner] // the page's address and passkeys now; see move.go
 	cfg   *Config
 	lark  Messenger
 	now   func() time.Time
@@ -294,6 +297,7 @@ func Open(path string, cfg *Config, lark Messenger) (*Store, error) {
 	if s.data.Drafts == nil {
 		s.data.Drafts = map[string]*Draft{}
 	}
+	s.settleAddress()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, d := range s.data.Drafts {

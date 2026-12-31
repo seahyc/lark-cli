@@ -53,7 +53,11 @@ kbd { font: inherit; font-size: 12px; opacity: .5; }
 #side details[open] summary::after { content: "Hide"; }
 .pending .count { color: var(--wait); }
 .none { padding: 2px 10px; color: var(--faint); font-size: 14px; }
-.apps { display: flex; gap: 2px; padding: 0 1px 14px; }
+.apps { display: flex; flex-wrap: wrap; gap: 2px; padding: 0 1px 14px; }
+.apps:empty { display: none; }
+.seek { display: block; width: 100%; min-height: 38px; margin: 0 0 10px; padding: 0 11px; border: 1px solid var(--edge); border-radius: 9px; background: var(--paper); color: var(--ink); font: inherit; font-size: 16px; }
+.moving { margin: 0 0 14px; padding: 0 10px; color: var(--soft); font-size: 14px; }
+.moving .quiet { padding-inline: 0; font-weight: 600; color: var(--ink); vertical-align: baseline; }
 .apps [aria-pressed=true] { background: var(--pick); color: var(--ink); }
 .item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; width: 100%; padding: 7px 10px 8px; border-radius: 9px; text-align: left; }
 .item:hover { background: var(--hover); }
