@@ -644,7 +644,7 @@ func (p *Page) view(d *Draft, around *talk) view {
 	}
 	if d.open() && d.Question == nil {
 		if around != nil {
-			v.Said, v.Unread = around.said, around.failed
+			v.Said, v.Unread = unmarkedSaid(around.said), around.failed
 		}
 		v.Parent = d.Payload.ParentID
 		after := d.since(v.Said)
@@ -660,7 +660,10 @@ func (p *Page) view(d *Draft, around *talk) view {
 			}
 		}
 	}
-	v.Linked = p.linked(d)
+	v.Linked = unmarkedSaid(p.linked(d))
+	if d.Reply != nil {
+		v.Reply = &Quote{From: d.Reply.From, Text: unmarked(d.Reply.Text)}
+	}
 	if d.Question == nil && d.Payload.Outside == nil {
 		p.address(&v, d, around)
 	}
