@@ -310,6 +310,10 @@ func decodeCard(body *api.MessageBody) string {
 	}
 
 	parts := make([]string, 0, 4)
+	// Lark gives a sent card back with its title on top and rows of runs.
+	if title, ok := obj["title"].(string); ok && strings.TrimSpace(title) != "" {
+		parts = append(parts, title)
+	}
 	// Card header title: {"header":{"title":{"content":"..."}}}
 	if header, ok := obj["header"].(map[string]interface{}); ok {
 		if title, ok := header["title"].(map[string]interface{}); ok {
@@ -342,6 +346,10 @@ func collectCardText(v interface{}, out *[]string) {
 	switch x := v.(type) {
 	case []interface{}:
 		for _, e := range x {
+			if row, ok := e.([]interface{}); ok {
+				add(cardRow(row))
+				continue
+			}
 			collectCardText(e, out)
 		}
 	case map[string]interface{}:
@@ -361,6 +369,35 @@ func collectCardText(v interface{}, out *[]string) {
 			}
 		}
 	}
+}
+
+// cardRow is one line of a card as Lark gives it back: runs that stand side by side.
+func cardRow(row []interface{}) string {
+	var line strings.Builder
+	for _, e := range row {
+		run, ok := e.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		text, _ := run["text"].(string)
+		switch run["tag"] {
+		case "at":
+			name, _ := run["user_name"].(string)
+			if name == "" {
+				name, _ = run["user_id"].(string)
+			}
+			line.WriteString("@" + name)
+		case "img":
+			line.WriteString("[image]")
+		case "button":
+			if text != "" {
+				line.WriteString("[" + text + "] ")
+			}
+		default:
+			line.WriteString(text)
+		}
+	}
+	return strings.TrimSpace(line.String())
 }
 
 // transcriptLine renders a single message as a transcript block:

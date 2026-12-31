@@ -8,6 +8,7 @@
 package drafts
 
 import (
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -467,6 +468,7 @@ func (s *Store) compose(d *Draft, text string) error {
 	if d.Payload.Outside != nil {
 		return s.composeOutside(d, text, nil)
 	}
+	text, carried := asMentions(text)
 	if err := checkText(text); err != nil {
 		return err
 	}
@@ -502,9 +504,11 @@ func (s *Store) compose(d *Draft, text string) error {
 		if sender == s.lark.AppID() {
 			from = s.cfg.SenderName
 		} else if from == "" {
-			from = "someone"
+			if from, _ = s.lark.Person(sender); from == "" {
+				from = "someone"
+			}
 		}
-		d.Reply = &Quote{From: from, Text: shorten(said, 280)}
+		d.Reply = &Quote{From: from, Text: shorten(atNames(said), 280)}
 	}
 	// The owner writes mentions by name; Lark needs ids.
 	var bad error
@@ -521,7 +525,7 @@ func (s *Store) compose(d *Draft, text string) error {
 					d.Away = append(d.Away, who)
 				}
 				if name, _ = s.lark.Person(who); name == "" {
-					name = who
+					name = cmp.Or(carried[who], who)
 				}
 			}
 			d.Names[who] = name
@@ -588,7 +592,7 @@ func groupCacheKey(people []string) string {
 // Readable is text with the mentions by name, as the owner edits it. A name
 // two mentioned people share stays an id.
 func (d *Draft) Readable() string {
-	return mention.ReplaceAllStringFunc(byName(d.Text), func(m string) string {
+	return mention.ReplaceAllStringFunc(byName(atNames(d.Text)), func(m string) string {
 		id := m[2 : len(m)-1]
 		name, same := d.Names[id], 0
 		for _, other := range d.Names {

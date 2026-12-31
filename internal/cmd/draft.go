@@ -374,6 +374,9 @@ func (l larkMessenger) Place(chatID string) (drafts.Place, map[string]string, er
 			break
 		}
 	}
+	if !place.Direct {
+		l.bots(chatID, names)
+	}
 	if place.Name == "" {
 		place.Name = "Unnamed group"
 	}
@@ -505,7 +508,8 @@ func linkedMessages(ctx context.Context, text string) []drafts.Said {
 // told is what a message says, in plain text.
 func told(m api.Message, from string) drafts.Said {
 	ms, _ := strconv.ParseInt(m.CreateTime, 10, 64)
-	text := []rune(strings.TrimSpace(mediaKey.ReplaceAllString(extractMessageText(m), "[$1]")))
+	said := strings.TrimPrefix(extractMessageText(m), "[card] ")
+	text := []rune(strings.TrimSpace(mediaKey.ReplaceAllString(said, "[$1]")))
 	if len(text) > 4000 {
 		text = append(text[:4000], '…')
 	}
@@ -577,21 +581,80 @@ func (l larkMessenger) sender(s *api.MessageSender) string {
 	if s.ID == config.GetAppID() {
 		return "" // the page knows what the bot is called
 	}
-	if s.SenderType == "app" {
-		return "A bot"
-	}
 	if name, ok := senderNames.Load(s.ID); ok {
 		return name.(string)
 	}
 	name, err := l.Person(s.ID)
-	if err != nil {
+	if err != nil || name == "" {
+		if s.SenderType == "app" {
+			return "A bot"
+		}
 		return "Someone"
 	}
 	senderNames.Store(s.ID, name)
 	return name
 }
 
+// app is another bot's name, from the app id its messages carry.
+func (l larkMessenger) app(id string) (string, error) {
+	var resp struct {
+		api.BaseResponse
+		Data struct {
+			App struct {
+				Name string `json:"app_name"`
+			}
+		}
+	}
+	if err := l.client.GetWithTenantToken("/application/v6/applications/"+url.PathEscape(id)+"?lang=en_us", &resp); err != nil {
+		return "", err
+	}
+	if resp.Code != 0 {
+		return "", fmt.Errorf("lark %d: %s", resp.Code, resp.Msg)
+	}
+	return resp.Data.App.Name, nil
+}
+
+// self is the writing bot's own open_id, or "" when Lark does not say.
+func (l larkMessenger) self() string {
+	var resp struct {
+		api.BaseResponse
+		Bot struct {
+			ID string `json:"open_id"`
+		}
+	}
+	if err := l.client.GetWithTenantToken("/bot/v3/info", &resp); err != nil {
+		return ""
+	}
+	return resp.Bot.ID
+}
+
+// bots names the other bots in a chat, so that one can be tagged and read by name.
+// Without the answer the chat is still described.
+func (l larkMessenger) bots(chatID string, names map[string]string) {
+	var resp struct {
+		api.BaseResponse
+		Data struct {
+			Items []struct {
+				ID   string `json:"bot_id"`
+				Name string `json:"bot_name"`
+			}
+		}
+	}
+	if err := l.client.GetWithTenantToken("/im/v1/chats/"+url.PathEscape(chatID)+"/members/bots", &resp); err != nil || resp.Code != 0 {
+		return
+	}
+	own := l.self() // the bot that writes is not somebody to tag
+	for _, b := range resp.Data.Items {
+		if b.ID != "" && b.Name != "" && b.ID != own {
+			names[b.ID] = b.Name
+		}
+	}
+}
+
 func (l larkMessenger) Person(openID string) (string, error) {
+	if strings.HasPrefix(openID, "cli_") {
+		return l.app(openID)
+	}
 	var resp struct {
 		api.BaseResponse
 		Data struct{ User struct{ Name string } }

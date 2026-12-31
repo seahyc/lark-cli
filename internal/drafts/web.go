@@ -470,7 +470,7 @@ func lines(p Payload, names map[string]string) [][]Segment {
 	if p.MsgType == "text" {
 		var c struct{ Text string }
 		json.Unmarshal([]byte(p.Content), &c)
-		for _, line := range strings.Split(c.Text, "\n") {
+		for _, line := range strings.Split(atNames(c.Text), "\n") {
 			out = append(out, []Segment{{Text: line}})
 		}
 		return out
@@ -618,7 +618,7 @@ func (p *Page) wait(w http.ResponseWriter, r *http.Request) {
 func (p *Page) stamp() string { return fmt.Sprintf("%s-%d", p.boot, p.store.version) }
 
 func (p *Page) view(d *Draft, around *talk) view {
-	v := view{ID: d.ID, Rev: d.Rev, Hash: d.Payload.Hash(), To: d.To, Reply: d.Reply, Why: d.Why,
+	v := view{ID: d.ID, Rev: d.Rev, Hash: d.Payload.Hash(), To: d.To, Reply: d.Reply, Why: atNames(d.Why),
 		Lines: lines(d.Payload, d.Names), Text: d.Readable(), Images: d.Images, Sender: p.cfg.SenderName, Threads: d.Origins,
 		Expires: d.Expires, Warnings: d.Warnings, Edited: d.Edited, Merged: len(d.Sources) > 0, Parts: d.Sources,
 		Changes: d.State == Changes, Held: d.State == Held, Feedback: d.Feedback, Before: d.Before, Changed: d.Changed,
