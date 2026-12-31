@@ -993,5 +993,5 @@ func init() {
 	draftServeCmd.Flags().StringVar(&draftServeState, "state", "", "File that keeps the drafts (required)")
 	draftServeCmd.MarkFlagRequired("config")
 	draftServeCmd.MarkFlagRequired("state")
-	draftCmd.AddCommand(draftAskCmd, draftReviewCmd, draftAnswerCmd, draftAddCmd, draftReplaceCmd, draftWithdrawCmd, draftHoldCmd, draftListCmd, draftShowCmd, draftServeCmd, draftCourierCmd)
+	draftCmd.AddCommand(draftAskCmd, draftReviewCmd, draftAnswerCmd, draftAddCmd, draftReplaceCmd, draftWithdrawCmd, draftHoldCmd, draftListCmd, draftShowCmd, draftFilesCmd, draftServeCmd, draftCourierCmd)
 }

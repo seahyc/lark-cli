@@ -114,12 +114,13 @@ type Proof struct {
 // Feedback is what the owner wrote about a draft for its session. Taken is
 // when the session's machine handed it over.
 type Feedback struct {
-	Text  string    `json:"text"`          // as the session gets it
-	Own   string    `json:"own,omitempty"` // as the owner reads it again, when that is shorter
-	Notes []Note    `json:"notes,omitempty"`
-	At    time.Time `json:"at"`
-	Seq   int64     `json:"seq"`
-	Taken time.Time `json:"taken,omitzero"`
+	Text  string     `json:"text"`          // as the session gets it
+	Own   string     `json:"own,omitempty"` // as the owner reads it again, when that is shorter
+	Notes []Note     `json:"notes,omitempty"`
+	Files []Attached `json:"files,omitempty"`
+	At    time.Time  `json:"at"`
+	Seq   int64      `json:"seq"`
+	Taken time.Time  `json:"taken,omitzero"`
 }
 
 type Draft struct {
@@ -1048,7 +1049,7 @@ func (s *Store) Ask(id string, rev int, w Words) error {
 		t.State, t.Expires = Changes, s.now().Add(t.life())
 		t.Rev++
 		s.tell(t, Event{State: Changes, To: t.To, Note: text, Text: about, Changed: d.Edited || merged > 0, Merged: merged})
-		t.Feedback = append(t.Feedback, Feedback{Text: text, Own: own, Notes: w.Notes, At: s.now(), Seq: s.data.Seq})
+		t.Feedback = append(t.Feedback, Feedback{Text: text, Own: own, Notes: w.Notes, Files: w.Files, At: s.now(), Seq: s.data.Seq})
 	}
 	return s.save()
 }
@@ -1297,6 +1298,7 @@ func (s *Store) Sweep() error {
 		}
 	}
 	s.sweepImages()
+	s.sweepAttached()
 	if !changed {
 		return nil
 	}

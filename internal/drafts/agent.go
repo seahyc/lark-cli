@@ -246,6 +246,13 @@ func (s *Store) AgentHandler() http.Handler {
 		}
 		return map[string][]byte{"data": raw}, nil
 	})
+	handle("GET /agent/files/{sha}", func(c Client, r *http.Request) (any, error) {
+		raw, err := s.attachment(r.PathValue("sha"))
+		if err != nil {
+			return nil, problem(404, "That file is not here any more.")
+		}
+		return map[string][]byte{"data": raw}, nil
+	})
 	handle("GET /agent/events", func(c Client, r *http.Request) (any, error) {
 		seconds, _ := strconv.Atoi(r.URL.Query().Get("wait"))
 		deadline := time.After(time.Duration(min(max(seconds, 0), 50)) * time.Second)
@@ -296,33 +303,34 @@ func (o *Origin) on(c Client) error {
 
 // Brief is a draft as its author sees it.
 type Brief struct {
-	ID        string    `json:"id"`
-	State     string    `json:"state"`
-	Origin    string    `json:"origin"`
-	Title     string    `json:"title,omitempty"`
-	To        Place     `json:"to"`
-	Reply     *Quote    `json:"reply,omitempty"`
-	Why       string    `json:"why"`
-	Text      string    `json:"text"`
-	Images    []Image   `json:"images,omitempty"`
-	Warnings  []string  `json:"warnings,omitempty"`
-	Note      string    `json:"note,omitempty"`
-	Until     string    `json:"until,omitempty"`
-	SendAt    time.Time `json:"send_at,omitzero"` // approved once the state is scheduled, a proposal before
-	Stopped   string    `json:"stopped,omitempty"`
-	Feedback  []string  `json:"feedback,omitempty"`
-	MessageID string    `json:"message_id,omitempty"`
-	Expires   time.Time `json:"expires"`
-	Page      string    `json:"page"`
-	Question  *Question `json:"question,omitempty"`
-	Answer    *Answer   `json:"answer,omitempty"`
-	Outside   *Outside  `json:"outside,omitempty"`
-	ReplyTo   string    `json:"parent_id,omitempty"`
-	Rev       int       `json:"rev"`
-	Ref       string    `json:"ref,omitempty"`
-	Claiming  bool      `json:"claiming,omitempty"`
-	Tags      []string  `json:"tags,omitempty"`      // who it mentions
-	Unsettled []string  `json:"unsettled,omitempty"` // names that tag nobody: it cannot be sent until they are settled
+	ID        string     `json:"id"`
+	State     string     `json:"state"`
+	Origin    string     `json:"origin"`
+	Title     string     `json:"title,omitempty"`
+	To        Place      `json:"to"`
+	Reply     *Quote     `json:"reply,omitempty"`
+	Why       string     `json:"why"`
+	Text      string     `json:"text"`
+	Images    []Image    `json:"images,omitempty"`
+	Files     []Attached `json:"files,omitempty"` // what the owner attached
+	Warnings  []string   `json:"warnings,omitempty"`
+	Note      string     `json:"note,omitempty"`
+	Until     string     `json:"until,omitempty"`
+	SendAt    time.Time  `json:"send_at,omitzero"` // approved once the state is scheduled, a proposal before
+	Stopped   string     `json:"stopped,omitempty"`
+	Feedback  []string   `json:"feedback,omitempty"`
+	MessageID string     `json:"message_id,omitempty"`
+	Expires   time.Time  `json:"expires"`
+	Page      string     `json:"page"`
+	Question  *Question  `json:"question,omitempty"`
+	Answer    *Answer    `json:"answer,omitempty"`
+	Outside   *Outside   `json:"outside,omitempty"`
+	ReplyTo   string     `json:"parent_id,omitempty"`
+	Rev       int        `json:"rev"`
+	Ref       string     `json:"ref,omitempty"`
+	Claiming  bool       `json:"claiming,omitempty"`
+	Tags      []string   `json:"tags,omitempty"`      // who it mentions
+	Unsettled []string   `json:"unsettled,omitempty"` // names that tag nobody: it cannot be sent until they are settled
 }
 
 // Waits says that the draft is not decided and sent yet. A merged one waits as
@@ -355,7 +363,7 @@ func (s *Store) brief(d *Draft, err error) (any, error) {
 	}
 	s.mu.Unlock()
 	return &Brief{Tags: tags, Unsettled: unsettled, Question: d.Question, Answer: d.Answer, Feedback: feedback, ID: d.ID, State: d.State, Origin: d.Origins[0].ID, Title: d.Origins[0].Title, To: d.To, Reply: d.Reply, Why: d.Why,
-		Text: d.Readable(), Images: d.Images, Warnings: d.Warnings, Note: d.Note, Until: d.Until, SendAt: d.SendAt, Stopped: d.Stopped, MessageID: d.MessageID, Expires: d.Expires,
+		Text: d.Readable(), Images: d.Images, Files: d.files(), Warnings: d.Warnings, Note: d.Note, Until: d.Until, SendAt: d.SendAt, Stopped: d.Stopped, MessageID: d.MessageID, Expires: d.Expires,
 		Outside: d.Payload.Outside, ReplyTo: d.Payload.ParentID, Rev: d.Rev, Ref: d.Ref, Claiming: d.Claiming, Page: s.here().Origin + "/#" + d.ID}, nil
 }
 
