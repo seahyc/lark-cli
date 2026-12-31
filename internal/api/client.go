@@ -10,12 +10,21 @@ import (
 	"time"
 
 	"github.com/yjwong/lark-cli/internal/auth"
+	"github.com/yjwong/lark-cli/internal/config"
 )
 
 const (
 	baseURL        = "https://open.larksuite.com/open-apis"
 	defaultTimeout = 30 * time.Second
 )
+
+// apiBase is where API calls go: Lark, or the forwarder this machine was given.
+func apiBase() string {
+	if base := config.GetAPIBaseURL(); base != "" {
+		return base
+	}
+	return baseURL
+}
 
 // Client is the Lark API client
 type Client struct {
@@ -74,7 +83,7 @@ func (c *Client) doRequest(method, path string, body interface{}, result interfa
 		}
 	}
 
-	url := baseURL + path
+	url := apiBase() + path
 	retryable := isWriteMethod(method)
 
 	attempt := func() ([]byte, int, error) {
@@ -181,7 +190,7 @@ func (c *Client) doRequestWithTenantToken(method, path string, body interface{},
 		return err
 	}
 
-	url := baseURL + path
+	url := apiBase() + path
 	retryable := isWriteMethod(method)
 
 	attempt := func() ([]byte, int, error) {
@@ -266,7 +275,7 @@ func (c *Client) DownloadWithTenantToken(path string) (io.ReadCloser, string, er
 		return nil, "", err
 	}
 
-	url := baseURL + path
+	url := apiBase() + path
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to create request: %w", err)
@@ -301,7 +310,7 @@ func (c *Client) Download(path string) (io.ReadCloser, string, error) {
 		return nil, "", err
 	}
 
-	url := baseURL + path
+	url := apiBase() + path
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to create request: %w", err)

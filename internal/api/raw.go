@@ -36,7 +36,7 @@ func (c *Client) DoRawRequest(method, path string, params, data map[string]inter
 	}
 
 	// Normalize path
-	fullURL := NormalizeAPIPath(baseURL, path)
+	fullURL := NormalizeAPIPath(apiBase(), path)
 
 	// Append query params
 	if len(params) > 0 {

@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/yjwong/lark-cli/internal/auth"
+	"github.com/yjwong/lark-cli/internal/config"
 	"github.com/yjwong/lark-cli/internal/output"
 	"github.com/yjwong/lark-cli/internal/scopes"
 )
@@ -21,6 +22,9 @@ var calCmd = &cobra.Command{
 // validateScopeGroup checks if the required scope group is granted
 // and exits with a helpful error message if not
 func validateScopeGroup(groupName string) {
+	if config.GetAPIBaseURL() != "" {
+		return // the forwarder signs in, and says what it allows
+	}
 	store := auth.GetTokenStore()
 
 	// First check if authenticated at all

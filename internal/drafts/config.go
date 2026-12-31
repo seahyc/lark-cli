@@ -93,8 +93,8 @@ func (c *Config) check() error {
 		if a.Name == "" || a.Prefix == "" || len(a.TokenSHA256) != 64 {
 			return fmt.Errorf("client %d needs a name, a prefix and a token_sha256", i)
 		}
-		if a.Only != "" && (a.Only != recipientsOnly || a.Bot) {
-			return fmt.Errorf("client %d: only can be %q, without bot", i, recipientsOnly)
+		if a.Only != "" && (onlyFor[a.Only] == nil || a.Bot) {
+			return fmt.Errorf("client %d: only can be %q or %q, without bot", i, recipientsOnly, draftsOnly)
 		}
 		for _, b := range c.Clients[:i] {
 			if strings.HasPrefix(a.Prefix, b.Prefix) || strings.HasPrefix(b.Prefix, a.Prefix) {

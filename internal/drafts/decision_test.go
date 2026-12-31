@@ -176,8 +176,17 @@ func TestTheDoorRecordsOnlyForItsOwnMachine(t *testing.T) {
 	if c := try("mac", "t3:one"); c != 403 {
 		t.Fatal(c)
 	}
-	if c := try("mac", "t3-mac:x"); c != 200 {
+	if c := try("mac", "t3-mac:x"); c != 403 {
+		t.Fatalf("another machine answered it: %d", c)
+	}
+	if got := w.store.data.Drafts[d.ID]; got.Answer != nil || got.State != Waiting {
+		t.Fatalf("a refused answer changed the question: %+v", got)
+	}
+	if c := try("thinkpad", "t3:another"); c != 200 {
 		t.Fatal(c)
+	}
+	if by := w.store.data.Drafts[d.ID].Answer.Said.Recorded.Machine; by != "ThinkPad" {
+		t.Fatalf("the page cannot say who reported it: %q", by)
 	}
 }
 

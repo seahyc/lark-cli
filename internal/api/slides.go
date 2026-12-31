@@ -128,7 +128,7 @@ func (c *Client) UploadMedia(filePath, parentType, parentNode string) (string, e
 	}
 	_ = mw.Close()
 
-	req, err := http.NewRequest("POST", baseURL+"/drive/v1/medias/upload_all", &buf)
+	req, err := http.NewRequest("POST", apiBase()+"/drive/v1/medias/upload_all", &buf)
 	if err != nil {
 		return "", err
 	}

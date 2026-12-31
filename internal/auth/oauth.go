@@ -285,6 +285,9 @@ func EnsureValidToken() error {
 }
 
 func ensureValidToken() error {
+	if config.GetAPIBaseURL() != "" {
+		return nil // the forwarder has it
+	}
 	store := GetTokenStore()
 
 	if store.IsValid() {
@@ -322,6 +325,9 @@ func EnsureValidTenantToken() error {
 }
 
 func ensureValidTenantToken() error {
+	if config.GetAPIBaseURL() != "" {
+		return fmt.Errorf("this machine reaches Lark through a forwarder (api.base_url), which has no bot identity; use --as user")
+	}
 	store := GetTenantTokenStore()
 
 	if store.IsValid() {

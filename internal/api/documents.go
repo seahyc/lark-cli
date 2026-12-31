@@ -321,7 +321,7 @@ func (c *Client) UploadDriveFile(filePath, parentToken, parentType string) (stri
 	}
 	writer.Close()
 
-	url := baseURL + "/drive/v1/files/upload_all"
+	url := apiBase() + "/drive/v1/files/upload_all"
 	req, err := http.NewRequest("POST", url, &body)
 	if err != nil {
 		return "", fmt.Errorf("failed to create request: %w", err)
@@ -405,7 +405,7 @@ func (c *Client) uploadDriveFileMultipart(file *os.File, size int64, fileName, p
 		}
 		writer.Close()
 
-		req, err := http.NewRequest("POST", baseURL+"/drive/v1/files/upload_part", &partBody)
+		req, err := http.NewRequest("POST", apiBase()+"/drive/v1/files/upload_part", &partBody)
 		if err != nil {
 			return "", fmt.Errorf("failed to create request for block %d: %w", seq, err)
 		}

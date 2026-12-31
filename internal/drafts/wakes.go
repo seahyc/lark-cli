@@ -45,7 +45,7 @@ func (e Event) wakeID() string { return fmt.Sprintf("draft-%s-%d", e.DraftID, e.
 
 func (s *Store) target(origin string) string {
 	for _, c := range s.cfg.Clients {
-		if strings.HasPrefix(origin, c.Prefix) && !c.Bot {
+		if strings.HasPrefix(origin, c.Prefix) && !c.fetches() {
 			return strings.TrimSuffix(c.Prefix, ":")
 		}
 	}

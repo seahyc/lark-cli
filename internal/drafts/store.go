@@ -1240,7 +1240,7 @@ func (s *Store) Events(prefix string) ([]Event, <-chan struct{}) {
 	defer s.mu.Unlock()
 	out := []Event{}
 	for _, e := range s.data.Events {
-		if strings.HasPrefix(e.Origin, prefix) && (s.cfg.Wakes == nil || s.isBot(prefix)) {
+		if strings.HasPrefix(e.Origin, prefix) && (s.cfg.Wakes == nil || s.fetches(prefix)) {
 			out = append(out, e)
 		}
 	}
