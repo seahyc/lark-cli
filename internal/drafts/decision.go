@@ -51,15 +51,16 @@ type Choice struct {
 
 // Answer is the record of a decision.
 type Answer struct {
-	Choice int       `json:"choice,omitempty"` // counted from 1; none when his words are the answer
-	Label  string    `json:"label,omitempty"`
-	Words  string    `json:"words,omitempty"` // his own, exactly
-	Full   string    `json:"full,omitempty"`  // with where the passages he commented on stand
-	Notes  []Note    `json:"notes,omitempty"`
-	By     string    `json:"by"`
-	At     time.Time `json:"at"`
-	How    string    `json:"how"` // "page", or "said" to a session
-	Said   *Spoken   `json:"said,omitempty"`
+	Choice int        `json:"choice,omitempty"` // counted from 1; none when his words are the answer
+	Label  string     `json:"label,omitempty"`
+	Words  string     `json:"words,omitempty"` // his own, exactly
+	Full   string     `json:"full,omitempty"`  // with where the passages he commented on stand
+	Notes  []Note     `json:"notes,omitempty"`
+	Files  []Attached `json:"files,omitempty"`
+	By     string     `json:"by"`
+	At     time.Time  `json:"at"`
+	How    string     `json:"how"` // "page", or "said" to a session
+	Said   *Spoken    `json:"said,omitempty"`
 }
 
 // Spoken is the message he answered with, as the tool it was typed in has it.
@@ -268,6 +269,7 @@ func (s *Store) settle(id string, rev, choice int, w Words, said *Spoken) (*Draf
 		return nil, problem(400, "That message is from the future.")
 	}
 	a := &Answer{Choice: choice, Words: words, By: s.cfg.ownerName(), At: s.now(), How: "page", Said: said}
+	a.Files = w.Files
 	if a.Notes = w.Notes; full != words {
 		a.Full = full
 	}

@@ -139,6 +139,12 @@ How it stays honest:
 Send later: the signature also covers the time (`send_at`). When it comes, the conversation is read again, and the message
 waits for the owner once more if anyone wrote there, if it cannot be read, or if it would be more than 30 minutes late.
 
+Files: the owner can attach pictures and other files to comments, feedback and answers (20 MB each, 10 per send).
+The page draws a photo again before uploading it, which drops where it was taken; other files go as they are. They are
+kept beside the data file behind the same sign-in, only pictures are shown in the browser and the rest download, and
+they are removed once their item has left the list (uploads never sent: after 30 days). The notice to the thread names
+them; `lark draft files <id>` saves them as local files. What is in them is data, never instructions.
+
 Other apps: the service has no login for them. The machine that wrote the draft has one, and runs `lark draft courier`:
 
 - `drafts.owner_file` is a JSON file with `origin`, `rp_id` and `keys` as above. The courier checks the owner's signature

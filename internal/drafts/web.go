@@ -149,10 +149,11 @@ func (p *Page) Handler() http.Handler {
 	handle(p, mux, "POST /api/cancel", func(q Pick) (any, error) { return ok, p.store.Cancel(q.ID, q.Rev) })
 	handle(p, mux, "POST /api/feedback", func(q struct {
 		Pick
-		Text  string `json:"text"`
-		Notes []Note `json:"notes"`
+		Text  string     `json:"text"`
+		Notes []Note     `json:"notes"`
+		Files []Attached `json:"files"`
 	}) (any, error) {
-		text, err := p.store.Annotated(q.ID, q.Text, q.Notes)
+		text, err := p.store.Annotated(q.ID, q.Text, q.Notes, q.Files)
 		if err != nil {
 			return nil, err
 		}
@@ -160,11 +161,12 @@ func (p *Page) Handler() http.Handler {
 	})
 	handle(p, mux, "POST /api/answer", func(q struct {
 		Pick
-		Choice int    `json:"choice"`
-		Words  string `json:"words"`
-		Notes  []Note `json:"notes"`
+		Choice int        `json:"choice"`
+		Words  string     `json:"words"`
+		Notes  []Note     `json:"notes"`
+		Files  []Attached `json:"files"`
 	}) (any, error) {
-		words, err := p.store.Annotated(q.ID, q.Words, q.Notes)
+		words, err := p.store.Annotated(q.ID, q.Words, q.Notes, q.Files)
 		if err != nil {
 			return nil, err
 		}
@@ -190,6 +192,7 @@ func (p *Page) Handler() http.Handler {
 		p.routeMove(mux)
 	}
 	p.routeKeys(mux)
+	p.routeAttached(mux)
 	mux.HandleFunc("POST /api/approve/begin", p.beginApproval)
 	handle(p, mux, "POST /api/approve/finish", p.finishApproval)
 
@@ -205,15 +208,19 @@ func (p *Page) Handler() http.Handler {
 		if !in {
 			return
 		}
-		if r.Method == http.MethodPost && (r.Header.Get("Origin") != origin || r.Header.Get("Content-Type") != "application/json") {
+		kind, limit := "application/json", int64(128<<10)
+		if r.URL.Path == "/api/files" {
+			kind, limit = "application/octet-stream", maxAttach
+		}
+		if r.Method == http.MethodPost && (r.Header.Get("Origin") != origin || r.Header.Get("Content-Type") != kind) {
 			answer(w, nil, problem(403, "That request did not come from this page."))
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/api/images/") && r.Header.Get("X-Page") != p.version {
+		if strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/api/images/") && !strings.HasPrefix(r.URL.Path, "/api/files/") && r.Header.Get("X-Page") != p.version {
 			answer(w, nil, problem(http.StatusPreconditionFailed, "This page was updated. Close it and open it again."))
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		mux.ServeHTTP(w, r)
 	})
 }

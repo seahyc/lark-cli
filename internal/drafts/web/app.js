@@ -44,7 +44,7 @@ async function call(path, body, signal) {
   });
   const answer = await response.json().catch(() => ({}));
   // An older page may not show everything a message has, so it is never left open.
-  if (response.status === 412 && !typed.has(chosen) && Date.now() - (sessionStorage.reloaded || 0) > 10000) {
+  if (response.status === 412 && !typed.has(chosen) && !uploading.size && Date.now() - (sessionStorage.reloaded || 0) > 10000) {
     sessionStorage.reloaded = Date.now();
     location.reload();
     await new Promise(() => {});
@@ -272,14 +272,111 @@ function dialog(box, close) {
   box.showModal();
 }
 
+// ---- files he attaches ----
+
+const MAX_FILE = 20 * 2 ** 20, MAX_FILES = 10, MAX_SIDE = 4096;
+const files = new Map(); // draft id -> what he attached beside the box, saved with what he wrote
+const uploading = new Map(); // box -> what is on its way to it
+const fileSize = (n) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`);
+const fileAt = (f) => `/api/files/${f.sha256}`;
+const download = (f) => `${fileAt(f)}?name=${encodeURIComponent(f.name)}`;
+
+// A photo is drawn again before it leaves his device, so where it was taken does not go with it.
+async function clean(file) {
+  if (!/^image\/(jpeg|png|webp|heic|heif|avif|tiff)$/.test(file.type) && !/\.(heic|heif)$/i.test(file.name)) return file;
+  let picture;
+  try { picture = await createImageBitmap(file, { imageOrientation: "from-image" }); } catch {
+    throw new Error(`${file.name} can’t be read here, so its location can’t be removed. Attach it as a JPEG or PNG.`);
+  }
+  const scale = Math.min(1, MAX_SIDE / Math.max(picture.width, picture.height));
+  const canvas = make("canvas", { width: Math.round(picture.width * scale) || 1, height: Math.round(picture.height * scale) || 1 });
+  canvas.getContext("2d").drawImage(picture, 0, 0, canvas.width, canvas.height);
+  picture.close();
+  const type = /png|webp/.test(file.type) ? "image/png" : "image/jpeg";
+  const blob = await new Promise((done) => canvas.toBlob(done, type, 0.92));
+  if (!blob) throw new Error(`${file.name} can’t be prepared here. Try a smaller picture.`);
+  return new File([blob], file.name.replace(/\.[^.]*$/, "") + (type === "image/png" ? ".png" : ".jpg"), { type });
+}
+
+async function upload(file) {
+  const ready = await clean(file);
+  if (!ready.size) throw new Error(`${file.name} is empty.`);
+  if (ready.size > MAX_FILE) throw new Error(`${file.name} is over 20 MB.`);
+  const response = await fetch("/api/files?name=" + encodeURIComponent(ready.name || "file"), { method: "POST", headers: { "Content-Type": "application/octet-stream", "X-Page": VERSION }, body: ready });
+  const answer = await response.json().catch(() => ({}));
+  if (response.status === 401) gate();
+  if (!response.ok) throw new Error(answer.error || `${file.name} didn’t upload. Try again.`);
+  return answer;
+}
+
+// What is on its way to a box is there before what the box holds is sent.
+const arrived = (key) => Promise.all([...(uploading.get(key) || [])].map((u) => u.done));
+const redraw = (key) => { for (const list of document.querySelectorAll(".chips")) if (list.dataset.box === key) list.draw(); };
+
+// One file chooser, outside what is drawn again: the list may change while he chooses.
+let picking = null;
+const chooser = make("input", { type: "file", multiple: true, hidden: true, id: "chooser" });
+chooser.onchange = () => { picking?.([...chooser.files]); chooser.value = ""; };
+
+// The files of one box: the button that picks them and the list of what is there. Paste
+// and drop reach it too. `list` gives what is attached, `keep` saves it.
+function attacher(key, list, keep, changed = () => {}) {
+  const chips = make("ul", { className: "chips", ariaLabel: "Attached files" });
+  chips.dataset.box = key;
+  chips.draw = () => {
+    chips.replaceChildren(...list().map((f) => {
+      const drop = make("button", { type: "button", textContent: "×", ariaLabel: `Remove ${f.name}` });
+      drop.onclick = () => { keep(list().filter((o) => o !== f)); redraw(key); };
+      return make("li", {}, f.image ? make("img", { src: fileAt(f), alt: "" }) : "", make("span", { textContent: `${f.name} · ${fileSize(f.size)}` }), drop);
+    }), ...[...(uploading.get(key) || [])].map((u) => make("li", { className: "coming" }, make("span", { textContent: `Uploading ${u.name}…` }))));
+    changed();
+  };
+  const add = (picked) => {
+    for (const file of picked) {
+      const on = uploading.get(key) || new Set();
+      if (list().length + on.size >= MAX_FILES) { say(`Attach ${MAX_FILES} files at most.`); break; }
+      const one = { name: file.name || "file" };
+      uploading.set(key, on.add(one));
+      const over = () => { on.delete(one); if (!on.size) uploading.delete(key); };
+      one.done = upload(file).then((f) => { over(); keep([...list(), f]); redraw(key); }, (error) => { over(); redraw(key); say(error.message); throw error; });
+      one.done.catch(() => {});
+    }
+    redraw(key);
+  };
+  const pick = make("button", { type: "button", className: "text attach", textContent: "Attach" });
+  pick.onclick = () => { picking = add; chooser.click(); };
+  const reach = (area, over) => {
+    area.addEventListener("paste", (e) => {
+      const pasted = [...e.clipboardData.files];
+      if (!pasted.length || e.clipboardData.getData("text/plain")) return; // words are pasted as words
+      e.preventDefault();
+      add(pasted);
+    });
+    over.addEventListener("drop", (e) => { if (!e.dataTransfer.files.length) return; e.preventDefault(); add([...e.dataTransfer.files]); });
+  };
+  chips.draw();
+  return { pick, chips, reach };
+}
+// A file dropped beside a box must not open in place of the page.
+for (const kind of ["dragover", "drop"]) addEventListener(kind, (e) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); });
+
+// Files he has sent: pictures as they look, the rest by name, to download.
+function handed(list) {
+  if (!list?.length) return "";
+  return make("div", { className: "files" }, ...list.map((f) => (f.image
+    ? make("a", { href: fileAt(f), target: "_blank", rel: "noreferrer", title: f.name }, make("img", { src: fileAt(f), alt: f.name, loading: "lazy" }))
+    : make("a", { className: "doc", href: download(f), download: f.name, textContent: `${f.name} · ${fileSize(f.size)}` }))));
+}
+const sentWith = (x) => [...(x?.files || []), ...(x?.notes || []).flatMap((n) => n.files || [])];
+
 // ---- comments on a passage or an area ----
 
 const SAVED = "feedback";
 function save() {
   const all = {}, at = Date.now();
-  for (const id of new Set([...typed.keys(), ...notes.keys()])) {
+  for (const id of new Set([...typed.keys(), ...notes.keys(), ...files.keys()])) {
     if (find(id)?.parts) parts.set(id, find(id).parts);
-    all[id] = { text: typed.get(id), notes: notes.get(id), at: ages.get(id) || at, parts: parts.get(id) };
+    all[id] = { text: typed.get(id), notes: notes.get(id), files: files.get(id), at: ages.get(id) || at, parts: parts.get(id) };
   }
   try { localStorage.setItem(SAVED, JSON.stringify(all)); } catch { say("This browser can’t keep your comments. Share them before you close the page."); }
 }
@@ -288,32 +385,37 @@ const parts = new Map(); // id of a combined draft -> the drafts in it
 function load() {
   let all = {};
   try { all = JSON.parse(localStorage.getItem(SAVED)) || {}; } catch { /* nothing readable is kept */ }
-  typed.clear(); notes.clear(); ages.clear(); parts.clear();
+  typed.clear(); notes.clear(); files.clear(); ages.clear(); parts.clear();
   for (const [id, kept] of Object.entries(all)) {
     if (Date.now() - kept.at > 30 * 864e5) continue; // the draft is long gone
     ages.set(id, kept.at);
     if (kept.text) typed.set(id, kept.text);
     if (kept.parts) parts.set(id, kept.parts);
-    const list = kept.notes?.filter((n) => n?.id && n.comment);
+    if (kept.files?.length) files.set(id, kept.files);
+    const list = kept.notes?.filter((n) => n?.id && (n.comment || n.files?.length));
     if (list?.length) notes.set(id, list);
   }
 }
 addEventListener("storage", (e) => { if (e.key !== SAVED) return; load(); if (!typing()) render(true); }); // another tab
 function write(id, text) { if (text?.trim()) typed.set(id, text); else typed.delete(id); save(); }
+function hold(id, list) { if (list?.length) files.set(id, list); else files.delete(id); save(); }
 function pin(id, list) { if (list?.length) notes.set(id, list); else notes.delete(id); save(); if (items.size) goAlong(); }
 // Takes out what a request carried. What he wrote while it was on its way stays.
-const carry = (d) => ({ text: typed.get(d.id) || "", list: [...of(d)] });
-function sent(id, { text, list }) {
+const carry = (d) => ({ text: typed.get(d.id) || "", list: [...of(d)], files: [...(files.get(d.id) || [])] });
+const unchanged = (a, b) => a.id === b.id && a.comment === b.comment && (a.files || []).length === (b.files || []).length;
+function sent(id, { text, list, files: gone }) {
+  hold(id, files.get(id)?.filter((f) => !gone.some((g) => g.sha256 === f.sha256)));
   if ((typed.get(id) || "") === text) typed.delete(id);
-  for (const o of find(id)?.parts || parts.get(id) || []) if (notes.has(o)) pin(o, notes.get(o).filter((n) => !list.some((x) => x.id === n.id && x.comment === n.comment)));
-  pin(id, (notes.get(id) || []).filter((n) => !list.some((o) => o.id === n.id && o.comment === n.comment)));
+  for (const o of find(id)?.parts || parts.get(id) || []) if (notes.has(o)) pin(o, notes.get(o).filter((n) => !list.some((x) => unchanged(x, n))));
+  pin(id, (notes.get(id) || []).filter((n) => !list.some((o) => unchanged(o, n))));
 }
 
 const notable = (d) => !!d && !d.vault && (d.group === "needs" || d.group === "changing");
 const of = (d) => notes.get(d.id) || [];
-const said = (d) => typed.has(d.id) || of(d).length > 0;
-const outgoing = (d) => of(d).map((n) => ({ quote: n.quote, before: n.before, after: n.after, start: n.start, end: n.end, draft: n.draft, rev: n.rev, image: n.image, area: n.area, comment: n.comment, earlier: earlier(d, n) }));
-const wished = (d) => { const f = d.feedback?.at(-1); return f?.own || f?.text || ""; };
+const said = (d) => typed.has(d.id) || of(d).length > 0 || files.has(d.id) || uploading.has(d.id);
+const outgoing = (d) => of(d).map((n) => ({ quote: n.quote, before: n.before, after: n.after, start: n.start, end: n.end, draft: n.draft, rev: n.rev, image: n.image, area: n.area, comment: n.comment, files: n.files, earlier: earlier(d, n) }));
+// The names of files stand in the words for the thread; here the files themselves are shown.
+const wished = (d) => { const f = d.feedback?.at(-1); return (f?.own || f?.text || "").replace(/\s*\[attached: [^\]\n]*\]/g, "").trim(); };
 const count = (n) => `${n} ${n === 1 ? "comment" : "comments"}`;
 // A comment stays with the text it is about. This says when a newer version does not have that text.
 const bare = (text) => text.replace(/\]\([^)\s]*\)|[\s*_~`[\]]+/g, "");
@@ -326,7 +428,7 @@ function earlier(d, n) {
 // the combined one, or to every part of it, as shared feedback does.
 function goAlong() {
   let moved = false;
-  for (const id of new Set([...typed.keys(), ...notes.keys()])) {
+  for (const id of new Set([...typed.keys(), ...notes.keys(), ...files.keys()])) {
     if (find(id)) continue;
     const open = OPEN.flatMap((k) => items.get(k)), whole = open.find((d) => d.parts?.includes(id));
     const to = whole ? [whole] : open.filter((d) => parts.get(id)?.includes(d.id));
@@ -335,8 +437,9 @@ function goAlong() {
       notes.set(d.id, [...of(d), ...(notes.get(id) || []).filter((n) => !of(d).some((o) => o.id === n.id))]);
       if (typed.has(id)) typed.set(d.id, [typed.get(d.id), typed.get(id)].filter(Boolean).join("\n\n"));
       if (!of(d).length) notes.delete(d.id);
+      if (files.has(id)) files.set(d.id, [...(files.get(d.id) || []).filter((f) => !files.get(id).some((o) => o.sha256 === f.sha256)), ...files.get(id)]);
     }
-    typed.delete(id); notes.delete(id); moved = true;
+    typed.delete(id); notes.delete(id); files.delete(id); moved = true;
   }
   if (moved) save();
 }
@@ -350,9 +453,17 @@ function comment(d, about, done) {
   const area = make("textarea", { rows: 3, value: about.comment || "", placeholder: "Your comment", ariaLabel: "Your comment" });
   const add = make("button", { type: "button", className: "primary" }, "Save comment", cap("↵")), close = make("button", { type: "button", className: "quiet", textContent: "Cancel" });
   const box = make("dialog", { className: "note" }, about.quote || about.image ? make("blockquote", {}, ...(about.quote ? cited(about) : [`${about.name}, the area you marked`])) : "", area, make("div", { className: "does" }, close, add));
-  add.onclick = () => {
-    if (!area.value.trim()) return area.focus();
-    const note = { id: crypto.randomUUID(), draft: d.id, rev: d.rev, ...about, comment: area.value.trim() }, list = of(d);
+  const key = "note:" + crypto.randomUUID();
+  let mine = [...(about.files || [])];
+  const with_ = attacher(key, () => mine, (list) => { mine = list; });
+  box.insertBefore(with_.chips, box.lastChild);
+  box.lastChild.prepend(with_.pick);
+  with_.reach(area, box);
+  add.onclick = async () => {
+    if (uploading.has(key)) { add.disabled = true; try { await arrived(key); } catch { return; } finally { add.disabled = false; } }
+    if (!box.open) return; // he gave it up while a file was on its way
+    if (!area.value.trim() && !mine.length) return area.focus();
+    const note = { id: crypto.randomUUID(), draft: d.id, rev: d.rev, ...about, comment: area.value.trim(), files: mine }, list = of(d);
     pin(d.id, list.some((n) => n.id === note.id) ? list.map((n) => (n.id === note.id ? note : n)) : [...list, note]);
     box.close();
     render(true);
@@ -375,7 +486,7 @@ function card(d, n, open, removed) {
   const body = make("button", { type: "button", className: "body" }, n.quote || n.image ? make("em", {}, earlier(d, n) ? "Earlier version: " : "", n.quote ? `“${n.quote}”` : n.name) : "", make("span", { textContent: n.comment }));
   const drop = make("button", { type: "button", className: "drop", textContent: "×", ariaLabel: "Remove this comment" });
   const links = inline(n.comment).filter((p) => typeof p !== "string");
-  const li = make("li", {}, body, drop, links.length ? make("p", { className: "pinned-links" }, ...links) : "");
+  const li = make("li", {}, body, drop, links.length ? make("p", { className: "pinned-links" }, ...links) : "", handed(n.files));
   drop.onclick = () => { pin(d.id, of(d).filter((o) => o.id !== n.id)); render(true); removed?.(li); };
   body.onclick = () => open(n);
   li.dataset.note = n.id;
@@ -832,22 +943,28 @@ function box(d, { value, label, hint, first, second, now }) {
       if (b === main) b.append(cap(chord("go")));
     }
   };
+  const worth = () => !!area.value.trim() || files.has(d.id);
   const keep = action("Save comment", () => {
-    if (busy || !area.value.trim()) return; // what is on its way is not saved again
+    if (busy || !worth() || uploading.has(d.id)) return; // what is on its way is not saved again
     typed.delete(d.id);
-    pin(d.id, [...of(d), { id: crypto.randomUUID(), rev: d.rev, comment: area.value.trim() }]);
+    const mine = files.get(d.id);
+    files.delete(d.id);
+    pin(d.id, [...of(d), { id: crypto.randomUUID(), rev: d.rev, comment: area.value.trim(), files: mine }]);
     render(true);
     $("box")?.focus({ preventScroll: true });
   }, "text keep");
   if (!finger.matches) keep.append(cap("↵"));
   keep.onpointerdown = (e) => e.preventDefault(); // the phone's keyboard stays open
-  keep.hidden = !value.trim();
-  area.oninput = () => { write(d.id, area.value); keep.hidden = !area.value.trim(); fit(); light(); };
+  area.value = value; // worth() reads it
+  const with_ = attacher(d.id, () => files.get(d.id) || [], (list) => hold(d.id, list), () => { keep.hidden = !worth(); light(); });
+  area.oninput = () => { write(d.id, area.value); keep.hidden = !worth(); fit(); light(); };
   area.onkeydown = (e) => { if (enters(e)) { e.preventDefault(); keep.click(); } };
   area.onblur = () => setTimeout(() => { if (!typing() && !busy) render(false); }, 1000); // what came in meanwhile
   requestAnimationFrame(fit);
   light();
-  return { area, light, node: make("div", { className: "box" }, pinned(d), make("label", { htmlFor: "box", className: "aside" }, label), area, keep, make("div", { className: "does" }, first, second || "")) };
+  const node = make("div", { className: "box" }, pinned(d), make("label", { htmlFor: "box", className: "aside" }, label), area, with_.chips, make("div", { className: "tools" }, with_.pick, keep), make("div", { className: "does" }, first, second || ""));
+  with_.reach(area, node);
+  return { area, light, node };
 }
 const typing = () => (document.activeElement?.id === "box" && typed.has(chosen)) || !!document.querySelector("dialog[open]") || !!selected();
 
@@ -966,7 +1083,7 @@ function rich(text) {
   return out;
 }
 
-const verdict = (a, read) => make("section", { className: "answer" }, make("h2", { textContent: a.choice ? `${read ? "" : "Answered: "}${a.label}` : "Your answer" }), a.words ? make("blockquote", {}, ...inline(a.words)) : "",
+const verdict = (a, read) => make("section", { className: "answer" }, make("h2", { textContent: a.choice ? `${read ? "" : "Answered: "}${a.label}` : "Your answer" }), a.words ? make("blockquote", {}, ...inline(a.words)) : "", handed(sentWith(a)),
   make("p", { className: "soft" }, ...(a.how === "page" ? [`On this page, ${clock(a.at)}.`] : ["You said this in ", /^https:/.test(a.said.url || "") ? make("a", { href: a.said.url, target: "_blank", rel: "noreferrer", textContent: "a thread" }) : "a thread", `, ${clock(a.at)}. Recorded by ${title(a.said.recorded_by)}.`])));
 const picked = (d) => picks.get(d.id) ?? d.question.recommend;
 function decision(d) {
@@ -994,7 +1111,7 @@ function decision(d) {
 function ending(d, node) {
   if (d.group === "changing") {
     const last = d.feedback.at(-1);
-    node.append(make("p", { className: "soft" }, "You asked: “", ...inline(wished(d)), `”${last?.taken ? "" : " That has not reached the thread yet."}`));
+    node.append(make("p", { className: "soft" }, ...(wished(d) ? ["You asked: “", ...inline(wished(d)), "”"] : ["You sent files."]), last?.taken ? "" : " That has not reached the thread yet."), handed(sentWith(last)));
   } else if (d.note && !d.answer) node.append(make("p", { className: "soft" }, `${ended[d.state]}: `, ...inline(d.note)));
   return node;
 }
@@ -1005,8 +1122,9 @@ function answering(d) {
   const answer = action("", (b) => {
     if (!picked(d) && !said(d)) return $("box").focus();
     return during(b, d.question.link ? "Saving…" : "Answering…", async () => {
+      await arrived(d.id);
       const all = carry(d);
-      await call("/api/answer", { id: d.id, rev: d.rev, choice: picked(d), words: all.text, notes: outgoing(d) });
+      await call("/api/answer", { id: d.id, rev: d.rev, choice: picked(d), words: all.text, notes: outgoing(d), files: all.files });
       sent(d.id, all);
       stays(d);
       await refresh(true);
@@ -1066,7 +1184,8 @@ function message(d) {
   for (const w of d.warnings || []) note(inline(w), "bad");
   if (d.group === "changing") {
     const last = d.feedback.at(-1);
-    note(["You wrote: “", ...inline(wished(d)), "”"], "why");
+    note(wished(d) ? ["You wrote: “", ...inline(wished(d)), "”"] : "You sent files.", "why");
+    about.append(handed(sentWith(last)));
     if (!last?.taken) note(d.bot ? `${d.sender} is picking up your feedback.` : `Your feedback has not reached the thread yet. ${d.threads[0].machine} may be asleep or offline.`, "wait");
   } else if (d.group === "closed" && d.note) note([d.state === "rejected" ? "Your reason: " : "", ...inline(d.note)], "why");
   if (about.childNodes.length) node.append(about);
@@ -1129,7 +1248,7 @@ function dock(d) {
     const open = make("a", { className: "primary wide", href: d.vault.link, target: "_blank", rel: "noreferrer" }, "Open in agent-vault", cap(chord("go")));
     return make("div", { className: "dock" }, open);
   }
-  if (d.decided || d.state === "sending") return make("div", { className: "dock" }, settled(d), said(d) ? make("div", { className: "box" }, make("label", {}, "Never shared", make("em", { textContent: "This was settled before you shared what you wrote." })), pinned(d), typed.has(d.id) ? make("p", { className: "left", textContent: typed.get(d.id) }) : "") : "");
+  if (d.decided || d.state === "sending") return make("div", { className: "dock" }, settled(d), said(d) ? make("div", { className: "box" }, make("label", {}, "Never shared", make("em", { textContent: "This was settled before you shared what you wrote." })), pinned(d), typed.has(d.id) ? make("p", { className: "left", textContent: typed.get(d.id) }) : "", handed(files.get(d.id))) : "");
   if (d.question && d.group === "needs") return make("div", { className: "dock" }, answering(d));
   if (d.group === "scheduled") {
     const node = scheduled(d);
@@ -1157,8 +1276,9 @@ function dock(d) {
 }
 // Feedback with its comments. What he wrote is kept until it has arrived.
 async function back(d) {
+  await arrived(d.id);
   const all = carry(d);
-  await call("/api/feedback", { id: d.id, rev: d.rev, text: all.text, notes: outgoing(d) });
+  await call("/api/feedback", { id: d.id, rev: d.rev, text: all.text, notes: outgoing(d), files: all.files });
   sent(d.id, all);
   stays(d);
   await refresh(true);
@@ -1633,6 +1753,7 @@ async function follow() {
 }
 document.addEventListener("visibilitychange", () => { if (document.hidden) line?.abort(); });
 setInterval(() => { if (!document.hidden && !$("app").hidden) sidebar(); }, 60000); // the ages
+document.body.append(chooser);
 load();
 // At a new address that is not set up yet, the only way in starts from the old one.
 function arriving(error) {
