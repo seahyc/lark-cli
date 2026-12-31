@@ -44,7 +44,7 @@ type Words struct {
 	Own, Full string
 	Notes     []Note
 	Files     []Attached // on what he wrote below, not on one comment
-	Said      string // about the whole, written in the box
+	Said      string     // about the whole, written in the box
 }
 
 func plain(text string) Words { return Words{Own: text, Full: text} }

@@ -107,9 +107,16 @@ func (t *Draft) keep(w Words, at time.Time) []Told {
 		if n.On == "" {
 			add(n)
 		} else if c := t.comment(n.On); c != nil {
-			c.Replies = append(c.Replies, Remark{Text: n.Comment, Files: n.Files, At: at})
+			said := append([]string{n.Comment}, n.More...)
+			for i, text := range said {
+				r := Remark{Text: text, At: at}
+				if i == 0 {
+					r.Files = n.Files
+				}
+				c.Replies = append(c.Replies, r)
+			}
 			c.Resolved = time.Time{} // a reply opens it again
-			told = append(told, Told{ID: c.ID, About: shorten(c.Quote, 200), Text: n.Comment})
+			told = append(told, Told{ID: c.ID, About: shorten(c.Quote, 200), Text: strings.Join(said, "\n")})
 		}
 	}
 	if w.Said != "" || len(w.Files) > 0 {

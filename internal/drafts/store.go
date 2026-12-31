@@ -145,7 +145,7 @@ type Draft struct {
 	Edited   bool              `json:"edited,omitempty"` // by the owner
 	Sources  []string          `json:"sources,omitempty"`
 	Feedback []Feedback        `json:"feedback,omitempty"`
-	Before   string            `json:"before,omitempty"`  // the text the last feedback was about
+	Before   string            `json:"before,omitempty"` // the text the last feedback was about
 	Comments []Comment         `json:"comments,omitempty"`
 	Versions []Version         `json:"versions,omitempty"`
 	Changed  string            `json:"changed,omitempty"` // what its session says is new since then

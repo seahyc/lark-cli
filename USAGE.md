@@ -795,6 +795,15 @@ Output:
 
 The owner can also select a passage, or mark an area of a picture, and comment on it. Enter saves a comment on the page, also one about the whole message, and nothing is sent until the owner shares them. All comments arrive in one message; one about text that a newer version does not have says "(in the earlier version)".
 
+Shared comments stay on the item through new versions, with a thread under each, as in Google Docs. One whose text was
+removed still quotes it, marked "Original content deleted". The writing session answers under a comment, saying what it
+changed and why; the feedback notice gives the comment ids, and `lark draft show` lists the threads. The owner adds
+replies, resolves and reopens on the page. The page also keeps earlier versions and past feedback under "History".
+
+```bash
+lark draft reply d-xxx <comment id> --text "Moved it to Thursday: Friday is a holiday."   # approves and sends nothing
+```
+
 A question for the owner goes on the same page. He picks a choice, writes his own answer, or asks for more:
 
 ```bash

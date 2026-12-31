@@ -392,7 +392,7 @@ function load() {
     if (kept.text) typed.set(id, kept.text);
     if (kept.parts) parts.set(id, kept.parts);
     if (kept.files?.length) files.set(id, kept.files);
-    const list = kept.notes?.filter((n) => n?.id && (n.comment || n.files?.length));
+    const list = kept.notes?.filter((n) => n?.id && (n.comment || n.files?.length || n.reply?.trim() || n.more?.length));
     if (list?.length) notes.set(id, list);
   }
 }
@@ -402,7 +402,9 @@ function hold(id, list) { if (list?.length) files.set(id, list); else files.dele
 function pin(id, list) { if (list?.length) notes.set(id, list); else notes.delete(id); save(); if (items.size) goAlong(); }
 // Takes out what a request carried. What he wrote while it was on its way stays.
 const carry = (d) => ({ text: typed.get(d.id) || "", list: [...of(d)], files: [...(files.get(d.id) || [])] });
-const unchanged = (a, b) => a.id === b.id && a.comment === b.comment && (a.files || []).length === (b.files || []).length;
+// What he wrote under one comment: its first words, what he appended, and what he is writing.
+const wrote = (n) => [n.comment, ...(n.more || []), n.reply?.trim()].filter(Boolean);
+const unchanged = (a, b) => a.id === b.id && String(wrote(a)) === String(wrote(b)) && (a.files || []).length === (b.files || []).length;
 function sent(id, { text, list, files: gone }) {
   hold(id, files.get(id)?.filter((f) => !gone.some((g) => g.sha256 === f.sha256)));
   if ((typed.get(id) || "") === text) typed.delete(id);
@@ -413,10 +415,14 @@ function sent(id, { text, list, files: gone }) {
 const notable = (d) => !!d && !d.vault && (d.group === "needs" || d.group === "changing");
 const of = (d) => notes.get(d.id) || [];
 const said = (d) => typed.has(d.id) || of(d).length > 0 || files.has(d.id) || uploading.has(d.id);
-const outgoing = (d) => of(d).map((n) => ({ quote: n.quote, before: n.before, after: n.after, start: n.start, end: n.end, draft: n.draft, rev: n.rev, image: n.image, area: n.area, comment: n.comment, files: n.files, earlier: earlier(d, n) }));
+const outgoing = (d) => of(d).map((n) => ({ id: n.id, on: n.on, quote: n.quote, before: n.before, after: n.after, start: n.start, end: n.end, draft: n.draft, rev: n.rev, image: n.image, area: n.area, comment: wrote(n)[0] || "", more: wrote(n).slice(1), files: n.files, earlier: earlier(d, n) }));
 // The names of files stand in the words for the thread; here the files themselves are shown.
 const wished = (d) => { const f = d.feedback?.at(-1); return (f?.own || f?.text || "").replace(/\s*\[attached: [^\]\n]*\]/g, "").trim(); };
 const count = (n) => `${n} ${n === 1 ? "comment" : "comments"}`;
+// The comments he shared stay on the item. Resolved ones are shown only when he asks.
+const showing = new Set(); // ids of items whose resolved comments he opened
+const shared = (d) => (d.comments || []).filter((c) => showing.has(d.id) || !c.resolved).map((c) => ({ ...c, shared: true }));
+const all = (d) => [...shared(d), ...of(d).filter((n) => !n.on)];
 // A comment stays with the text it is about. This says when a newer version does not have that text.
 const bare = (text) => text.replace(/\]\([^)\s]*\)|[\s*_~`[\]]+/g, "");
 function earlier(d, n) {
@@ -481,15 +487,72 @@ const roomy = matchMedia("(min-width: 1280px)");
 let marks = []; // where each comment on the page belongs: {id, range} or {id, node}
 let noteOn = ""; // the comment he picked
 
-// One comment in a list. The margin picks it and offers "Edit"; the sheet opens it.
+// One comment and what was said under it, with a box to add to it. `open` is what a
+// tap on the comment does: pick its passage, or change one that he has not shared.
+let relight = () => {}; // the buttons under the message, when what he wrote changes
 function card(d, n, open, removed) {
-  const body = make("button", { type: "button", className: "body" }, n.quote || n.image ? make("em", {}, earlier(d, n) ? "Earlier version: " : "", n.quote ? `“${n.quote}”` : n.name) : "", make("span", { textContent: n.comment }));
-  const drop = make("button", { type: "button", className: "drop", textContent: "×", ariaLabel: "Remove this comment" });
-  const links = inline(n.comment).filter((p) => typeof p !== "string");
-  const li = make("li", {}, body, drop, links.length ? make("p", { className: "pinned-links" }, ...links) : "", handed(n.files));
-  drop.onclick = () => { pin(d.id, of(d).filter((o) => o.id !== n.id)); render(true); removed?.(li); };
-  body.onclick = () => open(n);
+  const li = make("li");
   li.dataset.note = n.id;
+  // His own that is not shared: the note itself, or what waits to go under a shared one.
+  const mine = () => of(d).find((o) => (n.shared ? o.on === n.id : o.id === n.id));
+  const change = (next) => {
+    const rest = of(d).filter((o) => o !== mine());
+    const list = mine() ? of(d).map((o) => (o === mine() ? next : o)) : [...of(d), next];
+    pin(d.id, next && (!next.on || wrote(next).length || next.files?.length) ? list : rest);
+    relight();
+  };
+  const holder = () => mine() || { id: crypto.randomUUID(), on: n.id, draft: d.id, rev: d.rev, comment: "" };
+  const redraw = () => { draw(); render(true); level(); };
+  const remove = (label, run) => { const b = make("button", { type: "button", className: "take", textContent: "×", ariaLabel: label }); b.onclick = run; return b; };
+  const said_ = (who, text, at, files_, x) => make("div", { className: "reply-said" }, make("p", {}, make("strong", { textContent: who }), at ? make("time", { textContent: " " + clock(at) }) : "", x || ""), make("span", {}, ...inline(text, true)), handed(files_));
+  const draw = () => {
+    const note = n.shared ? n : mine() || n, waiting = n.shared ? mine() : null;
+    const gone = (note.quote || note.image) && earlier(d, note);
+    const passage = note.quote ? `“${note.quote}”` : note.image ? note.name || "A picture" : "";
+    const body = make("button", { type: "button", className: "body" }, passage ? make("em", {}, gone ? make("b", { textContent: "Original content deleted: " }) : "", passage) : "", note.comment ? make("span", { textContent: note.comment }) : "");
+    body.onclick = () => open(note);
+    const links = inline(note.comment || "").filter((p) => typeof p !== "string");
+    const under = [
+      ...(n.shared ? (n.replies || []).map((r) => said_(r.by || "You", r.text, r.at, r.files)) : (note.more || []).map((text, i) => said_("You", text, "", null, remove("Remove this reply", () => { change({ ...mine(), more: mine().more.filter((_, j) => j !== i) }); redraw(); })))),
+      ...(waiting ? [waiting.comment, ...(waiting.more || [])].map((text, i) => (text ? said_("You, not shared yet", text, "", i ? null : waiting.files, remove("Remove this reply", () => {
+        const left = [waiting.comment, ...(waiting.more || [])].filter((_, j) => j !== i);
+        change({ ...waiting, comment: left[0] || "", more: left.slice(1) });
+        redraw();
+      })) : "")) : []),
+    ];
+    let reply = "";
+    if (notable(d)) {
+      const area = make("textarea", { rows: 1, value: mine()?.reply || "", placeholder: "Reply", ariaLabel: "Reply to this comment" });
+      const add = make("button", { type: "button", className: "text", textContent: "Add reply", hidden: !area.value.trim() });
+      area.oninput = () => { change({ ...holder(), reply: area.value }); add.hidden = !area.value.trim(); level(); };
+      area.onblur = () => setTimeout(() => { if (!typing() && !busy) render(false); }, 1000);
+      add.onpointerdown = (e) => e.preventDefault(); // the phone's keyboard stays open
+      add.onclick = () => {
+        const now = mine(), text = area.value.trim();
+        if (!text) return;
+        change(now.on && !now.comment ? { ...now, comment: text, reply: "" } : { ...now, more: [...(now.more || []), text], reply: "" });
+        redraw();
+        document.querySelector(`dialog[open] [data-note="${CSS.escape(n.id)}"] textarea, #main [data-note="${CSS.escape(n.id)}"] textarea`)?.focus({ preventScroll: true });
+      };
+      area.onkeydown = (e) => { if (enters(e) || e.key === "Enter" && held(e) && !e.repeat) { e.preventDefault(); e.stopPropagation(); add.click(); } };
+      reply = make("div", { className: "reply" }, area, add);
+    }
+    let tool;
+    if (n.shared) {
+      tool = action(n.resolved ? "Reopen" : "Resolve", (b) => during(b, n.resolved ? "Reopening…" : "Resolving…", async () => {
+        await call("/api/resolve", { id: d.id, comment: n.id, resolved: !n.resolved });
+        await refresh(true);
+        n.resolved = n.resolved ? undefined : new Date().toISOString();
+        if (li.closest("dialog")) { if (n.resolved && !showing.has(d.id)) { li.remove(); removed?.(li); } else draw(); }
+      }), "text resolve");
+    } else {
+      tool = make("button", { type: "button", className: "drop", textContent: "×", ariaLabel: "Remove this comment" });
+      tool.onclick = () => { pin(d.id, of(d).filter((o) => o.id !== n.id)); render(true); removed?.(li); };
+    }
+    li.classList.toggle("closed", !!n.resolved);
+    li.replaceChildren(body, tool, links.length ? make("p", { className: "pinned-links" }, ...links) : "", handed(note.files), under.some(Boolean) ? make("div", { className: "under" }, ...under) : "", reply);
+  };
+  draw();
   return li;
 }
 
@@ -502,20 +565,20 @@ function pinned(d) {
 
 // In the order their passages stand on the page; one with no passage comes first.
 function inOrder(d, ids) {
-  const at = (n) => marks.find((m) => m.id === n.id), all = of(d).filter((n) => !ids || ids.includes(n.id));
+  const at = (n) => marks.find((m) => m.id === n.id), some = all(d).filter((n) => !ids || ids.includes(n.id));
   const start = (m) => m?.range || (m && (() => { const r = document.createRange(); r.selectNode(m.node); return r; })());
-  return all.sort((a, b) => { const x = start(at(a)), y = start(at(b)); return x && y ? x.compareBoundaryPoints(Range.START_TO_START, y) : !!x - !!y; });
+  return some.sort((a, b) => { const x = start(at(a)), y = start(at(b)); return x && y ? x.compareBoundaryPoints(Range.START_TO_START, y) : !!x - !!y; });
 }
 
 // The comments over the page: all of them, or the ones on what he tapped.
 function listing(d, ids) {
   const close = make("button", { type: "button", className: "quiet", textContent: "Close", autofocus: true }), title = make("h2");
   const list = make("ul", { className: "pins" });
-  const box = make("dialog", { className: "note every" }, title, list, make("div", { className: "does" }, ids && of(d).length > ids.length ? action(`All ${count(of(d).length)}`, () => { box.close(); listing(d); }, "text") : "", close));
-  const open = (n) => { box.close(); comment(d, n); };
+  const box = make("dialog", { className: "note every" }, title, list, make("div", { className: "does" }, ids && all(d).length > ids.length ? action(`All ${count(all(d).length)}`, () => { box.close(); listing(d); }, "text") : "", close));
+  const open = (n) => { if (n.shared) return; box.close(); comment(d, n); };
   const name = () => { title.textContent = count(list.children.length); };
   list.append(...inOrder(d, ids).map((n) => card(d, n, open, (li) => { li.remove(); name(); if (!list.children.length) box.close(); })));
-  for (const body of list.querySelectorAll(".body")) body.title = "Change this comment";
+  for (const body of list.querySelectorAll("li:has(.drop) .body")) body.title = "Change this comment";
   name();
   dialog(box, close);
 }
@@ -523,15 +586,15 @@ function listing(d, ids) {
 // The margin beside the message.
 function margin(d) {
   const log = $("log"), message = $("message");
-  if (!roomy.matches || !message || !of(d).length) return;
+  if (!roomy.matches || !message || !all(d).length) return;
   const list = make("ul", { className: "pins beside", ariaLabel: "Comments" });
   list.append(...inOrder(d).map((n) => {
     const li = card(d, n, () => { pick(n.id); reveal(n.id); });
-    li.querySelector(".drop").before(action("Edit", () => comment(d, n), "text edit"));
+    li.querySelector(".drop")?.before(action("Edit", () => comment(d, of(d).find((o) => o.id === n.id)), "text edit"));
     return li;
   }));
   log.append(list);
-  pick(of(d).some((n) => n.id === noteOn) ? noteOn : "");
+  pick(all(d).some((n) => n.id === noteOn) ? noteOn : "");
   // A picture that arrives, or a narrower window, moves the passages.
   const moved = new ResizeObserver(() => (list.isConnected ? level() : moved.disconnect()));
   for (const part of [...message.children, ...list.children]) moved.observe(part);
@@ -680,13 +743,13 @@ function highlight(d) {
   lit = "";
   globalThis.CSS?.highlights?.delete("noted");
   globalThis.CSS?.highlights?.delete("lit");
-  if (!message || !of(d).length) return;
-  for (const n of of(d)) if (n.image) { const node = message.querySelector(`[data-image="${CSS.escape(n.image)}"]`); if (node) marks.push({ id: n.id, node }); }
+  if (!message || !all(d).length) return;
+  for (const n of all(d)) if (n.image) { const node = message.querySelector(`[data-image="${CSS.escape(n.image)}"]`); if (node) marks.push({ id: n.id, node }); }
   const { text, at } = reading(message), tight = (t = "") => t.replace(/\s+/g, "");
-  const seen = at.filter((p, i) => text[i].trim()), all = tight(text);
-  for (const n of of(d).filter((n) => n.quote)) { // the text around it tells two equal passages apart
-    const q = tight(n.quote), before = tight(n.before), found = all.indexOf(before + q + tight(n.after));
-    const i = found < 0 ? all.indexOf(q) : found + before.length;
+  const seen = at.filter((p, i) => text[i].trim()), flat = tight(text);
+  for (const n of all(d).filter((n) => n.quote)) { // the text around it tells two equal passages apart
+    const q = tight(n.quote), before = tight(n.before), found = flat.indexOf(before + q + tight(n.after));
+    const i = found < 0 ? flat.indexOf(q) : found + before.length;
     if (i < 0 || !q.length) continue;
     const range = document.createRange();
     range.setStart(...seen[i]);
@@ -962,11 +1025,12 @@ function box(d, { value, label, hint, first, second, now }) {
   area.onblur = () => setTimeout(() => { if (!typing() && !busy) render(false); }, 1000); // what came in meanwhile
   requestAnimationFrame(fit);
   light();
+  relight = () => { if (area.isConnected) light(); };
   const node = make("div", { className: "box" }, pinned(d), make("label", { htmlFor: "box", className: "aside" }, label), area, with_.chips, make("div", { className: "tools" }, with_.pick, keep), make("div", { className: "does" }, first, second || ""));
   with_.reach(area, node);
   return { area, light, node };
 }
-const typing = () => (document.activeElement?.id === "box" && typed.has(chosen)) || !!document.querySelector("dialog[open]") || !!selected();
+const typing = () => (document.activeElement?.id === "box" && typed.has(chosen)) || !!document.activeElement?.closest?.(".reply") || !!document.querySelector("dialog[open]") || !!selected();
 
 function ownership(d) {
   const choose = (own) => { d.replies = own; call("/api/replies", { id: d.id, rev: d.rev, own }).catch((e) => say(e.message)); };
@@ -1208,6 +1272,36 @@ function message(d) {
   if (also) links.append(make("small", { textContent: also }));
   node.append(links);
   return node;
+}
+
+// Under the message: the comments where the margin does not hold them, and what it
+// said before. Outside the message, so none of it is read as part of it.
+const unfolded = new Set(); // ids of items whose history he opened
+function below(d) {
+  const out = [], resolved = (d.comments || []).filter((c) => c.resolved).length;
+  if (!roomy.matches && shared(d).length) {
+    const list = make("ul", { className: "pins" });
+    list.append(...shared(d).map((c) => card(d, c, () => {
+      const m = marks.find((m) => m.id === c.id);
+      (m?.node || m?.range.startContainer.parentElement)?.scrollIntoView({ block: "center" });
+    })));
+    out.push(make("section", { className: "threads", ariaLabel: "Comments" }, make("h2", { textContent: "Comments" }), list));
+  }
+  if (resolved) out.push(action(showing.has(d.id) ? "Hide resolved comments" : `Show ${resolved} resolved ${resolved === 1 ? "comment" : "comments"}`, () => {
+    if (showing.has(d.id)) showing.delete(d.id); else showing.add(d.id);
+    render(true);
+  }, "text resolved-toggle"));
+  const past = [
+    ...(d.versions || []).map((v) => ({ at: v.at, what: `Version ${v.rev}, replaced`, text: plain(v.text) })),
+    ...(d.feedback || []).map((f) => ({ at: f.at, what: "You sent", text: (f.own || f.text || "").replace(/\s*\[attached: [^\]\n]*\]/g, "").split("\n\nThese comments stay on the item.")[0], files: sentWith(f) })),
+  ].sort((a, b) => new Date(a.at) - new Date(b.at));
+  if (past.length) {
+    const fold = make("details", { className: "history", open: unfolded.has(d.id) }, make("summary", { textContent: `History (${past.length})` }),
+      ...past.map((p) => make("section", {}, make("h3", { textContent: `${p.what}, ${clock(p.at)}` }), p.text ? make("p", { textContent: p.text }) : "", handed(p.files))));
+    fold.ontoggle = () => { if (fold.open) unfolded.add(d.id); else unfolded.delete(d.id); };
+    out.push(fold);
+  }
+  return out.length ? make("div", { className: "below" }, ...out) : null;
 }
 
 // Why this, why now: the one line between where it goes and what was said there.
@@ -1534,6 +1628,8 @@ function render(force) {
   const at = placed === d.id && $("log")?.scrollTop, idle = [document.body, null].includes(document.activeElement) || document.activeElement.id === "box";
   if (read.of !== d.id + d.rev) read = { of: d.id + d.rev, at: Date.now() };
   const node = d.vault ? vault(d) : d.question ? decision(d) : message(d), log = make("div", { id: "log" }, node);
+  const after = !d.vault && below(d);
+  if (after) log.append(after);
   $("main").replaceChildren(...[header(d), reason(d), log, dock(d)].filter(Boolean));
   highlight(d);
   margin(d);

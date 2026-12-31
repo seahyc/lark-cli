@@ -256,6 +256,26 @@ textarea::placeholder { color: var(--faint); opacity: 1; }
 .note mark { color: var(--ink); }
 .pins span { display: block; overflow-wrap: anywhere; }
 .pinned-links { flex-basis: 100%; min-width: 0; padding: 0 10px 6px; font-size: 13px; overflow-wrap: anywhere; }
+.pins em b { font-weight: 600; color: var(--wait); }
+.pins em:has(b) { -webkit-line-clamp: 3; }
+.pins .resolve { flex: none; padding: 0 8px; min-height: 32px; }
+.pins .under, .pins .reply { flex-basis: 100%; min-width: 0; padding: 0 10px; }
+.reply-said { margin-top: 6px; font-size: 14px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.reply-said p { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+.reply-said time { color: var(--soft); }
+.reply-said .take { margin-left: auto; width: 30px; color: var(--soft); font-size: 16px; }
+.reply textarea { margin-top: 6px; min-height: 34px; padding: 5px 10px; border: 1px solid var(--edge); border-radius: 9px; font-size: 14px; field-sizing: content; }
+.reply textarea:focus { border-color: var(--faint); }
+.pins li.closed { opacity: .65; }
+.below { flex: none; width: 100%; max-width: 784px; margin: 0 auto; padding: 0 32px 18px; }
+.below h2 { font-size: 13px; font-weight: 620; color: var(--soft); margin-bottom: 8px; }
+.threads .pins { display: grid; gap: 14px; }
+.below > .resolved-toggle { display: block; min-height: 34px; margin-top: 6px; }
+.history { margin-top: 10px; font-size: 14px; }
+.history summary { min-height: 34px; color: var(--soft); cursor: pointer; }
+.history section { margin: 4px 0 12px; padding-left: 10px; border-left: 2px solid var(--line); }
+.history h3 { font-size: 13px; font-weight: 600; color: var(--soft); }
+.history p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .drop { flex: none; width: 38px; min-height: 32px; color: var(--soft); font-size: 18px; }
 @media (hover: hover) and (pointer: fine) { .pins li:not(:hover):not(:focus-within) .drop { opacity: 0; } }
 .box .pinned { display: inline-flex; min-height: 34px; margin: 0 0 4px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 9px; font-size: 14px; }
@@ -265,7 +285,7 @@ textarea::placeholder { color: var(--faint); opacity: 1; }
    screen's width alone, so a new comment moves nothing. */
 @media (min-width: 1280px) {
   #main { container-type: inline-size; --rail: clamp(212px, 100vw - 1140px, 300px); }
-  .reason, #message, .dock { position: relative; left: calc(-1 * max(0px, min((100cqw - 784px) / 2, var(--rail) - 22px - (100cqw - 784px) / 2))); }
+  .reason, #message, .below, .dock { position: relative; left: calc(-1 * max(0px, min((100cqw - 784px) / 2, var(--rail) - 22px - (100cqw - 784px) / 2))); }
   #log { position: relative; }
   #message.question { max-width: 784px; padding-inline: 32px; }
   .pins.beside { position: absolute; top: 0; width: calc(var(--rail) - 24px); left: calc((100% - 784px) / 2 + 768px - max(0px, min((100cqw - 784px) / 2, var(--rail) - 22px - (100cqw - 784px) / 2))); }
@@ -274,6 +294,8 @@ textarea::placeholder { color: var(--faint); opacity: 1; }
   .pins.beside span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
   .pins.beside li.on span { -webkit-line-clamp: unset; }
   .pins.beside li.lit { border-left-color: var(--ink); background: var(--said); }
+  .pins.beside .resolve { position: absolute; top: 0; right: 0; }
+  .pins.beside li:has(.resolve) .body { padding-right: 68px; }
   .pins.beside .edit { margin-left: 10px; min-height: 28px; }
   .pins.beside li:not(.on) .edit { display: none; }
   .pins.beside .drop { position: absolute; top: 0; right: 0; width: 30px; min-height: 28px; }
@@ -367,6 +389,7 @@ dialog::backdrop { background: #0007; }
   .pager .quiet { min-width: 42px; min-height: 42px; }
   .top::before { content: ""; order: -1; width: 100%; height: 0; margin-top: -6px; }
   #message { padding: 10px 16px 18px; }
+  .below { padding: 0 16px 18px; }
   #log { touch-action: pan-y pinch-zoom; }
   .dock { padding: 6px 10px calc(10px + env(safe-area-inset-bottom)); }
   .does { flex-wrap: wrap; }

@@ -39,10 +39,10 @@ func TestCommentsStayThroughVersionsWithTheirReplies(t *testing.T) {
 		t.Fatalf("%+v", now.Comments)
 	}
 	// A reply of the owner's opens it again.
-	if code := w.post("/api/feedback", map[string]any{"id": d.ID, "rev": now.Rev, "text": "", "notes": []Note{{On: "c1", Comment: "Thursday it is"}}}, nil); code != 200 {
+	if code := w.post("/api/feedback", map[string]any{"id": d.ID, "rev": now.Rev, "text": "", "notes": []Note{{On: "c1", Comment: "Thursday it is", More: []string{"9am"}}}}, nil); code != 200 {
 		t.Fatal(code)
 	}
-	if c := w.store.data.Drafts[d.ID].comment("c1"); len(c.Replies) != 3 || c.Replies[2].By != "" || !c.Resolved.IsZero() {
+	if c := w.store.data.Drafts[d.ID].comment("c1"); len(c.Replies) != 4 || c.Replies[3].Text != "9am" || c.Replies[2].By != "" || !c.Resolved.IsZero() {
 		t.Fatalf("%+v", c)
 	}
 }
