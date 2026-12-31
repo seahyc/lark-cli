@@ -188,13 +188,6 @@ func (p *Page) Handler() http.Handler {
 	if p.cfg.Move != nil {
 		p.routeMove(mux)
 	}
-	// Every approval that was settled, however long ago.
-	mux.HandleFunc("GET /api/approvals", func(w http.ResponseWriter, r *http.Request) {
-		if p.admit(w, r, nil) {
-			_, past := p.store.vaultViews()
-			answer(w, map[string]any{"past": append([]view{}, past...)}, nil)
-		}
-	})
 	mux.HandleFunc("POST /api/approve/begin", p.beginApproval)
 	handle(p, mux, "POST /api/approve/finish", p.finishApproval)
 
@@ -741,15 +734,9 @@ func (p *Page) list(item string) any {
 	for _, d := range decided[:min(len(decided), 60)] {
 		past = append(past, p.view(d, nil))
 	}
-	asked, answered := p.store.vaultViews()
+	asked, vault := p.store.vaultViews()
 	open = append(open, asked...)
-	for _, v := range answered { // older ones are under Approvals
-		if p.store.now().Sub(v.Decided) < recentApprovals || v.ID == item {
-			past = append(past, v)
-		}
-	}
-	slices.SortStableFunc(past, func(a, b view) int { return b.Decided.Compare(a.Decided) })
-	out := map[string]any{"drafts": open, "decided": past, "version": now, "approvals": len(asked) + len(answered)}
+	out := map[string]any{"drafts": open, "decided": past, "version": now, "vault": vault}
 	if p.cfg.Move != nil && !p.store.hasMoved() {
 		out["move"] = p.cfg.Move.Origin
 	}

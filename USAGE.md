@@ -120,8 +120,9 @@ How it stays honest:
   again.
 - `GET /agent/events?wait=25` gives a machine the outcomes and the owner's feedback for its sessions;
   `POST /agent/events/<seq>/taken` confirms one. The page shows feedback as not delivered until then.
-- `POST /agent/vault` takes what `agent-vault phone requests --follow` prints, one line at a time. The page lists those
-  requests as links with their state; they are decided on the vault's own page only.
+- `POST /agent/vault` takes what `agent-vault phone requests --follow` prints, one line at a time. The page lists the
+  requests that wait as links, under Approvals, and drops each one when it is over. They are decided on the vault's own
+  page only.
 - A client with `"bot": true` puts up replies the bot itself proposes, not messages from sessions. The owner may decide
   such a request elsewhere too, so the page sends an answer only after that client gives it the request: once the owner
   approved, it waits up to 20 seconds in `GET /agent/claims?wait=30` (`id`, `rev`, `origin`, `ref`, `text`), and
