@@ -136,6 +136,17 @@ How it stays honest:
   `{"delivered": true}` as the wake's result once the session was told. A relative `token_file` is beside the
   configuration.
 
+Telling the owner: when something starts to wait, drafts and vault requests alike, the bot sends the owner one Lark card
+that keeps up with the list. The page can notify a phone or computer itself instead: "Notify me on this phone", below the
+list. On an iPhone or iPad the page has to be added to the Home Screen first and opened from there.
+
+- A notification shows what the card shows, a title and a short reason, never the message. Several at once come as one.
+  It cannot approve anything; tapping it opens the item.
+- The card goes on until a notification was seen to arrive on a device. After that it comes back for an item that no
+  device's push service took, and for one whose notification was not opened within 30 minutes.
+- Pushes go only to the services of Apple, Google, Mozilla and Microsoft, encrypted for the device. The key that signs
+  them and the devices' addresses are in the data file, so they move with it; treat that file as a secret.
+
 Send later: the signature also covers the time (`send_at`). When it comes, the conversation is read again, and the message
 waits for the owner once more if anyone wrote there, if it cannot be read, or if it would be more than 30 minutes late.
 

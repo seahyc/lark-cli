@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -216,6 +217,7 @@ type file struct {
 	Groups   map[string]string         `json:"groups,omitempty"` // person to the private group made for them
 	Moved    *Moved                    `json:"moved,omitempty"`  // see move.go
 	Keys     []KeyChange               `json:"keys,omitempty"`   // see keys.go
+	Push     *pushing                  `json:"push,omitempty"`   // see phone.go
 }
 
 // Problem is an error whose text is meant for whoever asked.
@@ -277,15 +279,16 @@ type Messenger interface {
 }
 
 type Store struct {
-	path  string
-	at    atomic.Pointer[Owner] // the page's address and passkeys now; see move.go
-	from  atomic.Pointer[Owner] // the same before the passkeys added and removed
-	cfg   *Config
-	lark  Messenger
-	now   func() time.Time
-	mu    sync.Mutex
-	data  file
-	fresh chan struct{} // closed and replaced when an event arrives
+	path   string
+	at     atomic.Pointer[Owner] // the page's address and passkeys now; see move.go
+	from   atomic.Pointer[Owner] // the same before the passkeys added and removed
+	cfg    *Config
+	lark   Messenger
+	pusher *http.Client // to the push services
+	now    func() time.Time
+	mu     sync.Mutex
+	data   file
+	fresh  chan struct{} // closed and replaced when an event arrives
 
 	version  int64         // of what the page shows, since the start
 	moved    chan struct{} // closed and replaced when version changes
@@ -296,7 +299,7 @@ type Store struct {
 }
 
 func Open(path string, cfg *Config, lark Messenger) (*Store, error) {
-	s := &Store{path: path, cfg: cfg, lark: lark, now: time.Now, fresh: make(chan struct{}), moved: make(chan struct{}), talks: map[string]*talk{}, wheres: map[string]*around{}, heard: map[string]*talk{}, couriers: map[string]time.Time{}}
+	s := &Store{path: path, cfg: cfg, lark: lark, pusher: newPusher(), now: time.Now, fresh: make(chan struct{}), moved: make(chan struct{}), talks: map[string]*talk{}, wheres: map[string]*around{}, heard: map[string]*talk{}, couriers: map[string]time.Time{}}
 	raw, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -890,6 +893,7 @@ func (s *Store) Merge(picks []Pick) (*Draft, error) {
 		d.State = Merged
 	}
 	s.data.Drafts[m.ID] = m
+	s.knows(m.ID)
 	return clone(m), s.save()
 }
 
@@ -941,6 +945,9 @@ func (s *Store) Split(id string, rev int) error {
 		return errChanged
 	}
 	s.restore(d)
+	for _, id := range d.Sources {
+		s.knows(id)
+	}
 	return s.save()
 }
 
@@ -997,6 +1004,9 @@ func (s *Store) Hold(id string, rev int, hold bool) error {
 	}
 	d.State, d.Expires = to, s.now().Add(max(life, d.life()))
 	d.freshCheck()
+	if !hold {
+		s.knows(id)
+	}
 	if d.Until != "" && !hold {
 		d.Warnings, d.Until = append(d.Warnings, "You took this off hold. It was waiting until: "+d.Until), ""
 	}

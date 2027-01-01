@@ -21,7 +21,19 @@ const LISTS = [
 const OPEN = ["pending", "working"]; // what is not decided yet
 let items = new Map(LISTS.map((l) => [l.key, []]));
 const MOVING = /^#(move|enrol)(=|$)/; // the steps of moving to a new address are not items
-let chosen = MOVING.test(location.hash) ? "" : location.hash.slice(1); // the message in the main pane
+let notified = ""; // the notification that led here, to be reported once he is signed in
+try { notified = sessionStorage.notified || ""; } catch { /* it is reported from here or not at all */ }
+let chosen = MOVING.test(location.hash) ? "" : linked(); // the message in the main pane
+// The item a link names. One in a notification carries "~" and the token of that notification.
+function linked() {
+  const [id, token] = location.hash.slice(1).split("~");
+  if (token) { keepNotified(token); history.replaceState(null, "", id ? "#" + id : location.pathname); }
+  return id;
+}
+function keepNotified(token) {
+  notified = token;
+  try { if (token) sessionStorage.notified = token; else delete sessionStorage.notified; } catch { /* until the page closes */ }
+}
 // What he wrote and has not sent. It waits for him while he looks at another draft, and
 // in this browser when he closes the page.
 const typed = new Map(); // draft id -> feedback he began to write
@@ -1868,7 +1880,8 @@ function sidebar() {
     help.onclick = shortcuts;
     const keys = make("button", { type: "button", className: "quiet keyring", textContent: "Passkeys" });
     keys.onclick = () => passkeys().catch((error) => say(error.message));
-    $("side").replaceChildren(seek, make("a", { className: "quiet boardlink", href: "/board", textContent: "Board: what waits on whom" }), chips, lists, help, keys);
+    $("side").replaceChildren(seek, make("a", { className: "quiet boardlink", href: "/board", textContent: "Board: what waits on whom" }), chips, lists, help, keys, notifying);
+    showNotifying();
   }
   const apps = new Set(OPEN.flatMap((k) => items.get(k)).map(kind));
   if (vaulted) apps.add("Approvals");
@@ -2066,6 +2079,124 @@ async function passkeys(done = "") {
   dialog(box, close);
 }
 
+// ---- notifications on this device ----
+
+const PHONE = matchMedia("(pointer: coarse)").matches ? "phone" : "computer";
+const APPLE = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const INSTALLED = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
+const NOTIFIES = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+
+const notifying = make("button", { type: "button", className: "quiet keyring", textContent: `Notify me on this ${PHONE}` });
+notifying.onclick = () => notifications().catch((error) => say(error.message));
+async function subscription() {
+  const worker = NOTIFIES && await navigator.serviceWorker.getRegistration("/");
+  return (worker && await worker.pushManager.getSubscription()) || null;
+}
+// on: this browser has a subscription, the server knows it, and showing is allowed.
+async function notifyState() {
+  const own = await subscription();
+  const state = await call("/api/push", { endpoint: own?.endpoint || "" });
+  return { ...state, own, on: state.on && !!own && Notification.permission === "granted" };
+}
+async function showNotifying() {
+  if (!NOTIFIES) return;
+  try { notifying.textContent = (await subscription()) && (await notifyState()).on ? `Notifications on this ${PHONE}: on` : `Notify me on this ${PHONE}`; } catch { /* asked again when he opens it */ }
+}
+
+async function notifications() {
+  const box = make("dialog", { className: "passkeys" });
+  const close = make("button", { type: "button", className: "quiet", textContent: "Close" });
+  const note = make("p", { className: "said", role: "status" });
+  const hint = make("p", { className: "hint" }), row = make("div", { className: "row" });
+  const button = (textContent, className, work) => {
+    const b = make("button", { type: "button", className, textContent });
+    b.onclick = async () => {
+      b.disabled = true;
+      note.textContent = "";
+      try { await work(); } catch (error) { note.textContent = error.message; }
+      b.disabled = false;
+    };
+    return b;
+  };
+  let state = { on: false, others: 0 };
+  const draw = async () => {
+    state = await notifyState();
+    showNotifying();
+    const buttons = [close];
+    if (state.others) buttons.push(button("Turn off elsewhere", "quiet", async () => {
+      await call("/api/push/off", { endpoint: state.own?.endpoint || "", others: true });
+      await draw();
+      note.textContent = "Notifications are off on your other devices.";
+    }));
+    if (!NOTIFIES) {
+      hint.textContent = APPLE && !INSTALLED ? "First add this page to your Home Screen: tap Share, then Add to Home Screen. Open it from there, sign in, and tap this button again."
+        : "This browser can’t show notifications. Lark keeps telling you what waits.";
+    } else if (Notification.permission === "denied") {
+      hint.textContent = "Notifications are blocked for this page. Allow them in the settings of this " + PHONE + ", then come back.";
+    } else if (state.on) {
+      hint.textContent = state.proven ? `On. What waits for you shows up on this ${PHONE}.` : "On, but not confirmed yet. Lark keeps telling you too until a notification has arrived here.";
+      buttons.push(button("Turn off", "quiet", turnOff), button("Send a test", "primary", test));
+    } else {
+      hint.textContent = `Get a notification on this ${PHONE} when something starts to wait for you.`;
+      buttons.push(button("Turn on", "primary", turnOn));
+    }
+    row.replaceChildren(...buttons);
+  };
+  const test = async () => {
+    await call("/api/push/test", { endpoint: state.own.endpoint });
+    note.textContent = "Test sent. It should arrive in a few seconds.";
+    for (let i = 0; i < 10 && !state.proven && box.open; i++) { await pause(1500); state = await notifyState(); }
+    if (!box.open) return;
+    if (!state.proven) { note.textContent = "No notification was confirmed yet. If one arrives, tap it."; return; }
+    await draw();
+    note.textContent = "The test arrived.";
+  };
+  const turnOn = async () => {
+    // Asked first: a browser only allows it right after his tap.
+    if (await Notification.requestPermission() !== "granted") { await draw(); return; }
+    await navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" });
+    const worker = await navigator.serviceWorker.ready;
+    await (await worker.pushManager.getSubscription())?.unsubscribe(); // one the server dropped does not work again
+    const own = await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(state.key) });
+    await call("/api/push/on", { endpoint: own.endpoint, p256dh: text64(own.getKey("p256dh")), auth: text64(own.getKey("auth")) });
+    await draw();
+    await test();
+  };
+  const turnOff = async () => {
+    await call("/api/push/off", { endpoint: state.own.endpoint });
+    await state.own.unsubscribe();
+    await draw();
+    note.textContent = state.others ? "" : "Off. Lark tells you what waits again.";
+  };
+  await draw();
+  box.append(make("h2", { textContent: "Notifications" }), hint, note, row);
+  dialog(box, close);
+}
+
+// Takes away the notifications about what does not wait any more.
+async function clearNotifications() {
+  if (!NOTIFIES || Notification.permission !== "granted") return;
+  try {
+    const worker = await navigator.serviceWorker.getRegistration("/");
+    const tags = (await worker?.getNotifications() || []).map((n) => n.tag);
+    const waits = new Set(items.get("pending").map((d) => d.id));
+    // One the page has never seen may be newer than its list, so it stays.
+    for (const id of waits) waited.add(id);
+    for (const d of [...items.get("settled"), ...items.get("working")]) waited.add(d.id);
+    const settled = tags.filter((id) => waited.has(id) && !waits.has(id));
+    if (settled.length) worker.active?.postMessage({ settled });
+  } catch { /* they stay until he clears them */ }
+}
+const waited = new Set(); // every item this page has listed
+if (NOTIFIES) navigator.serviceWorker.addEventListener("message", ({ data }) => {
+  if (typeof data?.open !== "string" || typeof data.token !== "string") return;
+  keepNotified(data.token);
+  if (!MOVING.test(location.hash)) {
+    if (data.open) { chosen = data.open; history.replaceState(null, "", "#" + chosen); document.body.classList.remove("listing"); } else document.body.classList.add("listing");
+  }
+  if (!$("app").hidden) refresh(true).catch(() => {});
+});
+
 function shortcuts() {
   const close = make("button", { type: "button", className: "primary", textContent: "Close" });
   dialog(make("dialog", { className: "keys" }, make("h2", { textContent: "Keyboard shortcuts" }),
@@ -2109,6 +2240,11 @@ function take(answer, force) {
   if (location.search === "?to=board") { location.replace("/board"); return; }
   $("gate").hidden = true;
   $("app").hidden = false;
+  if (notified) { // opening it is the proof that notifications reach him
+    const token = notified;
+    keepNotified("");
+    call("/api/push/seen", { token, opened: true }).catch(() => keepNotified(token));
+  }
   const now = JSON.stringify(answer);
   if (!force && now === shown) return;
   shown = now;
@@ -2131,11 +2267,12 @@ function take(answer, force) {
     choose("");
   }
   if (!chosen) choose(listed("pending")[0]?.id || "");
+  clearNotifications();
   if (!force && typing() && was === chosen) sidebar(); else render(force);
 }
 addEventListener("hashchange", () => {
   if (MOVING.test(location.hash)) return movePage();
-  chosen = location.hash.slice(1);
+  chosen = linked();
   if (!$("app").hidden) refresh(true).catch(() => {});
 });
 
