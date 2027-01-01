@@ -146,6 +146,12 @@ func (p *Page) Handler() http.Handler {
 	}) (any, error) {
 		return ok, p.store.Hold(q.ID, q.Rev, q.Hold)
 	})
+	handle(p, mux, "POST /api/wait", func(q struct {
+		Pick
+		Until time.Time `json:"until"`
+	}) (any, error) {
+		return ok, p.store.Wait(q.ID, q.Rev, q.Until)
+	})
 	handle(p, mux, "POST /api/cancel", func(q Pick) (any, error) { return ok, p.store.Cancel(q.ID, q.Rev) })
 	handle(p, mux, "POST /api/feedback", func(q struct {
 		Pick
@@ -536,61 +542,67 @@ func lines(p Payload, names map[string]string) [][]Segment {
 }
 
 type view struct {
-	ID       string        `json:"id"`
-	Rev      int           `json:"rev"`
-	Hash     string        `json:"hash"`
-	To       Place         `json:"to"`
-	Reply    *Quote        `json:"reply,omitempty"`
-	Why      string        `json:"why"`
-	Lines    [][]Segment   `json:"lines"`
-	Text     string        `json:"text"`
-	Images   []Image       `json:"images,omitempty"`
-	Sender   string        `json:"sender"`
-	Threads  []Origin      `json:"threads"`
-	Expires  time.Time     `json:"expires"`
-	Warnings []string      `json:"warnings,omitempty"`
-	Linked   []Said        `json:"linked,omitempty"`
-	Edited   bool          `json:"edited,omitempty"`
-	Merged   bool          `json:"merged,omitempty"`
-	Parts    []string      `json:"parts,omitempty"`   // the drafts in a combined one
-	Changes  bool          `json:"changes,omitempty"` // waits for the thread, not for the owner
-	Feedback []Feedback    `json:"feedback,omitempty"`
-	Before   string        `json:"before,omitempty"`
-	Comments []Comment     `json:"comments,omitempty"`
-	Versions []Version     `json:"versions,omitempty"`
-	Changed  string        `json:"changed,omitempty"`
-	Held     bool          `json:"held,omitempty"`
-	Due      time.Time     `json:"due,omitzero"`
-	Updated  time.Time     `json:"updated"`
-	Chat     string        `json:"chat,omitempty"` // opens it in Lark
-	Decided  time.Time     `json:"decided,omitzero"`
-	State    string        `json:"state,omitempty"` // how a decided one ended
-	Note     string        `json:"note,omitempty"`
-	App      string        `json:"app"`
-	Kind     string        `json:"kind"`
-	Until    string        `json:"until,omitempty"`
-	SendAt   time.Time     `json:"send_at,omitzero"`
-	Stopped  string        `json:"stopped,omitempty"`
-	Later    bool          `json:"scheduled,omitempty"` // approved for SendAt; before that SendAt is a proposal
-	Replies  string        `json:"replies"`             // who answers them; "" for the bot
-	Said     []Said        `json:"said,omitempty"`      // the conversation it joins
-	Unread   bool          `json:"unread,omitempty"`    // Lark could not be asked just now
-	Parent   string        `json:"parent,omitempty"`    // the message it answers
-	Tags     []Tag         `json:"tags,omitempty"`      // who it mentions
-	Loose    []Loose       `json:"loose,omitempty"`     // names to settle before it can go out
-	People   []Tag         `json:"people,omitempty"`    // who can be tagged
-	Lost     bool          `json:"lost,omitempty"`      // Lark did not say just now what chat this is
-	Known    time.Time     `json:"known,omitzero"`      // when Lark last said what chat this is and who is in it
-	Looked   bool          `json:"looked,omitempty"`    // Lark was asked about the thread
-	Newer    int           `json:"newer,omitempty"`     // how many of those came after it was written
-	Stale    string        `json:"stale,omitempty"`     // why it may no longer fit
-	Question *Question     `json:"question,omitempty"`
-	Answer   *Answer       `json:"answer,omitempty"`
-	Vault    *VaultRequest `json:"vault,omitempty"`
-	Outside  *Outside      `json:"outside,omitempty"`
-	Offline  string        `json:"offline,omitempty"` // the machine it waits for
-	Bot      bool          `json:"bot,omitempty"`     // the bot's own proposal
-	Check    *recipient    `json:"recipient,omitempty"`
+	ID        string        `json:"id"`
+	Rev       int           `json:"rev"`
+	Hash      string        `json:"hash"`
+	To        Place         `json:"to"`
+	Reply     *Quote        `json:"reply,omitempty"`
+	Why       string        `json:"why"`
+	Lines     [][]Segment   `json:"lines"`
+	Text      string        `json:"text"`
+	Images    []Image       `json:"images,omitempty"`
+	Sender    string        `json:"sender"`
+	Threads   []Origin      `json:"threads"`
+	Expires   time.Time     `json:"expires"`
+	Warnings  []string      `json:"warnings,omitempty"`
+	Linked    []Said        `json:"linked,omitempty"`
+	Edited    bool          `json:"edited,omitempty"`
+	Merged    bool          `json:"merged,omitempty"`
+	Parts     []string      `json:"parts,omitempty"`   // the drafts in a combined one
+	Changes   bool          `json:"changes,omitempty"` // waits for the thread, not for the owner
+	Feedback  []Feedback    `json:"feedback,omitempty"`
+	Before    string        `json:"before,omitempty"`
+	Comments  []Comment     `json:"comments,omitempty"`
+	Versions  []Version     `json:"versions,omitempty"`
+	Changed   string        `json:"changed,omitempty"`
+	Held      bool          `json:"held,omitempty"`
+	Due       time.Time     `json:"due,omitzero"`
+	Updated   time.Time     `json:"updated"`
+	Chat      string        `json:"chat,omitempty"` // opens it in Lark
+	Decided   time.Time     `json:"decided,omitzero"`
+	State     string        `json:"state,omitempty"` // how a decided one ended
+	Note      string        `json:"note,omitempty"`
+	App       string        `json:"app"`
+	Kind      string        `json:"kind"`
+	Until     string        `json:"until,omitempty"`
+	CheckAt   time.Time     `json:"check_at,omitzero"`
+	Stuck     *Stuck        `json:"stuck,omitempty"`
+	Missed    int           `json:"missed,omitempty"`
+	Moved     int           `json:"moved,omitempty"`
+	Progress  string        `json:"progress,omitempty"`
+	Recommend string        `json:"recommend,omitempty"`
+	SendAt    time.Time     `json:"send_at,omitzero"`
+	Stopped   string        `json:"stopped,omitempty"`
+	Later     bool          `json:"scheduled,omitempty"` // approved for SendAt; before that SendAt is a proposal
+	Replies   string        `json:"replies"`             // who answers them; "" for the bot
+	Said      []Said        `json:"said,omitempty"`      // the conversation it joins
+	Unread    bool          `json:"unread,omitempty"`    // Lark could not be asked just now
+	Parent    string        `json:"parent,omitempty"`    // the message it answers
+	Tags      []Tag         `json:"tags,omitempty"`      // who it mentions
+	Loose     []Loose       `json:"loose,omitempty"`     // names to settle before it can go out
+	People    []Tag         `json:"people,omitempty"`    // who can be tagged
+	Lost      bool          `json:"lost,omitempty"`      // Lark did not say just now what chat this is
+	Known     time.Time     `json:"known,omitzero"`      // when Lark last said what chat this is and who is in it
+	Looked    bool          `json:"looked,omitempty"`    // Lark was asked about the thread
+	Newer     int           `json:"newer,omitempty"`     // how many of those came after it was written
+	Stale     string        `json:"stale,omitempty"`     // why it may no longer fit
+	Question  *Question     `json:"question,omitempty"`
+	Answer    *Answer       `json:"answer,omitempty"`
+	Vault     *VaultRequest `json:"vault,omitempty"`
+	Outside   *Outside      `json:"outside,omitempty"`
+	Offline   string        `json:"offline,omitempty"` // the machine it waits for
+	Bot       bool          `json:"bot,omitempty"`     // the bot's own proposal
+	Check     *recipient    `json:"recipient,omitempty"`
 }
 
 func (d *Draft) kind() string {
@@ -643,6 +655,7 @@ func (p *Page) view(d *Draft, around *talk) view {
 		Expires: d.Expires, Warnings: d.Warnings, Edited: d.Edited, Merged: len(d.Sources) > 0, Parts: d.Sources,
 		Changes: d.State == Changes, Held: d.State == Held, Feedback: d.Feedback, Before: d.Before, Changed: d.Changed, Versions: d.Versions, Comments: p.store.Comments(d),
 		Due: d.Due, Updated: d.Updated, Decided: d.Decided, Note: d.Note, App: d.app(), Outside: d.Payload.Outside, Offline: p.store.offline(d), Kind: d.kind(), Until: d.Until,
+		CheckAt: d.Check, Stuck: d.Stuck, Missed: d.Missed, Moved: d.Moved, Progress: d.Progress, Recommend: d.Recommend,
 		SendAt: d.SendAt, Stopped: d.Stopped, Later: d.State == Scheduled, Bot: d.Bot, Check: p.store.recipient(d)}
 	if d.Payload.Outside != nil {
 		v.Sender = "You"

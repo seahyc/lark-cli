@@ -124,38 +124,45 @@ type Feedback struct {
 }
 
 type Draft struct {
-	ID       string            `json:"id"`
-	Rev      int               `json:"rev"`
-	State    string            `json:"state"`
-	Origins  []Origin          `json:"origins"`
-	Why      string            `json:"why"`
-	Text     string            `json:"text"` // mentions as @{ou_…}
-	Card     bool              `json:"card,omitempty"`
-	Payload  Payload           `json:"payload"`
-	Names    map[string]string `json:"names,omitempty"`  // open_id to name, for the mentions
-	Person   string            `json:"person,omitempty"` // open_id, when it goes to the private group with one person (old drafts)
-	People   []string          `json:"people,omitempty"` // open_ids, when it goes to a private group with several people
-	Away     []string          `json:"away,omitempty"`   // open_ids of the tagged who were not in the chat when it was written
-	Plain    []string          `json:"plain,omitempty"`  // names written with an @ that the owner wants as plain text
-	Images   []Image           `json:"images,omitempty"` // in the order of the {{image}} marks in Text
-	To       Place             `json:"to"`
-	Reply    *Quote            `json:"reply,omitempty"`
-	Warnings []string          `json:"warnings,omitempty"`
-	Linked   []Said            `json:"linked,omitempty"` // messages its links point to, as they were when it was written
-	Edited   bool              `json:"edited,omitempty"` // by the owner
-	Sources  []string          `json:"sources,omitempty"`
-	Feedback []Feedback        `json:"feedback,omitempty"`
-	Before   string            `json:"before,omitempty"` // the text the last feedback was about
-	Comments []Comment         `json:"comments,omitempty"`
-	Versions []Version         `json:"versions,omitempty"`
-	Changed  string            `json:"changed,omitempty"` // what its session says is new since then
-	Due      time.Time         `json:"due,omitzero"`      // when it stops being useful, as its session says
-	Until    string            `json:"until,omitempty"`   // what must happen before it goes out; why it is or was on hold
-	SendAt   time.Time         `json:"send_at,omitzero"`  // when it goes out: approved once it is scheduled, a proposal before
-	Stopped  string            `json:"stopped,omitempty"` // why it did not go out at the approved time
-	Created  time.Time         `json:"created"`
-	Updated  time.Time         `json:"updated"` // when its session last wrote it
-	Expires  time.Time         `json:"expires"`
+	ID        string            `json:"id"`
+	Rev       int               `json:"rev"`
+	State     string            `json:"state"`
+	Origins   []Origin          `json:"origins"`
+	Why       string            `json:"why"`
+	Text      string            `json:"text"` // mentions as @{ou_…}
+	Card      bool              `json:"card,omitempty"`
+	Payload   Payload           `json:"payload"`
+	Names     map[string]string `json:"names,omitempty"`  // open_id to name, for the mentions
+	Person    string            `json:"person,omitempty"` // open_id, when it goes to the private group with one person (old drafts)
+	People    []string          `json:"people,omitempty"` // open_ids, when it goes to a private group with several people
+	Away      []string          `json:"away,omitempty"`   // open_ids of the tagged who were not in the chat when it was written
+	Plain     []string          `json:"plain,omitempty"`  // names written with an @ that the owner wants as plain text
+	Images    []Image           `json:"images,omitempty"` // in the order of the {{image}} marks in Text
+	To        Place             `json:"to"`
+	Reply     *Quote            `json:"reply,omitempty"`
+	Warnings  []string          `json:"warnings,omitempty"`
+	Linked    []Said            `json:"linked,omitempty"` // messages its links point to, as they were when it was written
+	Edited    bool              `json:"edited,omitempty"` // by the owner
+	Sources   []string          `json:"sources,omitempty"`
+	Feedback  []Feedback        `json:"feedback,omitempty"`
+	Before    string            `json:"before,omitempty"` // the text the last feedback was about
+	Comments  []Comment         `json:"comments,omitempty"`
+	Versions  []Version         `json:"versions,omitempty"`
+	Changed   string            `json:"changed,omitempty"` // what its session says is new since then
+	Due       time.Time         `json:"due,omitzero"`      // when it stops being useful, as its session says
+	Until     string            `json:"until,omitempty"`   // what must happen before it goes out; why it is or was on hold
+	Check     time.Time         `json:"check,omitzero"`    // when to look at what its thread has to do; see checks.go
+	Told      bool              `json:"told,omitempty"`    // the thread was told that the time came
+	Missed    int               `json:"missed,omitempty"`
+	Moved     int               `json:"moved,omitempty"`
+	Progress  string            `json:"progress,omitempty"`  // what moved, at the last new time
+	Recommend string            `json:"recommend,omitempty"` // what its thread would do
+	Stuck     *Stuck            `json:"stuck,omitempty"`     // it came back to the owner to decide
+	SendAt    time.Time         `json:"send_at,omitzero"`    // when it goes out: approved once it is scheduled, a proposal before
+	Stopped   string            `json:"stopped,omitempty"`   // why it did not go out at the approved time
+	Created   time.Time         `json:"created"`
+	Updated   time.Time         `json:"updated"` // when its session last wrote it
+	Expires   time.Time         `json:"expires"`
 
 	Own       string    `json:"own,omitempty"`     // origin that may handle the replies, once approved
 	Replies   *string   `json:"replies,omitempty"` // who the owner chose for them so far: an origin, or "" for the bot
@@ -361,21 +368,24 @@ func newID() string {
 // ---- writing a draft ----
 
 type Request struct {
-	Origin   Origin     `json:"origin"`
-	To       string     `json:"to"`
-	ParentID string     `json:"parent_id,omitempty"`
-	Text     string     `json:"text"`
-	Card     bool       `json:"card,omitempty"`
-	Why      string     `json:"why"`
-	Images   []Image    `json:"images,omitempty"`
-	Changed  string     `json:"changed,omitempty"`
-	Due      time.Time  `json:"due,omitzero"`
-	Until    string     `json:"until,omitempty"`   // only to put it on hold
-	Outside  *Described `json:"outside,omitempty"` // a place in another app, instead of To
-	SendAt   time.Time  `json:"send_at,omitzero"`  // proposed; the owner approves it with the text
-	Linked   []Said     `json:"linked,omitempty"`  // what the Lark links in Text and Why point to
-	Ref      string     `json:"ref,omitempty"`     // of the bot's own proposal; see claims.go
-	bot      bool
+	Origin    Origin     `json:"origin"`
+	To        string     `json:"to"`
+	ParentID  string     `json:"parent_id,omitempty"`
+	Text      string     `json:"text"`
+	Card      bool       `json:"card,omitempty"`
+	Why       string     `json:"why"`
+	Images    []Image    `json:"images,omitempty"`
+	Changed   string     `json:"changed,omitempty"`
+	Due       time.Time  `json:"due,omitzero"`
+	Until     string     `json:"until,omitempty"` // only to put it on hold
+	Check     time.Time  `json:"check,omitzero"`  // when to look again at what is on hold
+	Moved     string     `json:"moved,omitempty"` // what moved, when the check time moves
+	Recommend string     `json:"recommend,omitempty"`
+	Outside   *Described `json:"outside,omitempty"` // a place in another app, instead of To
+	SendAt    time.Time  `json:"send_at,omitzero"`  // proposed; the owner approves it with the text
+	Linked    []Said     `json:"linked,omitempty"`  // what the Lark links in Text and Why point to
+	Ref       string     `json:"ref,omitempty"`     // of the bot's own proposal; see claims.go
+	bot       bool
 }
 
 // What looks like a credential is refused: a draft is stored and shown.
@@ -747,9 +757,13 @@ func (s *Store) Replace(id string, r Request) (*Draft, error) {
 		}
 		switch { // what is on hold stays there, also after feedback, until the owner takes it back
 		case d.Until != "":
+			if d.State != Held { // it was back for a new version, and stays on hold
+				d.Check, d.Told = s.now().Add(24*time.Hour), false
+			}
 			d.State, d.Expires = Held, s.now().Add(holdFor)
 		case d.State != Held:
 			d.State, d.Expires = Waiting, s.now().Add(Lifetime)
+			d.freshCheck()
 		}
 		if !r.Due.IsZero() {
 			d.Due = r.Due
@@ -982,6 +996,7 @@ func (s *Store) Hold(id string, rev int, hold bool) error {
 		return errChanged
 	}
 	d.State, d.Expires = to, s.now().Add(max(life, d.life()))
+	d.freshCheck()
 	if d.Until != "" && !hold {
 		d.Warnings, d.Until = append(d.Warnings, "You took this off hold. It was waiting until: "+d.Until), ""
 	}
@@ -990,22 +1005,6 @@ func (s *Store) Hold(id string, rev int, hold bool) error {
 		s.tell(d, Event{State: to, To: d.To, Text: d.Readable()})
 	}
 	return s.save()
-}
-
-// SetAside is a session holding its own draft until something has happened. Only
-// the owner can take it back, and a new version stays on hold.
-func (s *Store) SetAside(id, origin, until string) (*Draft, error) {
-	until = shorten(until, 300)
-	if until == "" {
-		return nil, problem(400, "Say what must happen before it can go out.")
-	}
-	if secret.MatchString(until) {
-		return nil, problem(400, "The condition seems to contain a password, key or token.")
-	}
-	return s.change(id, 0, by(origin), func(d *Draft) error {
-		d.State, d.Until, d.Expires = Held, until, s.now().Add(holdFor)
-		return nil
-	})
 }
 
 func (s *Store) Reject(id string, rev int, note string) error {
@@ -1060,6 +1059,10 @@ func (s *Store) Ask(id string, rev int, w Words) error {
 			t.Before = t.Readable()
 		}
 		t.State, t.Expires = Changes, s.now().Add(t.life())
+		t.freshCheck()
+		if !t.Bot {
+			t.Check = s.now().Add(checkChanges)
+		}
 		told := t.keep(w, s.now())
 		t.Rev++
 		s.tell(t, Event{State: Changes, To: t.To, Note: text + replyHint(t.ID, told), Text: about, Changed: d.Edited || merged > 0, Merged: merged, Comments: told})

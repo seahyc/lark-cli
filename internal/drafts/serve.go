@@ -56,7 +56,7 @@ func Serve(ctx context.Context, s *Store) error {
 				log.Printf("error: %v", err)
 			}
 		case <-tick.C:
-			if err := errors.Join(s.Sweep(), s.Remind()); err != nil {
+			if err := errors.Join(s.Sweep(), s.Chase(), s.Remind()); err != nil {
 				log.Printf("error: %v", err)
 			}
 		case err := <-failed:

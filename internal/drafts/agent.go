@@ -168,7 +168,21 @@ func (s *Store) AgentHandler() http.Handler {
 		if err != nil {
 			return nil, err
 		}
-		return s.brief(s.SetAside(r.PathValue("id"), q.Origin.ID, q.Until))
+		return s.brief(s.SetAside(r.PathValue("id"), q.Origin.ID, q.Until, q.Check, q.Moved, q.Recommend))
+	})
+	handle("POST /agent/drafts/{id}/release", func(c Client, r *http.Request) (any, error) {
+		q, err := read(c, r)
+		if err != nil {
+			return nil, err
+		}
+		return s.brief(s.Release(r.PathValue("id"), q.Origin.ID, q.Why))
+	})
+	handle("POST /agent/drafts/{id}/recommend", func(c Client, r *http.Request) (any, error) {
+		q, err := read(c, r)
+		if err != nil {
+			return nil, err
+		}
+		return s.brief(s.Recommend(r.PathValue("id"), q.Origin.ID, q.Text))
 	})
 	handle("GET /agent/drafts", func(c Client, r *http.Request) (any, error) {
 		out := []Brief{}
@@ -350,6 +364,8 @@ type Brief struct {
 	Warnings  []string   `json:"warnings,omitempty"`
 	Note      string     `json:"note,omitempty"`
 	Until     string     `json:"until,omitempty"`
+	Check     time.Time  `json:"check,omitzero"`
+	Stuck     *Stuck     `json:"stuck,omitempty"`
 	SendAt    time.Time  `json:"send_at,omitzero"` // approved once the state is scheduled, a proposal before
 	Stopped   string     `json:"stopped,omitempty"`
 	Feedback  []string   `json:"feedback,omitempty"`
@@ -398,7 +414,7 @@ func (s *Store) brief(d *Draft, err error) (any, error) {
 	comments := s.comments(d)
 	s.mu.Unlock()
 	return &Brief{Comments: comments, Tags: tags, Unsettled: unsettled, Question: d.Question, Answer: d.Answer, Feedback: feedback, ID: d.ID, State: d.State, Origin: d.Origins[0].ID, Title: d.Origins[0].Title, To: d.To, Reply: d.Reply, Why: d.Why,
-		Text: d.Readable(), Images: d.Images, Files: d.files(), Warnings: d.Warnings, Note: d.Note, Until: d.Until, SendAt: d.SendAt, Stopped: d.Stopped, MessageID: d.MessageID, Expires: d.Expires,
+		Text: d.Readable(), Images: d.Images, Files: d.files(), Warnings: d.Warnings, Note: d.Note, Until: d.Until, Check: d.Check, Stuck: d.Stuck, SendAt: d.SendAt, Stopped: d.Stopped, MessageID: d.MessageID, Expires: d.Expires,
 		Outside: d.Payload.Outside, ReplyTo: d.Payload.ParentID, Rev: d.Rev, Ref: d.Ref, Claiming: d.Claiming, Page: s.here().Origin + "/#" + d.ID}, nil
 }
 
