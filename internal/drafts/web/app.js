@@ -580,7 +580,7 @@ const all = (d) => [...shared(d), ...of(d).filter((n) => !n.on)];
 const bare = (text) => text.replace(/\]\([^)\s]*\)|[\s*_~`[\]]+/g, "");
 function earlier(d, n) {
   if (!n.rev || n.rev === d.rev) return false;
-  const q = d.question, text = q ? [q.question, q.action, q.context, q.risks, q.effects, q.trade_offs, q.because, ...q.choices.flatMap((c) => [c.label, c.detail])].join(" ") : d.lines.flat().map((s) => s.at ? "@" + s.at : s.text || "").join(" ");
+  const q = d.question, text = q ? [q.question, q.action, q.exact, q.context, q.risks, q.effects, q.trade_offs, q.because, ...q.choices.flatMap((c) => [c.label, c.detail])].join(" ") : d.lines.flat().map((s) => s.at ? "@" + s.at : s.text || "").join(" ");
   return n.image ? !d.images?.some((i) => i.sha256 === n.image) : !!n.quote && !bare(text).includes(bare(n.quote));
 }
 // When drafts are combined or separated, here or by a thread, what he wrote goes along: to
@@ -1343,6 +1343,11 @@ function rich(text) {
   return out;
 }
 
+// Text that is approved as it is. What a reader cannot see in it, or what would make it read in
+// another order, is shown by its number.
+const verbatim = (text) => text.split(/([\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}\u115f\u1160\u2800\u3164\uffa0]|[^\S \n])/u).map((s, i) =>
+  i % 2 && s !== "\n" && s !== "\t" ? make("mark", { textContent: "U+" + s.codePointAt(0).toString(16).toUpperCase().padStart(4, "0"), title: "A character you can’t see" }) : s);
+
 const verdict = (a, read) => make("section", { className: "answer" }, make("h2", { textContent: a.choice ? `${read ? "" : "Answered: "}${a.label}` : "Your answer" }), a.words ? make("blockquote", {}, ...inline(a.words)) : "", handed(sentWith(a)),
   make("p", { className: "soft" }, ...(a.how === "page" ? [`On this page, ${clock(a.at)}.`] : ["You said this in ", /^https:/.test(a.said.url || "") ? make("a", { href: a.said.url, target: "_blank", rel: "noreferrer", textContent: "a thread" }) : "a thread", `, ${clock(a.at)}. Recorded by ${title(a.said.recorded_by)}.`])));
 const picked = (d) => picks.get(d.id) ?? d.question.recommend;
@@ -1358,13 +1363,14 @@ function decision(d) {
     return ending(d, node);
   }
   if (q.action) node.append(part("What I propose, exactly:", q.action));
-  node.append(...rich(q.context), part("Risks, and how they are handled", q.risks), part("What else it changes", q.effects), part("Trade-offs", q.trade_offs), q.about ? make("p", { className: "soft" }, ...inline(`The answer applies to ${q.about}.`, true)) : "");
+  if (q.exact) node.append(make("pre", { className: "exact", tabIndex: 0 }, ...verbatim(q.exact)));
+  node.append(...rich(q.context), ...[["Risks, and how they are handled", q.risks], ["What else it changes", q.effects], ["Trade-offs", q.trade_offs]].filter(([, text]) => text).map(([name, text]) => part(name, text)), q.about ? make("p", { className: "soft" }, ...inline(`The answer applies to ${q.about}.`, true)) : "");
 
   const box = make("fieldset", { className: "choices", disabled: d.group !== "needs" }, make("legend", { className: "aside", textContent: "Your choices" }));
   [...q.choices, { label: "Something else" }].forEach((c, i, all) => {
     const n = i === all.length - 1 ? 0 : i + 1, tick = make("input", { type: "radio", name: "choice", value: n, checked: (d.answer ? d.answer.choice || 0 : picked(d)) === n });
     tick.onchange = () => { picks.set(d.id, n); swap(d); if (!n) $("box")?.focus(); };
-    box.append(make("label", {}, tick, make("span", {}, make("strong", {}, ...inline(c.label, true)), n === q.recommend ? make("em", { textContent: "Recommended" }) : "", c.detail ? make("small", {}, ...inline(c.detail, true)) : "", n === q.recommend ? make("small", { className: "because" }, ...rich(q.because)) : "")));
+    box.append(make("label", {}, tick, make("span", {}, make("strong", {}, ...inline(c.label, true)), n === q.recommend && q.because ? make("em", { textContent: "Recommended" }) : "", c.detail ? make("small", {}, ...inline(c.detail, true)) : "", n === q.recommend && q.because ? make("small", { className: "because" }, ...rich(q.because)) : "")));
   });
   node.append(box);
   return ending(d, node);

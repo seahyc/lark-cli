@@ -418,3 +418,36 @@ func TestAQuestionSaysWhatAYesDoes(t *testing.T) {
 		t.Fatal("a new version of an old question needs the action")
 	}
 }
+
+// A program that asks with the very text it will run gives less around it, and
+// that text is kept as it is.
+func TestTheExactTextIsWhatIsAskedAbout(t *testing.T) {
+	w := newWorld(t)
+	exact := "lark msg send --text '**hi** [x](https://a.example)' \\\n  --to oc_1"
+	q := Question{Action: "Runs this once, as you.", Exact: exact + "\n", Context: "You asked for it.", Choices: []Choice{{"Run it", ""}, {"Don't", ""}}}
+	ask := func(q Question) (*Draft, error) {
+		return w.store.Question(QuestionRequest{Origin: w.session, Title: "Send it?", Question: q})
+	}
+	d, err := ask(q)
+	if err != nil || d.Question.Exact != exact || d.Why != "Runs this once, as you." {
+		t.Fatalf("%v %+v", err, d)
+	}
+	q.Recommend = 1
+	if _, err := ask(q); err != nil {
+		t.Error(err)
+	}
+	for name, change := range map[string]func(*Question){
+		"action":      func(q *Question) { q.Action = "" },
+		"context":     func(q *Question) { q.Context = "" },
+		"two to four": func(q *Question) { q.Choices = q.Choices[:1] },
+		"password":    func(q *Question) { q.Exact = "glpat-abcdefghijklmnopqrst" },
+		"longer":      func(q *Question) { q.Exact = strings.Repeat("x", maxExact+1) },
+		"risks":       func(q *Question) { q.Exact = " " },
+	} {
+		q := q
+		change(&q)
+		if _, err := ask(q); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

@@ -21,6 +21,7 @@ const Decided = "answered"
 
 const (
 	maxPart    = 3000 // characters in one part of a question
+	maxExact   = 20000
 	maxTitle   = 120
 	maxLabel   = 80
 	maxDone    = 24 // it is a button
@@ -31,7 +32,11 @@ const (
 type Question struct {
 	// Action is exactly what happens on a yes, shown first. A new version keeps it
 	// unless it says another. Questions asked before it was required have none.
-	Action    string   `json:"action,omitempty"`
+	Action string `json:"action,omitempty"`
+	// Exact is the very text the answer is about, such as a command a program runs
+	// on a yes: shown in full as it is, never as markup. The program that asks with
+	// it wrote the rest too, so only the action and the context have to be there.
+	Exact     string   `json:"exact,omitempty"`
 	Context   string   `json:"context"`
 	Risks     string   `json:"risks"`   // and how they are handled
 	Effects   string   `json:"effects"` // second-order
@@ -122,10 +127,21 @@ func (q *Question) check(title string) error {
 	case secret.MatchString(q.Action):
 		return problem(400, "The action seems to contain a password, key or token.")
 	}
+	switch q.Exact = strings.TrimSpace(q.Exact); {
+	case utf8.RuneCountInString(q.Exact) > maxExact:
+		return problem(400, "The exact text is longer than %d characters.", maxExact)
+	case secret.MatchString(q.Exact):
+		return problem(400, "The exact text seems to contain a password, key or token.")
+	}
+	optional := map[*string]bool{}
+	if q.Exact != "" {
+		optional = map[*string]bool{&q.Risks: true, &q.Effects: true, &q.TradeOffs: true, &q.Because: true}
+	}
 	var missing []string
 	for _, p := range parts {
 		*p.text = strings.TrimSpace(*p.text)
 		switch {
+		case *p.text == "" && optional[p.text]:
 		case *p.text == "":
 			missing = append(missing, p.name)
 		case utf8.RuneCountInString(*p.text) > p.max:
@@ -139,6 +155,9 @@ func (q *Question) check(title string) error {
 	}
 	if len(q.Choices) < 2 || len(q.Choices) > 4 {
 		return problem(400, "Give two to four choices.")
+	}
+	if q.Recommend == 0 && q.Exact != "" {
+		return nil
 	}
 	if q.Recommend < 1 || q.Recommend > len(q.Choices) {
 		return problem(400, "Say which choice you recommend, by its number.")
@@ -156,7 +175,7 @@ func (q *Question) checkReview(title string) error {
 	}
 	q.Context, q.Recommend = strings.TrimSpace(q.Context), 1
 	switch label := strings.TrimSpace(q.Choices[0].Label); {
-	case len(q.Choices) > 1 || q.Choices[0].Detail != "" || q.Action+q.Risks+q.Effects+q.TradeOffs+q.Because != "":
+	case len(q.Choices) > 1 || q.Choices[0].Detail != "" || q.Action+q.Exact+q.Risks+q.Effects+q.TradeOffs+q.Because != "":
 		return problem(400, "Something to read has a link, the context and one button. To let the owner choose, ask a question.")
 	case label == "" || utf8.RuneCountInString(label) > maxDone:
 		return problem(400, "Say in at most %d characters what the owner is done with.", maxDone)
@@ -200,7 +219,12 @@ func (s *Store) Question(r QuestionRequest) (*Draft, error) {
 	}
 	write := func(d *Draft) {
 		d.Question, d.To = &q, Place{Name: r.Title}
-		d.Why, d.Text = "Recommended: "+q.Choices[q.Recommend-1].Label, q.text(r.Title)
+		d.Text = q.text(r.Title)
+		if q.Recommend > 0 && q.Because != "" {
+			d.Why = "Recommended: " + q.Choices[q.Recommend-1].Label
+		} else {
+			d.Why = shorten(oneLine(marks.ReplaceAllString(q.Action, "$1$2")), 160)
+		}
 		if q.Link != "" {
 			d.Why = shorten(oneLine(marks.ReplaceAllString(q.Context, "$1$2")), 160)
 		}
