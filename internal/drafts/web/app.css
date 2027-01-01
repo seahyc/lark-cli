@@ -108,7 +108,7 @@ kbd { font: inherit; font-size: 12px; opacity: .5; }
 .from a { color: inherit; }
 
 #log { flex: 0 1 auto; min-height: 0; overflow: hidden auto; scrollbar-gutter: stable both-edges; scrollbar-width: thin; mask-image: linear-gradient(#000 calc(100% - 18px), #0000); overscroll-behavior: contain; display: flex; flex-direction: column; }
-#message { width: 100%; max-width: 784px; margin: 0 auto; padding: 14px 32px 18px; }
+#message { flex: none; width: 100%; max-width: 784px; margin: 0 auto; padding: 14px 32px 18px; }
 .said { display: grid; gap: 15px; margin-bottom: 20px; }
 .said > div p, .bubble { overflow-wrap: anywhere; white-space: pre-wrap; }
 .linked { margin: 18px 0 0; padding-left: 12px; border-left: 2px solid var(--line); gap: 10px; }
@@ -135,7 +135,7 @@ kbd { font: inherit; font-size: 12px; opacity: .5; }
 .since::after { content: ""; flex: 1; height: 1px; background: currentColor; opacity: .3; }
 .bubble { margin-top: 5px; padding: 13px 17px 14px; border-radius: 5px 16px 16px; background: var(--said); font-size: 16px; line-height: 1.52; width: fit-content; max-width: 100%; }
 .bubble > p { min-height: 1.52em; }
-.done .bubble, .done .tags, .question.done > :not(.answer) { opacity: .55; }
+.done .bubble, .done .tags, .question.done > :not(.answer) { opacity: .8; }
 .stamp { display: inline-flex; align-items: baseline; gap: 6px; padding: 1px 9px 2px; border-radius: 99px; font-size: 13px; font-weight: 570; color: var(--soft); background: color-mix(in srgb, currentColor 11%, transparent); }
 .stamp.good { color: var(--good); }
 .stamp.work { color: var(--work); }
@@ -440,3 +440,44 @@ dialog::backdrop { background: #0007; }
 .files img { display: block; max-width: 100%; max-height: 220px; border: 1px solid var(--edge); border-radius: 9px; }
 .files > a { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .pins .files { padding: 0 10px; }
+
+/* A touch of the sign-in colours on the rest of the page. They sit behind and beside the
+   words, never under them at strength; whatever moves, moves only by transform and opacity. */
+:root { --trip: #5b1a9e, #d9308c, #f08a24, #e9d52f, #27b36a, #1f7fd0, #5b1a9e; --ease: cubic-bezier(.2, .8, .2, 1); }
+#app::before, #app::after { content: ""; position: fixed; pointer-events: none; }
+#app::before { z-index: 3; top: 0; left: 0; width: 200%; height: 3px; background: linear-gradient(90deg, var(--trip)) 0 0 / 50% 100% repeat-x; }
+#app::after { z-index: -1; right: -20vmax; top: -25vmax; width: 70vmax; height: 70vmax; opacity: .13;
+  background: radial-gradient(circle at 32% 42%, #d9308c, transparent 38%), radial-gradient(circle at 66% 38%, #1f7fd0, transparent 40%), radial-gradient(circle at 52% 68%, #f08a24, transparent 36%), radial-gradient(circle at 40% 62%, #27b36a, transparent 30%); }
+@media (prefers-color-scheme: dark) { #app::after { opacity: .17; } }
+.primary:not(:disabled), .dock .settled .next { background: linear-gradient(90deg, var(--trip)) bottom / 100% 3px no-repeat, var(--primary); box-shadow: 0 3px 14px -6px #d9308c; }
+.dock .settled .next:hover:not(:disabled) { background: linear-gradient(90deg, var(--trip)) bottom / 100% 3px no-repeat, var(--primary); }
+.item[aria-current] { background: linear-gradient(var(--trip)) left / 3px 100% no-repeat, var(--pick); }
+.blank::before { content: ""; display: block; width: 132px; height: 132px; margin: 0 auto 18px; border-radius: 50%; opacity: .75; background: conic-gradient(var(--trip));
+  -webkit-mask: radial-gradient(closest-side, #000 20%, transparent); mask: radial-gradient(closest-side, #000 20%, transparent); }
+
+@media (prefers-reduced-motion: no-preference) {
+  #app::before { animation: flow 14s linear infinite; }
+  #app::after { animation: drift 26s ease-in-out infinite alternate; }
+  .blank::before { animation: spin 12s linear infinite; }
+  button, .primary, .item { transition: transform .12s var(--ease), opacity .12s, background-color .15s, color .15s; }
+  button:active:not(:disabled), a.primary:active { transform: scale(.97); }
+  .item:active { transform: scale(.985); }
+  dialog[open]:not(.viewer) { animation: rise .18s var(--ease); }
+  #gate { animation: rise .35s var(--ease); }
+  #main:has(.just) .dock .settled .stamp { animation: pop .22s cubic-bezier(.3, 1.6, .5, 1); }
+  #notice { animation-timing-function: var(--ease); }
+}
+@media (prefers-reduced-motion: no-preference) and (max-width: 800px) {
+  .listing #side { animation: from-left .18s var(--ease); }
+  body:not(.listing) #main { animation: from-right .18s var(--ease); }
+}
+@keyframes flow { to { transform: translateX(-50%); } }
+@keyframes drift { to { transform: translate3d(-14vmax, 12vmax, 0) rotate(70deg) scale(1.15); } }
+@keyframes spin { to { transform: rotate(1turn); } }
+@keyframes rise { from { opacity: 0; transform: translateY(10px) scale(.98); } }
+@keyframes pop { from { opacity: 0; transform: scale(.75); } }
+@keyframes from-left { from { opacity: .3; transform: translateX(-28px); } }
+@keyframes from-right { from { opacity: .3; transform: translateX(28px); } }
+
+code { font: .92em ui-monospace, SFMono-Regular, Menlo, monospace; padding: .05em .2em; border-radius: 5px; background: color-mix(in srgb, currentColor 9%, transparent); overflow-wrap: anywhere; }
+code .tick { opacity: .45; }
