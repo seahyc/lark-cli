@@ -68,9 +68,20 @@ func (p *Page) Handler() http.Handler {
 			panic(err)
 		}
 		body = bytes.ReplaceAll(body, []byte("PAGE_VERSION"), []byte(p.version))
+		// The page itself is always sent; its script and style are kept by the
+		// browser, which asks each time whether they are still the current ones.
+		tag := fmt.Sprintf(`W/"%x"`, sha256.Sum256(body))
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", kind+"; charset=utf-8")
-			w.Write(body)
+			if name != "index.html" && name != "board.html" {
+				w.Header().Set("Cache-Control", "no-cache")
+				w.Header().Set("ETag", tag)
+				if r.Header.Get("If-None-Match") == tag {
+					w.WriteHeader(http.StatusNotModified)
+					return
+				}
+			}
+			squeezed(w, r, func(w http.ResponseWriter) { w.Write(body) })
 		})
 	}
 	mux.HandleFunc("POST /api/login/begin", func(w http.ResponseWriter, r *http.Request) {
@@ -111,7 +122,7 @@ func (p *Page) Handler() http.Handler {
 	mux.HandleFunc("GET /api/drafts", func(w http.ResponseWriter, r *http.Request) {
 		if p.admit(w, r, nil) {
 			p.wait(w, r)
-			answer(w, p.list(r.URL.Query().Get("item")), nil)
+			squeezed(w, r, func(w http.ResponseWriter) { answer(w, p.list(r.URL.Query().Get("item")), nil) })
 		}
 	})
 	// The page asks this for the message it shows; what is new arrives with the list.
