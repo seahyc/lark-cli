@@ -37,6 +37,13 @@ type approvalTicket struct {
 	outside   bool      // a courier sends it
 	newest    time.Time // of the conversation, for one that goes out later
 	expires   time.Time
+	answer    *picked // it signs an answer, and approves no message
+}
+
+// picked is an answer on its way to the passkey.
+type picked struct {
+	choice int
+	words  Words
 }
 
 // Page is the owner's door.
@@ -187,18 +194,23 @@ func (p *Page) Handler() http.Handler {
 	}) (any, error) {
 		return ok, p.store.Resolve(q.ID, q.Comment, "", q.Resolved)
 	})
-	handle(p, mux, "POST /api/answer", func(q struct {
-		Pick
-		Choice int        `json:"choice"`
-		Words  string     `json:"words"`
-		Notes  []Note     `json:"notes"`
-		Files  []Attached `json:"files"`
-	}) (any, error) {
+	handle(p, mux, "POST /api/answer", func(q answering) (any, error) {
 		words, err := p.store.Annotated(q.ID, q.Words, q.Notes, q.Files)
 		if err != nil {
 			return nil, err
 		}
-		return ok, p.store.Answer(q.ID, q.Rev, q.Choice, words)
+		return ok, p.store.Answer(q.ID, q.Rev, q.Choice, words, nil)
+	})
+	mux.HandleFunc("POST /api/answer/begin", p.beginAnswer)
+	handle(p, mux, "POST /api/answer/finish", func(q signed) (any, error) {
+		t, err := p.redeem(p.approvals, q)
+		if err == nil && t.answer == nil {
+			err = problem(400, "That was not about an answer.")
+		}
+		if err != nil {
+			return nil, err
+		}
+		return ok, p.store.Answer(t.id, t.rev, t.answer.choice, t.answer.words, &Proof{Statement: t.statement, Assertion: q.Credential, At: p.store.now()})
 	})
 	handle(p, mux, "POST /api/replies", func(q struct {
 		Pick
@@ -402,6 +414,36 @@ func setSession(w http.ResponseWriter, token string) {
 		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionLife.Seconds())})
 }
 
+type answering struct {
+	Pick
+	Choice int        `json:"choice"`
+	Words  string     `json:"words"`
+	Notes  []Note     `json:"notes"`
+	Files  []Attached `json:"files"`
+}
+
+// beginAnswer asks for the passkey over a choice about an exact text.
+func (p *Page) beginAnswer(w http.ResponseWriter, r *http.Request) {
+	var q answering
+	if !p.admit(w, r, &q) {
+		return
+	}
+	words, err := p.store.Annotated(q.ID, q.Words, q.Notes, q.Files)
+	statement := ""
+	if err == nil && q.Rev == 0 {
+		err = problem(400, "Say which version you read.")
+	}
+	if err == nil {
+		statement, err = p.store.Statement(q.ID, q.Rev, q.Choice, words, rand.Text())
+	}
+	if err != nil {
+		answer(w, nil, err)
+		return
+	}
+	digest := sha256.Sum256([]byte(statement))
+	p.ask(w, p.approvals, approvalTicket{challenge: digest[:], statement: statement, id: q.ID, rev: q.Rev, answer: &picked{q.Choice, words}})
+}
+
 type approval struct {
 	Pick
 	Hash string    `json:"hash"`
@@ -449,6 +491,9 @@ func (p *Page) beginApproval(w http.ResponseWriter, r *http.Request) {
 
 func (p *Page) finishApproval(q signed) (any, error) {
 	t, err := p.redeem(p.approvals, q)
+	if err == nil && t.answer != nil {
+		err = problem(400, "That was about an answer, not a message.")
+	}
 	if err != nil {
 		return nil, err
 	}

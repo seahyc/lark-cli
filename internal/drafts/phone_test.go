@@ -84,6 +84,19 @@ func TestTheNoticeComesBack(t *testing.T) {
 			t.Fatal(w.lark.sent, p.got)
 		}
 	})
+	t.Run("sooner when its time runs out", func(t *testing.T) {
+		w, _, _ := start(t)
+		d := w.question()
+		w.store.data.Drafts[d.ID].Due = w.now.Add(10 * time.Minute)
+		w.pass(noticeQuiet)
+		w.pass(4 * time.Minute)
+		if len(w.lark.sent) != 0 {
+			t.Fatal("too early")
+		}
+		if w.pass(time.Minute); !noticed(w, d) {
+			t.Fatal(w.lark.sent)
+		}
+	})
 	t.Run("not when it is opened", func(t *testing.T) {
 		w, p, phone := start(t)
 		w.add("one")

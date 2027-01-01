@@ -1357,12 +1357,15 @@ function rich(text) {
 
 // Text that is approved as it is. What a reader cannot see in it, or what would make it read in
 // another order, is shown by its number.
-const verbatim = (text) => text.split(/([\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}\u115f\u1160\u2800\u3164\uffa0]|[^\S \n])/u).map((s, i) =>
-  i % 2 && s !== "\n" && s !== "\t" ? make("mark", { textContent: "U+" + s.codePointAt(0).toString(16).toUpperCase().padStart(4, "0"), title: "A character you can’t see" }) : s);
+const UNSEEN = /((?![\t\n])[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{DI}\u115f\u1160\u2800\u3164\uffa0]|[^\S \t\n]|[ \t](?=[ \t]*(?:\n|$)))/u;
+const verbatim = (text) => text.split(UNSEEN).map((s, i) =>
+  i % 2 ? make("mark", { textContent: "U+" + s.codePointAt(0).toString(16).toUpperCase().padStart(4, "0"), title: "A character you can’t see" }) : s);
 
 const verdict = (a, read) => make("section", { className: "answer" }, make("h2", { textContent: a.choice ? `${read ? "" : "Answered: "}${a.label}` : "Your answer" }), a.words ? make("blockquote", {}, ...inline(a.words)) : "", handed(sentWith(a)),
   make("p", { className: "soft" }, ...(a.how === "page" ? [`On this page, ${clock(a.at)}.`] : ["You said this in ", /^https:/.test(a.said.url || "") ? make("a", { href: a.said.url, target: "_blank", rel: "noreferrer", textContent: "a thread" }) : "a thread", `, ${clock(a.at)}. Recorded by ${title(a.said.recorded_by)}.`])));
-const picked = (d) => picks.get(d.id) ?? d.question.recommend;
+// A choice he marked is for the version he read.
+const asRead = (d) => `${d.id} ${d.rev}`;
+const picked = (d) => picks.get(asRead(d)) ?? d.question.recommend;
 function decision(d) {
   const q = d.question, node = make("article", { id: "message", className: "question " + d.group + faded(d) });
   const part = (name, text) => make("section", {}, make("h2", { textContent: name }), ...rich(text));
@@ -1381,7 +1384,7 @@ function decision(d) {
   const box = make("fieldset", { className: "choices", disabled: d.group !== "needs" }, make("legend", { className: "aside", textContent: "Your choices" }));
   [...q.choices, { label: "Something else" }].forEach((c, i, all) => {
     const n = i === all.length - 1 ? 0 : i + 1, tick = make("input", { type: "radio", name: "choice", value: n, checked: (d.answer ? d.answer.choice || 0 : picked(d)) === n });
-    tick.onchange = () => { picks.set(d.id, n); swap(d); if (!n) $("box")?.focus(); };
+    tick.onchange = () => { picks.set(asRead(d), n); swap(d); if (!n) $("box")?.focus(); };
     box.append(make("label", {}, tick, make("span", {}, make("strong", {}, ...inline(c.label, true)), n === q.recommend && q.because ? make("em", { textContent: "Recommended" }) : "", c.detail ? make("small", {}, ...inline(c.detail, true)) : "", n === q.recommend && q.because ? make("small", { className: "because" }, ...rich(q.because)) : "")));
   });
   node.append(box);
@@ -1400,10 +1403,15 @@ function answering(d) {
   const words = () => typed.get(d.id) || "";
   const answer = action("", (b) => {
     if (!picked(d) && !said(d)) return $("box").focus();
-    return during(b, d.question.link ? "Saving…" : "Answering…", async () => {
+    return during(b, d.question.link ? "Saving…" : d.question.exact && picked(d) ? "Waiting for passkey…" : "Answering…", async () => {
       await arrived(d.id);
       const all = carry(d);
-      await call("/api/answer", { id: d.id, rev: d.rev, choice: picked(d), words: all.text, notes: outgoing(d), files: all.files });
+      const given = { id: d.id, rev: d.rev, choice: picked(d), words: all.text, notes: outgoing(d), files: all.files };
+      if (d.question.exact && given.choice) { // what runs on it takes the passkey, over that very text
+        const asking = await call("/api/answer/begin", given);
+        const credential = await passkey(asking.options);
+        await call("/api/answer/finish", { ticket: asking.ticket, credential });
+      } else await call("/api/answer", given);
       sent(d.id, all);
       stays(d);
       await refresh(true);

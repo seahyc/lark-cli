@@ -102,7 +102,7 @@ func (s *Store) remind() error {
 	var unlisted []waits
 	for _, w := range all {
 		listed := have != nil && slices.ContainsFunc(have.Items, func(n noted) bool { return n.ID == w.ID && !n.Done })
-		if !listed && !s.data.Push.untried(w.ID) && !s.data.Push.covers(w.ID, now) {
+		if !listed && !s.data.Push.untried(w.ID) && !s.data.Push.covers(w, now) {
 			unlisted = append(unlisted, w)
 		}
 	}

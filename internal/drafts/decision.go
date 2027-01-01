@@ -2,6 +2,9 @@ package drafts
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/url"
@@ -36,6 +39,8 @@ type Question struct {
 	// Exact is the very text the answer is about, such as a command a program runs
 	// on a yes: shown in full as it is, never as markup. The program that asks with
 	// it wrote the rest too, so only the action and the context have to be there.
+	// A choice here takes a passkey over this text, and it never changes: a new
+	// text is a new question.
 	Exact     string   `json:"exact,omitempty"`
 	Context   string   `json:"context"`
 	Risks     string   `json:"risks"`   // and how they are handled
@@ -67,7 +72,8 @@ type Answer struct {
 	Files  []Attached `json:"files,omitempty"`
 	By     string     `json:"by"`
 	At     time.Time  `json:"at"`
-	How    string     `json:"how"` // "page", or "said" to a session
+	How    string     `json:"how"`             // "page", or "said" to a session
+	Proof  *Proof     `json:"proof,omitempty"` // his passkey over the choice, for a question with an exact text
 	Said   *Spoken    `json:"said,omitempty"`
 }
 
@@ -127,7 +133,10 @@ func (q *Question) check(title string) error {
 	case secret.MatchString(q.Action):
 		return problem(400, "The action seems to contain a password, key or token.")
 	}
-	switch q.Exact = strings.TrimSpace(q.Exact); {
+	if strings.TrimSpace(q.Exact) == "" {
+		q.Exact = ""
+	}
+	switch { // kept to the last space: it is what runs
 	case utf8.RuneCountInString(q.Exact) > maxExact:
 		return problem(400, "The exact text is longer than %d characters.", maxExact)
 	case secret.MatchString(q.Exact):
@@ -235,6 +244,9 @@ func (s *Store) Question(r QuestionRequest) (*Draft, error) {
 			if d.Question == nil {
 				return problem(400, "That is a message. Use replace for it.")
 			}
+			if d.Question.Exact != "" || q.Exact != "" {
+				return problem(400, "An exact text has no versions: the owner could be reading the old one. Withdraw it and ask again.")
+			}
 			if (d.Question.Link == "") != (q.Link == "") {
 				return problem(400, "A question and something to read do not replace each other. Withdraw it and add the other.")
 			}
@@ -264,10 +276,28 @@ func (s *Store) Question(r QuestionRequest) (*Draft, error) {
 	return clone(d), s.save()
 }
 
-// Answer records the owner's choice from the page.
-func (s *Store) Answer(id string, rev, choice int, words Words) error {
-	_, err := s.settle(id, rev, choice, words, nil)
+// Answer records the owner's choice from the page. With an exact text a choice
+// needs the proof of his passkey.
+func (s *Store) Answer(id string, rev, choice int, words Words, proof *Proof) error {
+	_, err := s.settle(id, rev, choice, words, nil, proof)
 	return err
+}
+
+// Statement is what his passkey signs for a choice about an exact text.
+func (s *Store) Statement(id string, rev, choice int, words Words, nonce string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.data.Drafts[id]
+	if err := s.answerable(d, rev, choice, words.Own); err != nil {
+		return "", err
+	}
+	if d.Question.Exact == "" || choice == 0 {
+		return "", problem(400, "That answer needs no passkey.")
+	}
+	sum := func(text string) string { h := sha256.Sum256([]byte(text)); return hex.EncodeToString(h[:]) }
+	statement, err := json.Marshal(map[string]any{"answer": id, "rev": d.Rev, "choice": choice, "label": d.Question.Choices[choice-1].Label,
+		"action_sha256": sum(d.Question.Action), "exact_sha256": sum(d.Question.Exact), "words_sha256": sum(words.Own), "nonce": nonce})
+	return string(statement), err
 }
 
 // Record keeps an answer the owner typed to a session. The words count only if
@@ -280,39 +310,52 @@ func (s *Store) Record(id string, choice int, words string, said Spoken) (*Draft
 	if said.MessageID == "" || strings.TrimSpace(words) == "" {
 		return nil, problem(400, "Name the message and quote the owner's words from it.")
 	}
-	return s.settle(id, 0, choice, plain(words), &said)
+	return s.settle(id, 0, choice, plain(words), &said, nil)
 }
 
-func (s *Store) settle(id string, rev, choice int, w Words, said *Spoken) (*Draft, error) {
+// answerable says whether the question takes this answer now. The caller holds s.mu.
+func (s *Store) answerable(d *Draft, rev, choice int, words string) error {
+	words = strings.TrimSpace(words)
+	switch {
+	case utf8.RuneCountInString(words) > maxText:
+		return problem(400, "The answer is longer than %d characters.", maxText)
+	case secret.MatchString(words):
+		return problem(400, "The answer seems to contain a password, key or token. Share it through the vault instead.")
+	case d == nil || d.Question == nil:
+		return problem(404, "There is no such question.")
+	case d.Answer != nil:
+		return problem(409, "That was already answered: %s", d.Answer.brief())
+	case !d.pending() || !s.now().Before(d.Expires):
+		return errGone
+	case rev != 0 && d.Rev != rev:
+		return problem(409, "The question changed since you opened it. Read it again, then answer.")
+	case choice < 0 || choice > len(d.Question.Choices):
+		return problem(400, "There is no choice %d.", choice)
+	case choice == 0 && words == "":
+		return problem(400, "Pick a choice or write your answer.")
+	}
+	return nil
+}
+
+func (s *Store) settle(id string, rev, choice int, w Words, said *Spoken, proof *Proof) (*Draft, error) {
 	words, full := strings.TrimSpace(w.Own), strings.TrimSpace(w.Full)
-	if utf8.RuneCountInString(words) > maxText {
-		return nil, problem(400, "The answer is longer than %d characters.", maxText)
-	}
-	if secret.MatchString(words) {
-		return nil, problem(400, "The answer seems to contain a password, key or token. Share it through the vault instead.")
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d := s.data.Drafts[id]
+	if err := s.answerable(d, rev, choice, words); err != nil {
+		return nil, err
+	}
 	switch {
-	case d == nil || d.Question == nil:
-		return nil, problem(404, "There is no such question.")
-	case d.Answer != nil:
-		return nil, problem(409, "That was already answered: %s", d.Answer.brief())
-	case !d.pending() || !s.now().Before(d.Expires):
-		return nil, errGone
-	case rev != 0 && d.Rev != rev:
-		return nil, problem(409, "The question changed since you opened it. Read it again, then answer.")
-	case choice < 0 || choice > len(d.Question.Choices):
-		return nil, problem(400, "There is no choice %d.", choice)
-	case choice == 0 && words == "":
-		return nil, problem(400, "Pick a choice or write your answer.")
+	case said != nil && d.Question.Exact != "":
+		return nil, problem(403, "The owner answers this one on the page, with a passkey: it is about an exact text.")
+	case choice != 0 && d.Question.Exact != "" && proof == nil:
+		return nil, problem(403, "That answer needs your passkey.")
 	case said != nil && !said.At.After(d.Updated):
 		return nil, problem(409, "That message came before this version of the question, so it cannot answer it.")
 	case said != nil && said.At.After(s.now().Add(time.Minute)):
 		return nil, problem(400, "That message is from the future.")
 	}
-	a := &Answer{Choice: choice, Words: words, By: s.cfg.ownerName(), At: s.now(), How: "page", Said: said}
+	a := &Answer{Choice: choice, Words: words, By: s.cfg.ownerName(), At: s.now(), How: "page", Said: said, Proof: proof}
 	a.Files = w.Files
 	if a.Notes = w.Notes; full != words {
 		a.Full = full

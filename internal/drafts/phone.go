@@ -77,13 +77,17 @@ func (p *pushing) untried(id string) bool {
 	return p != nil && len(p.Devices) > 0 && p.Told[id] == nil
 }
 
-// covers says whether an item needs no notice in Lark.
-func (p *pushing) covers(id string, now time.Time) bool {
-	if !p.proven() || p.Told[id] == nil {
+// covers says whether an item needs no notice in Lark. One with a deadline gets
+// it while half the time is left.
+func (p *pushing) covers(w waits, now time.Time) bool {
+	if !p.proven() || p.Told[w.ID] == nil {
 		return false
 	}
-	t := p.Told[id]
-	return t.Opened || now.Sub(t.At) < unopened && slices.ContainsFunc(p.Devices, func(d *device) bool {
+	t, alone := p.Told[w.ID], unopened
+	if !w.Due.IsZero() {
+		alone = min(alone, w.Due.Sub(t.At)/2)
+	}
+	return t.Opened || now.Sub(t.At) < alone && slices.ContainsFunc(p.Devices, func(d *device) bool {
 		return !d.Proven.IsZero() && slices.Contains(t.By, d.ID)
 	})
 }
