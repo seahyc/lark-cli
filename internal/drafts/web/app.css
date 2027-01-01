@@ -34,7 +34,8 @@ button:disabled { opacity: .4; cursor: default; }
 .text kbd { margin-left: 6px; }
 .text:hover { text-decoration: underline; }
 kbd { font: inherit; font-size: 12px; opacity: .5; }
-@media (pointer: coarse), (max-width: 800px) { kbd { display: none; } }
+.keys-hint { margin: 8px 0 0; color: var(--faint); font-size: 12px; text-align: center; }
+@media (pointer: coarse), (max-width: 800px) { kbd, .keys-hint { display: none; } }
 
 #gate { max-width: 340px; margin: 24vh auto 0; padding: 28px 24px 24px; text-align: center; border: 1px solid var(--edge); border-radius: 24px; background: var(--paper); box-shadow: 0 18px 60px rgb(20 0 40 / .45); }
 @media (max-width: 400px) { #gate { margin-inline: 18px; } }

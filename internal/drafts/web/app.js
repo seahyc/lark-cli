@@ -7,7 +7,7 @@ const make = (tag, props = {}, ...children) => {
 };
 // Every shortcut needs ⌘ on a Mac and Ctrl elsewhere: a plain key never does anything.
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
-const chord = (k) => (MAC ? { save: "↵", line: "⇧↵", go: "⌘↵", next: "⌘⇧.", previous: "⌘⇧,", help: "⌘/" } : { save: "↵", line: "⇧ ↵", go: "Ctrl ↵", next: "Ctrl ⇧ .", previous: "Ctrl ⇧ ,", help: "Ctrl /" })[k];
+const chord = (k) => (MAC ? { save: "↵", line: "⇧↵", go: "⌘↵", drop: "⌘⇧↵", next: "⌘⇧.", previous: "⌘⇧,", help: "⌘/" } : { save: "↵", line: "⇧ ↵", go: "Ctrl ↵", drop: "Ctrl ⇧ ↵", next: "Ctrl ⇧ .", previous: "Ctrl ⇧ ,", help: "Ctrl /" })[k];
 const cap = (k) => make("kbd", { textContent: k, ariaHidden: "true" });
 const bytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 const text64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -1082,7 +1082,21 @@ function action(label, run, className = "quiet") {
 const held = (e) => (MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey;
 const finger = matchMedia("(pointer: coarse)");
 // The box is ready to type in, except where that would push a keyboard over the message.
-const ready = () => { if (!finger.matches) $("box")?.focus({ preventScroll: true }); };
+// Not where the card can be dropped by a key: that key, as on the vault's page, does nothing while text is typed.
+const ready = () => { if (!finger.matches && !document.querySelector(".dock .refuse")) $("box")?.focus({ preventScroll: true }); };
+const TEXTUAL = 'textarea, select, [contenteditable], input:not([type="checkbox"], [type="radio"], [type="file"], [type="button"])';
+
+// The keys for what the card in front of him can do, under its buttons, as the vault's page shows its own.
+function hints() {
+  const dock = $("main").querySelector(".dock");
+  if (!dock) return;
+  dock.querySelector(".keys-hint")?.remove();
+  const mod = MAC ? "⌘" : "Ctrl", main = dock.querySelector(".primary:not(:disabled)"), drop = dock.querySelector(".refuse:not(:disabled)");
+  const does = main && [...main.childNodes].filter((n) => n.nodeName !== "KBD").map((n) => n.textContent).join("").trim();
+  const parts = [does && `${mod} + Enter: ${does}`, drop && (does ? `add Shift: ${drop.textContent}` : `${mod} + Shift + Enter: ${drop.textContent}`),
+    $("main").querySelectorAll(".pager button:not(:disabled)").length ? `${mod} + Shift + . or , : next or previous` : ""].filter(Boolean);
+  if (parts.length) dock.append(make("p", { className: "keys-hint", textContent: parts.join(" · ") }));
+}
 
 // One box, always open, and two buttons. Only the lit one can be pressed, and ⌘↵ presses it.
 // `now` says which that is.
@@ -1094,9 +1108,8 @@ function box(d, { value, label, hint, first, second, now }) {
     for (const b of [first, second]) {
       if (!b) continue;
       b.className = b === main ? "primary" : "quiet";
-      b.querySelector("kbd")?.remove();
-      if (b === main) b.append(cap(chord("go")));
     }
+    hints(); // which button the key presses may have changed
   };
   const worth = () => !!area.value.trim() || files.has(d.id);
   const keep = action("Save comment", () => {
@@ -1316,7 +1329,7 @@ const LOADS = 8000, SHOWN = 1200; // how long it may take to load, and how long 
 const gone = new Set(); // answered in the frame, before the vault's next report says so
 const framable = (d) => Boolean(d.vault && d.group === "needs" && /^https:/.test(d.vault.link || ""));
 const embedded = (link) => link.replace(/\/?#/, "/embed#");
-const opener = (d) => make("a", { className: "primary wide", href: d.vault.link, target: "_blank", rel: "noreferrer" }, "Open in agent-vault", cap(chord("go")));
+const opener = (d) => make("a", { className: "primary wide", href: d.vault.link, target: "_blank", rel: "noreferrer" }, "Open in agent-vault");
 
 function frame(d) {
   const page = make("iframe", { src: embedded(d.vault.link), title: "agent-vault approval", allow: "publickey-credentials-get" });
@@ -1328,6 +1341,7 @@ function frame(d) {
     box.classList.add("stuck");
     box.lastChild.textContent = "agent-vault’s page didn’t load here.";
     other.hidden = false;
+    hints();
   }, LOADS);
   return [box, other];
 }
@@ -1486,7 +1500,7 @@ function checked(d) {
 // It stayed stuck, so he decides: send it as it is (the button below), drop it, or wait until a date.
 function stuck(d) {
   if (!d.stuck || d.group !== "needs") return "";
-  const drop = action("Drop it", (b) => during(b, "Dropping…", () => decide(d, "/api/reject", { note: "Dropped: it stayed stuck." }, "Dropped.")));
+  const drop = action("Drop it", (b) => during(b, "Dropping…", () => decide(d, "/api/reject", { note: "Dropped: it stayed stuck." }, "Dropped.")), "quiet refuse");
   return make("div", { className: "stuck", role: "group", ariaLabel: "Stuck: your choice" },
     make("p", {}, make("strong", { textContent: "Stuck, so it is your choice. " }), "It was waiting for ", ...inline(d.stuck.was), `. Checks missed: ${d.missed || 0}, moved: ${d.moved || 0}.`, d.progress ? ` Last news: ${d.progress}` : ""),
     make("p", {}, make("strong", { textContent: "Recommendation: " }), ...(d.recommend ? inline(d.recommend) : ["none yet, asked of "]), d.recommend ? "" : threadLink(d.threads[0])),
@@ -1526,7 +1540,7 @@ function dock(d) {
   const go = d.group === "needs" ? action(sure.has(lookalike(d)) ? "Send anyway" : coming(d) ? `Send ${when(d.send_at)}` : "Send message", (b) => approve(d, b, coming(d) ? d.send_at : "")) : d.group === "held" ? action("Take off hold", (b) => release(d, b)) : null;
   const more = d.group === "needs" && !d.bot ? action(arrow("m5 7 4 4 4-4"), () => later(d, go)) : null;
   if (more) more.title = more.ariaLabel = "Send later";
-  const none = d.group === "needs" && d.bot ? action("Don’t reply", (b) => during(b, "Closing…", () => decide(d, "/api/reject", { note: "" }, `${d.sender} won’t reply to this one.`)), "text none-of-it") : null;
+  const none = d.group === "needs" && d.bot ? action("Don’t reply", (b) => during(b, "Closing…", () => decide(d, "/api/reject", { note: "" }, `${d.sender} won’t reply to this one.`)), "text none-of-it refuse") : null;
   const stop = d.group === "needs" && d.loose?.length > 0;
   const b = box(d, { value: typed.get(d.id) || "", label: "Feedback", hint: d.group === "changing" ? "Add to your feedback" : "What should change?", first: share, second: go, now: () => {
     const has = said(d);
@@ -1835,6 +1849,7 @@ function render(force) {
   $("main").replaceChildren(...[header(d), reason(d), log, dock(d)].filter(Boolean));
   highlight(d);
   margin(d);
+  hints();
   // A long one opens with all of our message in view, or its start, and what it answers above it.
   const ours = node.querySelector(".bubble"), tags = node.querySelector(".tags") || ours, top = ours && tags.offsetTop - log.offsetTop;
   const start = ours ? Math.min(top - 60, ours.offsetTop - log.offsetTop + ours.offsetHeight + 70 - log.clientHeight) : 0;
@@ -1967,12 +1982,16 @@ async function passkeys(done = "") {
 function shortcuts() {
   const close = make("button", { type: "button", className: "primary", textContent: "Close" });
   dialog(make("dialog", { className: "keys" }, make("h2", { textContent: "Keyboard shortcuts" }),
-    make("dl", {}, ...[["go", "The dark button: send the message, or share all your comments if you wrote some"], ["save", "Save a comment. Nothing is sent yet"], ["line", "New line in a comment"], ["next", "Next"], ["previous", "Previous"], ["help", "Show the shortcuts"]].flatMap(([k, label]) => [make("dt", {}, cap(chord(k))), make("dd", { textContent: label })])), close), close);
+    make("dl", {}, ...[["go", "The dark button: send the message, or share all your comments if you wrote some"], ["drop", "Drop it, or don’t reply, where the card offers that. Not while you are typing"], ["save", "Save a comment. Nothing is sent yet"], ["line", "New line in a comment"], ["next", "Next"], ["previous", "Previous"], ["help", "Show the shortcuts"]].flatMap(([k, label]) => [make("dt", {}, cap(chord(k))), make("dd", { textContent: label })])), close), close);
 }
 
 addEventListener("keydown", (e) => {
   if (!held(e) || e.isComposing || $("app").hidden || document.querySelector("dialog[open]")) return;
-  const run = e.key === "Enter" && !e.shiftKey ? () => {
+  const drop = e.key === "Enter" && e.shiftKey;
+  if (drop && (e.target.closest?.(TEXTUAL) || !document.querySelector(".dock .refuse:not(:disabled)"))) return;
+  const run = drop ? () => {
+    if (Date.now() - read.at > 700) document.querySelector(".dock .refuse:not(:disabled)")?.click();
+  } : e.key === "Enter" ? () => {
     // A second press, or one meant for what stood here a moment ago, does nothing.
     if (Date.now() - read.at > 700) document.querySelector(".dock .primary:not(:disabled)")?.click();
   } : e.shiftKey && e.code === "Period" ? () => step(1) : e.shiftKey && e.code === "Comma" ? () => step(-1) : e.code === "Slash" && !e.shiftKey ? shortcuts : null;
