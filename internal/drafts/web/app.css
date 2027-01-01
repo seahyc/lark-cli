@@ -270,12 +270,18 @@ textarea::placeholder { color: var(--faint); opacity: 1; }
 .note mark { color: var(--ink); }
 .pins span { display: block; overflow-wrap: anywhere; }
 .pinned-links { flex-basis: 100%; min-width: 0; padding: 0 10px 6px; font-size: 13px; overflow-wrap: anywhere; }
-.pins em b { font-weight: 600; color: var(--wait); }
+.pins em b { font-weight: 600; }
 .pins em:has(b) { -webkit-line-clamp: 3; }
 .pins .resolve { flex: none; padding: 0 8px; min-height: 32px; }
 .pins .under, .pins .reply { flex-basis: 100%; min-width: 0; padding: 0 10px; }
 .reply-said { margin-top: 6px; font-size: 14px; overflow-wrap: anywhere; white-space: pre-wrap; }
-.reply-said p { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+.who { display: flex; align-items: center; gap: 6px; font-size: 13px; line-height: 1.5; }
+.pins span.who { display: flex; margin: 4px 0 2px; }
+.who strong { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who small, .who time { flex: none; color: var(--soft); font-size: 12px; }
+.face { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; background: #6b4fd8; color: #fff; font-style: normal; font-size: 11px; font-weight: 700; }
+.face.me { border-radius: 50%; background: #0b6e69; }
+.pins .fold, .pins .more { display: none; }
 .reply-said time { color: var(--soft); }
 .reply-said .take { margin-left: auto; width: 30px; color: var(--soft); font-size: 16px; }
 .reply textarea { margin-top: 6px; min-height: 34px; padding: 5px 10px; border: 1px solid var(--edge); border-radius: 9px; font-size: 14px; field-sizing: content; }
@@ -303,9 +309,19 @@ textarea::placeholder { color: var(--faint); opacity: 1; }
   #log { position: relative; }
   #message.question { max-width: 784px; padding-inline: 32px; }
   .pins.beside { position: absolute; top: 0; width: calc(var(--rail) - 24px); left: calc((100% - 784px) / 2 + 768px - max(0px, min((100cqw - 784px) / 2, var(--rail) - 22px - (100cqw - 784px) / 2))); }
-  .pins.beside li { position: absolute; left: 0; width: 100%; align-content: flex-start; padding: 4px 0; border-radius: 0 8px 8px 0; }
+  .pins.beside li { position: absolute; top: 0; left: 0; width: 100%; align-content: flex-start; padding: 4px 0; border-radius: 0 8px 8px 0; }
+  @media (prefers-reduced-motion: no-preference) { .pins.beside.glide li[data-note] { transition: translate .2s ease-out, opacity .2s; } }
+  .pins.beside li.gone { opacity: 0; visibility: hidden; }
+  .pins.beside li.above { border: 0; z-index: 1; padding: 0 10px; }
+  .pins.beside li.above[hidden] { display: none; }
+  .pins.beside li:not(.on) { cursor: pointer; }
+  .pins.beside li:not(.on) :is(.text-said, .reply-said > span) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+  .pins.beside li:not(.on) .mid, .pins.beside li:not(.on):not(:focus-within) .reply:has(textarea:placeholder-shown) { display: none; }
+  .pins.beside li:not(.on) .fold { display: block; margin: 6px 10px 0; }
+  .pins.beside li.cut:not(.on) > .more { display: block; margin: 2px 10px 0; }
   .pins.beside .body { flex-basis: 100%; padding-right: 30px; }
   .pins.beside li.on em { -webkit-line-clamp: unset; }
+  .pins.beside li.on { background: var(--said); border-left-color: var(--ink); }
   .pins.beside li.lit { border-left-color: var(--ink); background: var(--said); }
   .pins.beside .resolve { position: absolute; top: 0; right: 0; }
   .pins.beside li:has(.resolve) .body { padding-right: 68px; }

@@ -493,7 +493,7 @@ const all = (d) => [...shared(d), ...of(d).filter((n) => !n.on)];
 const bare = (text) => text.replace(/\]\([^)\s]*\)|[\s*_~`[\]]+/g, "");
 function earlier(d, n) {
   if (!n.rev || n.rev === d.rev) return false;
-  const q = d.question, text = q ? [q.context, q.risks, q.effects, q.trade_offs, q.because, ...q.choices.flatMap((c) => [c.label, c.detail])].join(" ") : d.lines.flat().map((s) => s.at ? "@" + s.at : s.text || "").join(" ");
+  const q = d.question, text = q ? [q.question, q.action, q.context, q.risks, q.effects, q.trade_offs, q.because, ...q.choices.flatMap((c) => [c.label, c.detail])].join(" ") : d.lines.flat().map((s) => s.at ? "@" + s.at : s.text || "").join(" ");
   return n.image ? !d.images?.some((i) => i.sha256 === n.image) : !!n.quote && !bare(text).includes(bare(n.quote));
 }
 // When drafts are combined or separated, here or by a thread, what he wrote goes along: to
@@ -570,21 +570,23 @@ function card(d, n, open, removed) {
   const holder = () => mine() || { id: crypto.randomUUID(), on: n.id, draft: d.id, rev: d.rev, comment: "" };
   const redraw = () => { draw(); render(true); level(); };
   const remove = (label, run) => { const b = make("button", { type: "button", className: "take", textContent: "×", ariaLabel: label }); b.onclick = run; return b; };
-  const said_ = (who, text, at, files_, x) => make("div", { className: "reply-said" }, make("p", {}, make("strong", { textContent: who }), at ? make("time", { textContent: " " + clock(at) }) : "", x || ""), make("span", {}, ...inline(text, true)), handed(files_));
+  // Every comment and reply says who wrote it: his own, or the thread's. `by` is empty for his.
+  const who = (by, note, at) => [make("i", { className: by ? "face" : "face me", textContent: [...(by || "You")][0].toUpperCase(), ariaHidden: "true" }), make("strong", { textContent: by || "You" }), note ? make("small", { textContent: note }) : "", at ? make("time", { textContent: clock(at) }) : ""];
+  const said_ = (by, text, at, files_, x, note) => make("div", { className: "reply-said" }, make("p", { className: "who" }, ...who(by, note, at), x || ""), make("span", {}, ...inline(text, true)), handed(files_));
   const draw = () => {
     const note = n.shared ? n : mine() || n, waiting = n.shared ? mine() : null;
     const gone = (note.quote || note.image) && earlier(d, note);
     const passage = note.quote ? `“${note.quote}”` : note.image ? note.name || "A picture" : "";
-    const body = make("button", { type: "button", className: "body" }, passage ? make("em", {}, gone ? make("b", { textContent: "Original content deleted: " }) : "", passage) : "", note.comment ? make("span", { textContent: note.comment }) : "");
+    const body = make("button", { type: "button", className: "body" }, passage ? make("em", {}, gone ? make("b", { textContent: "From an earlier version: " }) : "", passage) : "", make("span", { className: "who" }, ...who("", n.shared ? "" : "not shared yet", n.shared ? n.at : "")), note.comment ? make("span", { className: "text-said", textContent: note.comment }) : "");
     body.onclick = () => open(note);
     const links = inline(note.comment || "").filter((p) => typeof p !== "string");
     const under = [
-      ...(n.shared ? (n.replies || []).map((r) => said_(r.by || "You", r.text, r.at, r.files)) : (note.more || []).map((text, i) => said_("You", text, "", null, remove("Remove this reply", () => { change({ ...mine(), more: mine().more.filter((_, j) => j !== i) }); redraw(); })))),
-      ...(waiting ? [waiting.comment, ...(waiting.more || [])].map((text, i) => (text ? said_("You, not shared yet", text, "", i ? null : waiting.files, remove("Remove this reply", () => {
+      ...(n.shared ? (n.replies || []).map((r) => said_(r.by, r.text, r.at, r.files)) : (note.more || []).map((text, i) => said_("", text, "", null, remove("Remove this reply", () => { change({ ...mine(), more: mine().more.filter((_, j) => j !== i) }); redraw(); })))),
+      ...(waiting ? [waiting.comment, ...(waiting.more || [])].map((text, i) => (text ? said_("", text, "", i ? null : waiting.files, remove("Remove this reply", () => {
         const left = [waiting.comment, ...(waiting.more || [])].filter((_, j) => j !== i);
         change({ ...waiting, comment: left[0] || "", more: left.slice(1) });
         redraw();
-      })) : "")) : []),
+      }), "not shared yet") : "")) : []),
     ];
     let reply = "";
     if (notable(d)) {
@@ -616,7 +618,14 @@ function card(d, n, open, removed) {
       tool.onclick = () => { pin(d.id, of(d).filter((o) => o.id !== n.id)); render(true); removed?.(li); };
     }
     li.classList.toggle("closed", !!n.resolved);
-    li.replaceChildren(body, tool, links.length ? make("p", { className: "pinned-links" }, ...links) : "", handed(note.files), under.some(Boolean) ? make("div", { className: "under" }, ...under) : "", reply);
+    // Beside the message, a card that is not picked folds: long texts are cut and the middle replies counted.
+    const replies = under.filter(Boolean), folded = replies.length - 2;
+    if (folded > 0) {
+      for (const r of replies.slice(0, -1).slice(1)) r.classList.add("mid");
+      replies.splice(1, 0, make("button", { type: "button", className: "text fold", textContent: `${folded} more ${folded === 1 ? "reply" : "replies"}` }));
+    }
+    const more = make("button", { type: "button", className: "text more", textContent: "Show more" });
+    li.replaceChildren(body, tool, links.length ? make("p", { className: "pinned-links" }, ...links) : "", handed(note.files), replies.length ? make("div", { className: "under" }, ...replies) : "", more, reply);
   };
   draw();
   return li;
@@ -656,23 +665,32 @@ function margin(d) {
   const list = make("ul", { className: "pins beside", ariaLabel: "Comments" });
   list.append(...inOrder(d).map((n) => {
     const li = card(d, n, () => { pick(n.id); reveal(n.id); });
+    // A press anywhere on a folded card opens it.
+    li.addEventListener("click", (e) => { if (noteOn !== n.id && !e.target.closest("a, textarea, input, label, .body, .resolve, .drop, .take, .edit, .add")) { pick(n.id); reveal(n.id); } });
     li.querySelector(".drop")?.before(action("Edit", () => comment(d, of(d).find((o) => o.id === n.id)), "text edit"));
     return li;
   }));
+  const above = make("li", { className: "above", hidden: true }, make("button", { type: "button", className: "text" }));
+  list.append(above);
   log.append(list);
   pick(all(d).some((n) => n.id === noteOn) ? noteOn : "");
   // A picture that arrives, or a narrower window, moves the passages.
   const moved = new ResizeObserver(() => (list.isConnected ? level() : moved.disconnect()));
   for (const part of [...message.children, ...list.children]) moved.observe(part);
+  requestAnimationFrame(() => requestAnimationFrame(() => list.classList.add("glide"))); // cards glide only once placed
 }
 
 // Each card level with its passage, pushed down where two would overlap. The picked
-// one stands level with its own, and those before it make room above.
+// one stands level with its own, and those before it make room above. With more of
+// them than fit there, the ones that leave the top are counted in a button that
+// walks back through them, so any number of comments stays within reach.
+const cardsBeside = (list) => [...list.querySelectorAll(":scope > li[data-note]")];
 function level() {
   const list = document.querySelector(".pins.beside"), message = $("message");
   if (!list) return;
-  const from = list.getBoundingClientRect().top, GAP = 8;
-  const cards = [...list.children].map((li) => {
+  const from = list.getBoundingClientRect().top, GAP = 8, ABOVE = 30;
+  for (const li of cardsBeside(list)) li.classList.toggle("cut", [...li.querySelectorAll(".text-said, .reply-said > span")].some((t) => t.scrollHeight > t.clientHeight + 1) || !!li.querySelector(".mid"));
+  const cards = cardsBeside(list).map((li) => {
     const m = marks.find((m) => m.id === li.dataset.note), r = m?.range ? m.range.getClientRects()[0] : m?.node.getBoundingClientRect();
     return { li, at: r ? Math.max(0, r.top - from) : 0, height: li.offsetHeight };
   });
@@ -684,19 +702,22 @@ function level() {
     for (let i = on + 1; i < cards.length; i++) cards[i].top = Math.max(cards[i].at, cards[i - 1].top + cards[i - 1].height + GAP);
     for (let i = on - 1; i >= 0; i--) cards[i].top = Math.min(cards[i].at, cards[i + 1].top - GAP - cards[i].height);
   }
-  // Comments are shown in full, so a tall one above the picked one may not fit there: none starts above the top.
-  let floor = 0;
-  for (const c of cards) { c.top = Math.max(c.top, floor); floor = c.top + c.height + GAP; }
-  for (const c of cards) c.li.style.top = c.top + "px";
+  const over = cards.filter((c) => c.top < 0);
+  const gone = over.length ? cards.filter((c, i) => c.top < ABOVE && i !== on) : [];
+  for (const c of cards) { c.li.classList.toggle("gone", gone.includes(c)); c.li.style.translate = `0 ${c.top}px`; }
+  const above = list.querySelector(":scope > .above");
+  above.hidden = !gone.length;
+  above.firstChild.textContent = `↑ ${count(gone.length)} above`;
+  above.firstChild.onclick = () => { const id = gone.at(-1).li.dataset.note; pick(id); reveal(id); };
   // The page scrolls as far as the lowest card, whichever is picked.
-  const low = Math.max(end, floor, ...cards.map((c) => c.top + c.height + GAP));
+  const low = Math.max(end, ...cards.map((c) => c.top + c.height + GAP));
   message.style.minHeight = low + 20 + "px"; // clear of the fade at the bottom
 }
 
 // A comment and its passage, marked together: the picked one, or the one pointed at.
 function pair(ids) {
   const on = ids?.length ? ids : noteOn ? [noteOn] : [];
-  for (const li of document.querySelectorAll(".pins.beside li")) li.classList.toggle("lit", on.includes(li.dataset.note));
+  for (const li of document.querySelectorAll(".pins.beside li[data-note]")) li.classList.toggle("lit", on.includes(li.dataset.note));
   for (const m of marks) m.node?.classList.toggle("lit", on.includes(m.id));
   if (!globalThis.Highlight) return;
   const lit = new Highlight(...marks.filter((m) => m.range && on.includes(m.id)).map((m) => m.range));
@@ -705,14 +726,13 @@ function pair(ids) {
 }
 function pick(id) {
   noteOn = id;
-  for (const li of document.querySelectorAll(".pins.beside li")) li.classList.toggle("on", li.dataset.note === id);
+  for (const li of document.querySelectorAll(".pins.beside li[data-note]")) li.classList.toggle("on", li.dataset.note === id);
   pair();
   level();
 }
 function reveal(id) {
-  const m = marks.find((m) => m.id === id), list = document.querySelector(".pins.beside");
-  (m?.node || m?.range.startContainer.parentElement)?.scrollIntoView({ block: "nearest" });
-  list?.querySelector(`[data-note="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" });
+  const m = marks.find((m) => m.id === id);
+  (m?.node || m?.range.startContainer.parentElement)?.scrollIntoView({ block: "nearest" }); // its card stands beside it
 }
 // The comments on what is under the pointer, the shortest passage first.
 function under(e) {
@@ -721,7 +741,7 @@ function under(e) {
   return marks.filter((m) => (m.node ? m.node.contains(e.target) : [...m.range.getClientRects()].some(over)))
     .sort((a, b) => (a.range?.toString().length || 0) - (b.range?.toString().length || 0)).map((m) => m.id);
 }
-const pointed = (e) => { const li = e.target.closest?.(".pins.beside li"); return li ? [li.dataset.note] : under(e); };
+const pointed = (e) => { const li = e.target.closest?.(".pins.beside li[data-note]"); return li ? [li.dataset.note] : under(e); };
 let lit = "";
 const follow_pointer = (ids) => { if (String(ids) !== lit) { lit = String(ids); pair(ids); } };
 $("main").addEventListener("mousemove", (e) => { if (marks.length) follow_pointer(pointed(e)); });
@@ -738,7 +758,6 @@ $("main").addEventListener("click", (e) => {
   const next = ids.length ? ids[(ids.indexOf(noteOn) + 1) % ids.length] : "";
   if (next === noteOn) return;
   pick(next);
-  if (next) document.querySelector(`.pins.beside [data-note="${CSS.escape(next)}"]`)?.scrollIntoView({ block: "nearest" });
 });
 roomy.onchange = () => { if (!$("app").hidden) render(true); };
 
