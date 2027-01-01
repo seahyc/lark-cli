@@ -690,7 +690,7 @@ function level() {
   for (const c of cards) c.li.style.top = c.top + "px";
   // The page scrolls as far as the lowest card, whichever is picked.
   const low = Math.max(end, floor, ...cards.map((c) => c.top + c.height + GAP));
-  message.style.minHeight = low + 12 + "px"; // clear of the fade at the bottom
+  message.style.minHeight = low + 20 + "px"; // clear of the fade at the bottom
 }
 
 // A comment and its passage, marked together: the picked one, or the one pointed at.
