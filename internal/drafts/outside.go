@@ -149,12 +149,12 @@ func (s *Store) offline(d *Draft) string {
 
 // Delivery is one approved message for a courier, with the owner's signature.
 type Delivery struct {
-	ID      string      `json:"id"`
-	Rev     int         `json:"rev"`
-	Payload Payload     `json:"payload"`
-	Images  []Image     `json:"images,omitempty"`
-	Proof   Proof       `json:"proof"`
-	SendAt  time.Time   `json:"send_at"`
+	ID      string    `json:"id"`
+	Rev     int       `json:"rev"`
+	Payload Payload   `json:"payload"`
+	Images  []Image   `json:"images,omitempty"`
+	Proof   Proof     `json:"proof"`
+	SendAt  time.Time `json:"send_at"`
 	Moved   *Moved      `json:"moved,omitempty"` // when the passkey that signed Proof came with a move
 	Keys    []KeyChange `json:"keys,omitempty"`  // the passkeys added and removed since
 }
@@ -167,7 +167,7 @@ type Watched struct {
 
 // Errand is what a machine's courier should do now.
 type Errand struct {
-	Read []Watched   `json:"read"`
+	Read []Watched  `json:"read"`
 	Send []Delivery  `json:"send"`
 	Keys []KeyChange `json:"keys,omitempty"` // so a courier hears of a removed passkey at once
 }

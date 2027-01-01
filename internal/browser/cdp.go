@@ -1,9 +1,9 @@
 package browser
 
 import (
+	"net/url"
 	"bytes"
 	"fmt"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
