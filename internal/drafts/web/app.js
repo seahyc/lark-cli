@@ -1335,6 +1335,7 @@ addEventListener("message", (e) => {
     const d = find(id);
     gone.add(id);
     if (d && chosen === id) await move(following(d)?.id);
+    say(state === "approved" ? "Approved." : "Denied.", true); // the frame that showed it is gone
     refresh(true).catch(() => {});
   }, SHOWN);
 });
