@@ -16,10 +16,12 @@
 <body>
   <section id="gate" hidden>
     <canvas id="trip" aria-hidden="true"></canvas>
-    <h1>Waiting for you</h1>
-    <p id="gate-text">Use your passkey to see it.</p>
-    <button id="sign-in" class="primary" type="button">Continue with passkey</button>
-    <p id="gate-help" hidden>This app’s browser can’t use your passkey. <a id="safari">Open in Safari</a></p>
+    <div class="panel">
+      <h1>Waiting for you</h1>
+      <p id="gate-text" role="status"></p>
+      <button id="sign-in" class="primary" type="button" aria-label="Continue with passkey" aria-describedby="gate-text">Continue with passkey</button>
+      <p id="gate-help" hidden>This app’s browser can’t use your passkey. <a id="safari">Open in Safari</a></p>
+    </div>
   </section>
   <div id="app" hidden>
     <nav id="side" aria-label="What waits"></nav>
