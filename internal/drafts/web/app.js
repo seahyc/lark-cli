@@ -85,9 +85,9 @@ async function during(button, label, work) {
 
 // ---- passkey ----
 
-async function passkey(options) {
+async function passkey(options, signal) {
   if (!window.PublicKeyCredential) throw new Error("This browser can’t use your passkey. Open the page in Safari.");
-  const got = await navigator.credentials.get({ publicKey: {
+  const got = await navigator.credentials.get({ signal, publicKey: {
     ...options, challenge: bytes(options.challenge),
     allowCredentials: options.allowCredentials.map((c) => ({ ...c, id: bytes(c.id) })),
   } });
@@ -97,61 +97,134 @@ async function passkey(options) {
   };
 }
 
+// Signed out, the whole screen is the picture and one invisible button: the passkey
+// prompt comes up by itself, and a click, a tap or a key brings it back.
+const AGAIN = `${matchMedia("(pointer: coarse)").matches ? "Tap" : "Click"} anywhere to use your passkey.`;
+function nudge(text, now) {
+  $("gate-text").textContent = text;
+  $("gate-text").classList.toggle("now", !!now); // otherwise it only fades in if he is left waiting
+}
+function stage() {
+  $("gate").classList.remove("steps");
+  $("gate").querySelector("h1").textContent = "Waiting for you";
+  $("sign-in").textContent = $("sign-in").ariaLabel = "Continue with passkey";
+  $("sign-in").disabled = false;
+  $("sign-in").onclick = knock;
+}
+
 let asked = false;
 function gate() {
   shown = drawn = "";
   $("app").hidden = true;
   $("side").replaceChildren();
   $("main").replaceChildren();
-  door("Waiting for you", "Use your passkey to see it.", "Continue with passkey", "Waiting for passkey…", enter);
+  stage();
   $("gate").hidden = false;
   const able = !!window.PublicKeyCredential;
   $("gate-help").hidden = able;
   $("sign-in").hidden = !able;
+  $("gate-text").hidden = !able;
   $("safari").href = "x-safari-" + location.href;
-  if (!able || asked) return;
+  if (!able) return;
+  if (!$("gate-text").textContent) nudge(AGAIN);
+  if (asked) return; // it asks once by itself, never in a loop
   asked = true;
-  // Ask at once. A browser that wants a tap first refuses, and the button is already there for it.
-  enter().catch(() => {});
+  // A browser refuses a hidden page, so it asks when the page is first seen.
+  if (!document.hidden) return knock();
+  document.addEventListener("visibilitychange", () => { if (!$("gate").hidden) knock(); }, { once: true });
 }
 
-async function enter() {
+// One prompt at a time. A new click replaces a prompt that never came up.
+let knocking = null, entering = false;
+async function knock() {
+  if (entering || !window.PublicKeyCredential) return;
+  knocking?.abort();
+  const mine = knocking = new AbortController();
+  say("");
+  nudge(AGAIN);
+  try { await enter(mine.signal); } catch (error) {
+    if (!mine.signal.aborted) nudge(`${error.name === "NotAllowedError" ? "Not confirmed." : error.message} ${AGAIN}`, true);
+  }
+  entering = false;
+}
+
+async function enter(signal) {
   const asking = await call("/api/login/begin", {});
-  await call("/api/login/finish", { ticket: asking.ticket, credential: await passkey(asking.options) });
+  if (signal.aborted) return;
+  const credential = await passkey(asking.options, signal);
+  entering = true;
+  await call("/api/login/finish", { ticket: asking.ticket, credential });
+  nudge("");
   if (MOVING.test(location.hash)) return movePage();
   await refresh(true);
 }
 
+document.addEventListener("keydown", (e) => {
+  if ($("gate").hidden || $("gate").classList.contains("steps") || e.repeat || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (/^(Tab|Escape|Shift|Control|Alt|Meta|CapsLock|F\d+)$/.test(e.key) || e.target.closest?.("a, dialog")) return;
+  e.preventDefault();
+  knock();
+});
+
 // The one button of the page in front of the app: what it says and does.
 function door(heading, text, label, meanwhile, work) {
+  $("gate").classList.add("steps"); // a step of a move is read first, so it keeps its card
+  $("gate-text").hidden = false;
+  $("sign-in").ariaLabel = null;
   $("gate").querySelector("h1").textContent = heading;
   $("gate-text").textContent = text;
   $("sign-in").textContent = label;
   $("sign-in").onclick = () => during($("sign-in"), meanwhile, work);
 }
-door("Waiting for you", "Use your passkey to see it.", "Continue with passkey", "Waiting for passkey…", enter);
+stage();
 
-// ---- the colours behind the sign-in card ----
+// ---- the picture behind the sign-in ----
 
-// A slow kaleidoscope. It only drifts: nothing blinks or cuts, and with reduced
-// motion it is one still picture. It draws while the card is up and seen.
+// A kaleidoscope falling into itself. Everything drifts: nothing blinks or cuts, and with
+// reduced motion it is one still picture. It draws while the sign-in is up and seen.
 function trip() {
   const canvas = $("trip"), gl = canvas.getContext("webgl", { antialias: false });
   if (!gl) return;
   const program = gl.createProgram();
-  for (const [type, source] of [[gl.VERTEX_SHADER, "attribute vec2 p;void main(){gl_Position=vec4(p,0,1);}"], [gl.FRAGMENT_SHADER, `precision mediump float;
-uniform vec2 size; uniform float t;
-vec3 hue(float x){return .52+.48*cos(6.2832*(x+vec3(0.,.33,.67)));}
+  for (const [type, source] of [[gl.VERTEX_SHADER, "attribute vec2 p;void main(){gl_Position=vec4(p,0,1);}"], [gl.FRAGMENT_SHADER, `#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform vec2 size, look; uniform vec3 tap; uniform float t;
+vec3 hue(float x){return .5+.5*cos(6.2832*(x+vec3(0.,.33,.67)));}
+mat2 turn(float a){return mat2(cos(a),sin(a),-sin(a),cos(a));}
+float fold(float a,float n){float s=6.2832/n;return abs(mod(a,s)-.5*s);}
 void main(){
-  vec2 p=(2.*gl_FragCoord.xy-size)/min(size.x,size.y);
-  float r=length(p), a=atan(p.y,p.x)+t*.05+.25*sin(r*2.-t*.21);
-  float slice=6.2832/8.; a=abs(mod(a,slice)-.5*slice);
-  vec2 q=r*vec2(cos(a),sin(a))*(2.6+.4*sin(t*.11));
-  for(int i=1;i<5;i++){float k=float(i); q+=.55/k*vec2(sin(k*q.y+t*.23+k),cos(k*q.x-t*.19+2.*k));}
-  float v=.5*sin(q.x*1.7)+.5*cos(q.y*1.9);
-  vec3 c=hue(v*.55+log(r+.2)*.35-t*.035);
-  c*=.72+.28*cos(5.*v+r*3.-t*.4);
-  gl_FragColor=vec4(c,1.);
+  float unit=min(size.x,size.y);
+  vec2 p=(2.*gl_FragCoord.xy-size)/unit;
+  vec2 from=p-(2.*tap.xy-size)/unit;
+  float ring=length(from)-tap.z*1.6;
+  p+=normalize(from+.0001)*.09*sin(ring*14.)*exp(-ring*ring*18.-tap.z*1.4);
+  p-=look*.22*exp(-length(p)*.8);
+  float r=length(p)+.0001, a=atan(p.y,p.x);
+  float deep=log(r)-t*.09;
+  float twist=a+t*.04+.35*sin(deep*1.7+t*.07);
+  float f=fold(twist,10.);
+  vec2 q=vec2(cos(f),sin(f))*(2.4+1.1*sin(deep*2.2))+vec2(deep*1.3,0.);
+  float glow=0.;
+  for(int i=0;i<5;i++){
+    float k=float(i)+1.;
+    q+=.58/k*vec2(sin(k*q.y*1.3+t*.17+k),cos(k*q.x*1.1-t*.13+2.*k));
+    q*=turn(.5+.05*sin(t*.05));
+    glow+=.022/(abs(sin(q.x*1.5+deep*3.)*cos(q.y*1.3-t*.11))+.07)/k;
+  }
+  float v=.5*sin(q.x*1.5)+.5*cos(q.y*1.7);
+  vec3 c=hue(v*.62+deep*.8+.12*sin(a*5.+deep*3.)-t*.028);
+  c*=.1+.86*pow(.5+.5*cos(4.*v+deep*9.-t*.2),1.6);
+  c+=hue(v*.3-deep*.5+t*.033+.5)*glow*1.3;
+  float petals=fold(a-t*.06+.2*sin(r*3.-t*.2),16.);
+  c+=hue(r*.6-t*.05)*.22*smoothstep(.2,0.,petals)*smoothstep(.25,1.1,r);
+  c*=smoothstep(0.,.22,r);
+  c+=hue(t*.04+r*1.5)*.5*exp(-r*r*38.);
+  c*=1.-.3*smoothstep(1.2,2.8,r);
+  c=mix(vec3(dot(c,vec3(.3,.59,.11))),c,1.35)*vec3(1.04,.84,1.08);
+  gl_FragColor=vec4(clamp(c,0.,1.),1.);
 }`]]) {
     const shader = gl.createShader(type);
     gl.shaderSource(shader, source);
@@ -165,21 +238,34 @@ void main(){
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-  const size = gl.getUniformLocation(program, "size"), time = gl.getUniformLocation(program, "t");
+  const at = (name) => gl.getUniformLocation(program, name);
+  const size = at("size"), time = at("t"), look = at("look"), tap = at("tap");
   const still = matchMedia("(prefers-reduced-motion: reduce)");
-  let frame = 0;
+  let frame = 0, x = 0, y = 0, towardX = 0, towardY = 0, tapped = [0, 0, -1e9];
   const draw = (ms) => {
     frame = 0;
     if ($("gate").hidden) return;
-    // Half the pixels is plenty for soft colours, and easier on a phone.
-    const w = Math.ceil(canvas.clientWidth / 2), h = Math.ceil(canvas.clientHeight / 2);
+    // A million pixels or so is sharp enough for this, and easy on a phone.
+    const scale = Math.min(devicePixelRatio, 1.25, Math.sqrt(1.6e6 / (canvas.clientWidth * canvas.clientHeight || 1)));
+    const w = Math.ceil(canvas.clientWidth * scale), h = Math.ceil(canvas.clientHeight * scale);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; gl.viewport(0, 0, w, h); }
+    x += (towardX - x) * .04;
+    y += (towardY - y) * .04;
+    const age = (ms - tapped[2]) / 1000;
     gl.uniform2f(size, w, h);
+    gl.uniform2f(look, x, y);
+    gl.uniform3f(tap, tapped[0] * w, tapped[1] * h, still.matches || !(age < 6) ? 60 : Math.max(0, age));
     gl.uniform1f(time, still.matches ? 12 : 12 + ms / 1000);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (!still.matches) frame = requestAnimationFrame(draw);
   };
   const wake = () => { if (!frame) frame = requestAnimationFrame(draw); };
+  addEventListener("pointermove", (e) => {
+    if (still.matches) return;
+    towardX = e.clientX / innerWidth * 2 - 1;
+    towardY = 1 - e.clientY / innerHeight * 2;
+  }, { passive: true });
+  addEventListener("pointerdown", (e) => { tapped = [e.clientX / innerWidth, 1 - e.clientY / innerHeight, performance.now()]; }, { passive: true });
   new MutationObserver(wake).observe($("gate"), { attributeFilter: ["hidden"] });
   addEventListener("resize", wake);
   still.addEventListener("change", wake);
