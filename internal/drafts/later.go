@@ -126,6 +126,7 @@ func (s *Store) Cancel(id string, rev int) error {
 	if n := s.data.Notice; n != nil && n.Items != nil {
 		n.Items = append(slices.DeleteFunc(slices.Clone(n.Items), func(o noted) bool { return o.ID == id }), noted{ID: id, At: s.now()})
 	}
+	s.knows(id)
 	return s.save()
 }
 
@@ -133,6 +134,7 @@ func (s *Store) Cancel(id string, rev int) error {
 func (s *Store) stop(d *Draft, why string) error {
 	d.unapprove()
 	d.Stopped, d.Expires = why, s.now().Add(Lifetime)
+	s.untell(d.ID)
 	d.Rev++
 	log.Printf("%s stopped", d.ID)
 	return s.save()

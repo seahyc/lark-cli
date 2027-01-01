@@ -61,18 +61,22 @@ func NewPage(s *Store) *Page {
 func (p *Page) Handler() http.Handler {
 	mux := http.NewServeMux()
 	p.version = pageVersion()
-	for path, name := range map[string]string{"/{$}": "index.html", "/app.js": "app.js", "/app.css": "app.css", "/icon.svg": "icon.svg", "/board.js": "board.js", "/board.css": "board.css"} {
-		kind := map[string]string{"html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml"}[name[strings.LastIndex(name, ".")+1:]]
+	for path, name := range map[string]string{"/{$}": "index.html", "/app.js": "app.js", "/app.css": "app.css", "/icon.svg": "icon.svg", "/board.js": "board.js", "/board.css": "board.css",
+		"/sw.js": "sw.js", "/manifest.webmanifest": "manifest.webmanifest", "/icon-180.png": "icon-180.png", "/icon-192.png": "icon-192.png", "/icon-512.png": "icon-512.png"} {
+		kind := map[string]string{"html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml", "webmanifest": "application/manifest+json", "png": "image/png"}[name[strings.LastIndex(name, ".")+1:]]
 		body, err := assets.ReadFile("web/" + name)
 		if err != nil {
 			panic(err)
 		}
-		body = bytes.ReplaceAll(body, []byte("PAGE_VERSION"), []byte(p.version))
+		if kind != "image/png" {
+			kind += "; charset=utf-8"
+			body = bytes.ReplaceAll(body, []byte("PAGE_VERSION"), []byte(p.version))
+		}
 		// The page itself is always sent; its script and style are kept by the
 		// browser, which asks each time whether they are still the current ones.
 		tag := fmt.Sprintf(`W/"%x"`, sha256.Sum256(body))
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", kind+"; charset=utf-8")
+			w.Header().Set("Content-Type", kind)
 			if name != "index.html" && name != "board.html" {
 				w.Header().Set("Cache-Control", "no-cache")
 				w.Header().Set("ETag", tag)
@@ -218,13 +222,14 @@ func (p *Page) Handler() http.Handler {
 	p.routeKeys(mux)
 	p.routeAttached(mux)
 	p.routeBoard(mux)
+	p.routePush(mux)
 	mux.HandleFunc("POST /api/approve/begin", p.beginApproval)
 	handle(p, mux, "POST /api/approve/finish", p.finishApproval)
 
 	frames := frameSources(p.cfg.VaultLinks)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; frame-src "+frames)
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; frame-src "+frames)
 		h.Set("Cache-Control", "no-store")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Content-Type-Options", "nosniff")

@@ -166,8 +166,8 @@ func TestAProposalStaysByItself(t *testing.T) {
 	}
 	w.store.Withdraw(other.ID, "t3:one")
 	w.now = w.now.Add(time.Minute)
-	if err := w.store.Remind(); err != nil || len(w.lark.sent) != 0 {
-		t.Fatal("a notice next to the card it has already", err)
+	if err := w.store.Remind(); err != nil || len(w.lark.sent) != 1 || !strings.Contains(w.lark.sent[0].Content, "/#"+d.ID) {
+		t.Fatal("the notice left it out", err)
 	}
 	// Feedback reaches its program also while the other threads' go through the queue.
 	w.cfg.Wakes = &Wakes{URL: "x", TokenFile: "x"}
