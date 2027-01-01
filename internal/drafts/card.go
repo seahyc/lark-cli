@@ -11,7 +11,7 @@ import (
 
 var (
 	cardMention = regexp.MustCompile(`<at id=(ou_\w+|all)></at>`)
-	cardMarkup  = regexp.MustCompile(cardMention.String() + `|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\((https?://[^)\s]+)\)`)
+	cardMarkup  = regexp.MustCompile(cardMention.String() + `|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\(((?:https?|t3-thread)://[^)\s]+)\)`)
 )
 
 // cardContent refuses text whose markup the page could not show for what it is.

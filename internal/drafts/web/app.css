@@ -421,7 +421,7 @@ dialog::backdrop { background: #0007; }
   .sides { grid-template-columns: 1fr; gap: 14px; }
 }
 @keyframes fade { from { opacity: 1; } }
-@media (prefers-reduced-motion: no-preference) { .just .bubble, .just .tags, .question.just > :not(.answer) { animation: fade .5s ease-out; } }
+@media (prefers-reduced-motion: no-preference) { .just .bubble, .just .tags, .question.just > :not(.answer) { animation: fade .2s ease-out; } }
 @media (prefers-reduced-motion: reduce) { #notice { animation: none; } }
 @keyframes drop { from { opacity: 0; transform: translate(-50%, -6px); } }
 

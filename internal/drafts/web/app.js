@@ -80,6 +80,7 @@ async function during(button, label, work) {
   busy = false;
   button.disabled = false;
   button.replaceChildren(...before);
+  if (going && (document.hidden || Date.now() >= going.due)) advance(); // it had to wait for this to end
 }
 
 // ---- passkey ----
@@ -237,7 +238,15 @@ function age(iso) {
   const m = Math.max(0, Math.round((Date.now() - new Date(iso)) / 60000));
   return m < 1 ? "now" : m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`;
 }
-const plain = (text) => text.replace(/@\{([^}]*)\}/g, "@$1").replace(/\*\*(.+?)\*\*/g, "$1").replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, "$1 ($2)");
+// A T3 thread's own kind of address opens nothing in a browser, so it goes to T3's web page
+// for that thread. Any other address stays as it is; a T3 one that cannot be read is none.
+const T3_THREAD = /^t3-thread:\/\/v[12]\/([\w.%:-]+)\/([\w.%:-]+)$/;
+const web = (address) => {
+  if (!address.startsWith("t3-thread:")) return address;
+  const found = T3_THREAD.exec(address);
+  return found ? `https://app.t3.codes/threads/${found[1]}/${found[2]}` : "";
+};
+const plain = (text) => text.replace(/@\{([^}]*)\}/g, "@$1").replace(/\*\*(.+?)\*\*/g, "$1").replace(/\[([^\]]+)\]\(t3-thread:[^)\s]+\)/g, "$1").replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, "$1 ($2)");
 const title = (t) => t.title || "Untitled thread";
 const ended = { sent: "Sent", rejected: "Rejected", withdrawn: "Withdrawn", expired: "Expired", sending: "Being sent, not confirmed yet", failed: "Lark refused it", unsure: "Unclear. Check the chat", answered: "Answered" };
 // How it ended, or who works on it now: a mark, words and a colour, and the message itself fades.
@@ -291,10 +300,10 @@ function segment(s) {
     return make("span", { className: "at" + (t?.away ? " away" : t?.you ? " you" : ""), textContent: "@" + s.at, title: t?.away ? "Not in this chat" : "" });
   }
   if (s.href) {
-    const safe = /^https?:\/\//i.test(s.href);
+    const href = web(s.href), safe = /^https?:\/\//i.test(href);
     const link = make("a", { textContent: s.text, rel: "noreferrer", target: "_blank" });
-    if (safe) link.href = s.href;
-    return s.text === s.href ? link : make("span", {}, link, make("span", { className: "url", textContent: ` (${s.href})` }));
+    if (safe) link.href = href;
+    return s.text === s.href || s.href.startsWith("t3-thread:") ? link : make("span", {}, link, make("span", { className: "url", textContent: ` (${s.href})` }));
   }
   const parts = inline(s.text);
   let node = parts.length === 1 && typeof parts[0] === "string" ? document.createTextNode(s.text) : make("span", {}, ...parts);
@@ -849,8 +858,9 @@ function areas(sheet, picture, done) {
 }
 
 function threadLink(t) {
-  if (!/^https:\/\//.test(t.url || "")) return make("span", { textContent: title(t) });
-  return make("a", { textContent: title(t), href: t.url, target: "_blank", rel: "noreferrer" });
+  const href = web(t.url || "");
+  if (!/^https:\/\//.test(href)) return make("span", { textContent: title(t) });
+  return make("a", { textContent: title(t), href, target: "_blank", rel: "noreferrer" });
 }
 
 // Whether he has written there before, said under where it goes. A look-alike of
@@ -1145,11 +1155,11 @@ function later(d, button) {
 
 // ---- a question: everything it takes to decide, then the choices ----
 
-// Addresses become links, and nothing else does: http and https only, and every word stays text.
+// Addresses become links, and nothing else does: http, https and T3 threads, and every word stays text.
 // With marks, what a thread wrote is read too: **bold**, *italic* and [words](address), one inside
 // another. Without them, as for a message, no character is added or taken away.
-const ADDRESS = /(https?:\/\/[^\s<>"“”「」（）。，、]+)/.source;
-const MARKS = [/\[((?:[^[\]]|\[[^[\]]*\])+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/.source, ADDRESS, /\*\*(?!\s)(.+?)\*\*/.source,
+const ADDRESS = /((?:https?|t3-thread):\/\/[^\s<>"“”「」（）。，、]+)/.source;
+const MARKS = [/\[((?:[^[\]]|\[[^[\]]*\])+)\]\(((?:https?|t3-thread):\/\/(?:[^\s()]|\([^\s()]*\))+)\)/.source, ADDRESS, /\*\*(?!\s)(.+?)\*\*/.source,
   /(?<![\w*])\*(?![\s*])([^*\n]+?)(?<!\s)\*(?![\w*])/.source, /(?<!\w)_(?![\s_])([^\n]+?)(?<![\s_])_(?!\w)/.source].join("|");
 // An address without the punctuation and brackets of the sentence around it.
 function ending_of(url, before) {
@@ -1162,14 +1172,14 @@ function ending_of(url, before) {
 // A name that reads as a web address: not every dotted word, so "README.md" is left alone.
 const DOMAIN = /(?:https?:\/\/)?(?<![\p{L}\p{N}.-])((?:[\p{L}\p{N}-]+\.)+(?:com|org|net|io|co|sg|id|vn|cn|uk|au|my|ph|hk|tw|jp|de|dev|app|ai|me|xyz|info|biz|gov|edu|ly|gg|ru))(?![\p{L}\p{N}-])/giu;
 const host = (address) => { try { return new URL(address).host.replace(/^www\./, ""); } catch { return ""; } };
-function anchor(href, inside, words) {
-  const real = host(href);
+function anchor(address, inside, words) {
+  const href = web(address), real = host(href);
   if (!real) return null;
   const a = make("a", { href, target: "_blank", rel: "noreferrer", title: href }, ...inside);
   for (const inner of a.querySelectorAll("a")) inner.replaceWith(...inner.childNodes); // a link cannot hold another
   // Words that read as another address, or an address that begins with a name before an @, hide where it goes.
   const claimed = [...words.matchAll(DOMAIN)].map((m) => host("https://" + m[1]));
-  const hides = words === href ? !!new URL(href).username : claimed.some((h) => h && h !== real);
+  const hides = words === address ? !!new URL(href).username : claimed.some((h) => h && h !== real);
   return hides ? make("span", {}, a, make("span", { className: "url", textContent: ` (goes to ${real})` })) : a;
 }
 function inline(text, marks) {
@@ -1538,9 +1548,10 @@ function following(d) {
 // ---- moving on ----
 
 // After he has dealt with one, it says what became of it, rests a moment, and the next
-// one comes. Anything he does meanwhile keeps him where he is.
-const PAUSE = 2000, GUARD = 600;
-let going = null; // {id, timer} while it rests
+// one comes. Anything he does meanwhile keeps him where he is. A page he has looked away
+// from goes on at once: a browser stops the timers and animations it would wait for.
+const PAUSE = 600, GUARD = 300, SLIDE = 90;
+let going = null; // {id, due, timer} while it rests
 let shielded = 0; // until then a tap or a key was meant for what stood there before
 const busyHands = () => !!document.querySelector("dialog[open]") || !getSelection().isCollapsed;
 // Only an end that is certain. One that failed, or that nobody has confirmed, stays.
@@ -1550,25 +1561,39 @@ function moveOn(id) {
   halt();
   const d = find(id);
   if (!over(d) || !following(d) || busyHands()) return;
-  going = { id };
-  rest();
+  going = { id, due: Date.now() + PAUSE };
+  if (document.hidden) advance();
+  else going.timer = setTimeout(advance, PAUSE);
 }
-// The pause is counted only while the page is in front of him.
-function rest() {
-  if (!going) return;
-  clearTimeout(going.timer);
-  if (!document.hidden) going.timer = setTimeout(() => {
-    const { id } = going;
-    going = null;
-    const d = find(id);
-    if (over(d) && !busy && !busyHands() && !document.body.classList.contains("listing")) move(following(d)?.id);
-  }, PAUSE);
+function advance() {
+  if (!going || busy) return; // `during` comes back to it
+  const { id } = going;
+  halt();
+  const d = find(id);
+  if (over(d) && !busyHands() && !document.body.classList.contains("listing")) move(following(d)?.id);
 }
-addEventListener("visibilitychange", rest);
+// Looking away ends the rest, and so does coming back to one whose timer never ran.
+addEventListener("visibilitychange", advance);
 for (const type of ["pointerdown", "keydown", "wheel", "touchstart", "input"]) addEventListener(type, halt, { capture: true, passive: true });
 document.addEventListener("selectionchange", () => { if (!getSelection().isCollapsed) halt(); });
 // While the next one arrives, and a moment after, nothing on it can be pressed.
 addEventListener("keydown", (e) => { if (Date.now() < shielded && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+// Done when the animation ends, or at once when the page is put away.
+const unlessHidden = (animation) => new Promise((done) => {
+  const end = () => { removeEventListener("visibilitychange", end); done(); };
+  addEventListener("visibilitychange", end);
+  animation.finished.then(end, end);
+});
+// Runs when he can see the page, which may be now.
+function whenSeen(work) {
+  const look = () => {
+    if (document.hidden) return;
+    removeEventListener("visibilitychange", look);
+    work();
+  };
+  addEventListener("visibilitychange", look);
+  look();
+}
 async function move(to) {
   halt();
   if (!find(to) || Date.now() < shielded) return;
@@ -1576,23 +1601,27 @@ async function move(to) {
   shielded = Infinity;
   main.inert = true;
   try {
-    if (!calm.matches) await $("message")?.animate([{ transform: "none", opacity: 1 }, { transform: "translateX(-40px)", opacity: 0 }], { duration: 180, easing: "ease-in", fill: "forwards" }).finished.catch(() => {});
+    const card = $("message");
+    if (card && !calm.matches && !document.hidden) await unlessHidden(card.animate([{ transform: "none", opacity: 1 }, { transform: "translateX(-40px)", opacity: 0 }], { duration: SLIDE, easing: "ease-in", fill: "forwards" }));
     if (chosen === from && find(to)) {
       choose(to);
       render(true);
-      arrive(1);
+      if (!document.hidden) arrive(1, SLIDE);
       $("side").querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
     }
   } finally {
-    shielded = Date.now() + GUARD;
-    setTimeout(() => {
-      main.inert = false;
-      const d = find(chosen), head = main.querySelector("h1");
-      if (!d || !head) return;
-      head.tabIndex = -1;
-      head.focus({ preventScroll: true });
-      $("announce").textContent = `Next: ${d.to.name}. ${d.question ? d.title || d.why : d.why}`;
-    }, GUARD);
+    // The moment in which nothing can be pressed is counted from when he sees it.
+    whenSeen(() => {
+      shielded = Date.now() + GUARD;
+      setTimeout(() => {
+        main.inert = false;
+        const d = find(chosen), head = main.querySelector("h1");
+        if (!d || !head) return;
+        head.tabIndex = -1;
+        head.focus({ preventScroll: true });
+        $("announce").textContent = `Next: ${d.to.name}. ${d.question ? d.title || d.why : d.why}`;
+      }, GUARD);
+    });
   }
 }
 
@@ -1609,7 +1638,7 @@ function row(d) {
     sent: () => d.why, closed: () => (d.answer?.label ? (d.question?.link ? "" : "Answered: ") + d.answer.label : ended[d.state] || d.state) }[d.group]();
   const due = d.group === "needs" && d.due;
   const node = make("button", { type: "button", className: `item ${d.group}${d.question ? " asks" : ""}` }, make("strong", { textContent: d.to.name }),
-    make("time", { className: due ? "due" : "", textContent: (kind(d) === "Outbound" && d.app !== "Lark" ? d.app + " · " : "") + (due ? "by " + clock(d.due) : d.decided ? clock(d.decided) : age(d.updated)) }), make("span", { textContent: line }));
+    make("time", { className: due ? "due" : "", textContent: (kind(d) === "Outbound" && d.app !== "Lark" ? d.app + " · " : "") + (due ? "by " + clock(d.due) : d.decided ? clock(d.decided) : age(d.updated)) }), make("span", { textContent: plain(line) }));
   if (!d.decided && of(d).length) node.append(make("span", { className: "mine", textContent: `${count(of(d).length)} unsent` }));
   if (d.id === chosen) node.setAttribute("aria-current", "true");
   node.onclick = () => { if (busy) return; choose(d.id); render(true); };
@@ -1704,8 +1733,8 @@ function render(force) {
 // ---- swiping ----
 
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
-function arrive(by) {
-  if (!calm.matches) $("message")?.animate([{ transform: `translateX(${by * 60}px)`, opacity: 0.3 }, { transform: "none", opacity: 1 }], { duration: 170, easing: "ease-out" });
+function arrive(by, duration = 170) {
+  if (!calm.matches) $("message")?.animate([{ transform: `translateX(${by * 60}px)`, opacity: 0.3 }, { transform: "none", opacity: 1 }], { duration, easing: "ease-out" });
 }
 let touch = null; // {x, y, by, card, dx}
 $("main").addEventListener("touchstart", (e) => {
