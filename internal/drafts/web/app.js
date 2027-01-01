@@ -684,10 +684,13 @@ function level() {
     for (let i = on + 1; i < cards.length; i++) cards[i].top = Math.max(cards[i].at, cards[i - 1].top + cards[i - 1].height + GAP);
     for (let i = on - 1; i >= 0; i--) cards[i].top = Math.min(cards[i].at, cards[i + 1].top - GAP - cards[i].height);
   }
+  // Comments are shown in full, so a tall one above the picked one may not fit there: none starts above the top.
+  let floor = 0;
+  for (const c of cards) { c.top = Math.max(c.top, floor); floor = c.top + c.height + GAP; }
   for (const c of cards) c.li.style.top = c.top + "px";
   // The page scrolls as far as the lowest card, whichever is picked.
-  const low = Math.max(end, ...cards.map((c) => c.top + c.height + GAP));
-  message.style.minHeight = low + 12 + "px"; // clear of the fade at the bottom
+  const low = Math.max(end, floor, ...cards.map((c) => c.top + c.height + GAP));
+  message.style.minHeight = low + 20 + "px"; // clear of the fade at the bottom
 }
 
 // A comment and its passage, marked together: the picked one, or the one pointed at.
