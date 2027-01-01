@@ -1238,6 +1238,7 @@ function decision(d) {
     node.append(...rich(q.context), opens, q.about ? make("p", { className: "soft" }, ...inline(`It is about ${q.about}.`, true)) : "");
     return ending(d, node);
   }
+  if (q.action) node.append(part("What I propose, exactly:", q.action));
   node.append(...rich(q.context), part("Risks, and how they are handled", q.risks), part("What else it changes", q.effects), part("Trade-offs", q.trade_offs), q.about ? make("p", { className: "soft" }, ...inline(`The answer applies to ${q.about}.`, true)) : "");
 
   const box = make("fieldset", { className: "choices", disabled: d.group !== "needs" }, make("legend", { className: "aside", textContent: "Your choices" }));

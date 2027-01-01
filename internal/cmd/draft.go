@@ -883,7 +883,7 @@ func (l larkMessenger) Change(messageID, content string) error {
 	return resp.Err()
 }
 
-var draftTitle, draftContext, draftRisks, draftEffects, draftTradeOffs, draftBecause, draftReplaces, draftQuote, draftMessageID, draftThread, draftAbout string
+var draftTitle, draftAction, draftContext, draftRisks, draftEffects, draftTradeOffs, draftBecause, draftReplaces, draftQuote, draftMessageID, draftThread, draftAbout string
 var draftChoices []string
 var draftRecommend, draftChoice int
 
@@ -893,9 +893,13 @@ var draftAskCmd = &cobra.Command{
 	Long: `Leave a question on the owner's page. He picks a choice or writes his own answer there, or tells a session.
 The session that asked hears the answer. It covers only the choice as it is written here.
 
+--action is shown first, as "What I propose, exactly". "Fix it" or "go ahead with the plan" is not enough. A new
+version with --replaces keeps the action unless you give another.
+
 Each part takes markdown links, **bold** and "- " lists. Link the conversation, and the agent-vault request when the
 decision needs one: an answer here never opens the vault.`,
 	Example: `  lark draft ask --title "Rotate the reporting key tonight?" \
+    --action "I create a new reporting key on the billing host tonight at 22:00, switch the two report jobs to it, and delete the old one at 23:00. Undo: switch back before 23:00. Not included: other keys." \
     --context "The key was in a log for two days. [The conversation](https://…)" \
     --risks "Reports stop if a job still uses the old key. Both keys work for an hour, so we can go back." \
     --effects "The weekly report moves to 09:30 once." --trade-offs "Tonight is quiet; Monday has more people around." \
@@ -903,7 +907,10 @@ decision needs one: an answer here never opens the vault.`,
     --recommend 1 --because "The key is exposed until then."`,
 	Args: cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		q := drafts.Question{Context: unescapeString(draftContext), Risks: unescapeString(draftRisks), Effects: unescapeString(draftEffects),
+		if strings.TrimSpace(draftAction) == "" && draftReplaces == "" {
+			output.Fatal("DRAFT_ERROR", errors.New("add --action: exactly what happens on a yes (what is changed, run, sent, bought or deleted, on which system, by whom and when, how it is undone, and what is not included)"))
+		}
+		q := drafts.Question{Action: unescapeString(draftAction), Context: unescapeString(draftContext), Risks: unescapeString(draftRisks), Effects: unescapeString(draftEffects),
 			TradeOffs: unescapeString(draftTradeOffs), Recommend: draftRecommend, Because: unescapeString(draftBecause), About: draftAbout}
 		for _, c := range draftChoices {
 			label, detail, _ := strings.Cut(c, ":")
@@ -991,6 +998,7 @@ func init() {
 			"trade-offs": "What each way gives up (required)", "because": "Why you recommend that one (required)"}[name])
 		draftAskCmd.MarkFlagRequired(name)
 	}
+	draftAskCmd.Flags().StringVar(&draftAction, "action", "", "The exact action that happens on a yes: what changes, on which system, by whom, when, how it is undone and what is not included (required; --replaces keeps the earlier one)")
 	draftAskCmd.Flags().StringArrayVar(&draftChoices, "choice", nil, `"Label: what happens then"; two to four times (required)`)
 	draftAskCmd.Flags().IntVar(&draftRecommend, "recommend", 0, "Number of the choice you recommend, from 1 (required)")
 	draftAskCmd.Flags().StringVar(&draftBy, "by", "", "When it must be decided, as 16:00 or 2026-01-31 16:00. Only for a real deadline")
