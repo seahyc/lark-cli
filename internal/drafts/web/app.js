@@ -283,7 +283,8 @@ async function movePage() {
   $("gate").hidden = false;
   $("gate-help").hidden = !!window.PublicKeyCredential;
   $("sign-in").hidden = !window.PublicKeyCredential;
-  if (step === "enrol") return door("Add a passkey", `Step 1 of 2. It is for ${location.host}. Your old one stays until step 2.`, "Add passkey", "Waiting for passkey…", async () => {
+  const first = ticket.startsWith("first-"); // `lark draft enrol`: the page has no passkey yet
+  if (step === "enrol") return door("Add a passkey", first ? `It is for ${location.host}.` : `Step 1 of 2. It is for ${location.host}. Your old one stays until step 2.`, "Add passkey", "Waiting for passkey…", async () => {
     const { options } = await call("/api/enrol/begin", { ticket });
     const made = await navigator.credentials.create({ publicKey: { ...options, challenge: bytes(options.challenge), user: { ...options.user, id: bytes(options.user.id) } } });
     const answer = await call("/api/enrol/finish", { ticket, id: made.id, client_data: text64(made.response.clientDataJSON), auth_data: text64(made.response.getAuthenticatorData()), public_key: text64(made.response.getPublicKey()) });

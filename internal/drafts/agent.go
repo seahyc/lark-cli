@@ -76,6 +76,9 @@ func (s *Store) AgentHandler() http.Handler {
 	// An answer the owner typed to a session. The machine reads the message in its
 	// own tool; any session there may record it, also for another session's question.
 	handle("POST /agent/questions/{id}/answer", func(c Client, r *http.Request) (any, error) {
+		if c.NoAnswers {
+			return nil, problem(403, "This machine may file questions, not answer them. The owner answers on the page.")
+		}
 		var q struct {
 			Choice int    `json:"choice"`
 			Words  string `json:"words"`

@@ -17,6 +17,9 @@ type Client struct {
 	Bot         bool   `json:"bot,omitempty"` // the bot's own proposals, not sessions; see claims.go
 	// Only names the one thing this credential may do; it can do nothing else. See recipients.go.
 	Only string `json:"only,omitempty"`
+	// NoAnswers stops this credential recording what the owner typed as an answer, for a
+	// machine that may file messages and questions but whose word on them does not count.
+	NoAnswers bool `json:"no_answers,omitempty"`
 }
 
 // Config is written by the administrator and only read here.
