@@ -244,7 +244,8 @@ const T3_THREAD = /^t3-thread:\/\/v[12]\/([\w.%:-]+)\/([\w.%:-]+)$/;
 const web = (address) => {
   if (!address.startsWith("t3-thread:")) return address;
   const found = T3_THREAD.exec(address);
-  return found ? `https://app.t3.codes/threads/${found[1]}/${found[2]}` : "";
+  // T3 writes its ids as they are, and its web page decodes them once.
+  return found ? `https://app.t3.codes/threads/${encodeURIComponent(found[1])}/${encodeURIComponent(found[2])}` : "";
 };
 const plain = (text) => text.replace(/@\{([^}]*)\}/g, "@$1").replace(/\*\*(.+?)\*\*/g, "$1").replace(/\[([^\]]+)\]\(t3-thread:[^)\s]+\)/g, "$1").replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, "$1 ($2)");
 const title = (t) => t.title || "Untitled thread";
@@ -1161,6 +1162,8 @@ function later(d, button) {
 const ADDRESS = /((?:https?|t3-thread):\/\/[^\s<>"“”「」（）。，、]+)/.source;
 const MARKS = [/\[((?:[^[\]]|\[[^[\]]*\])+)\]\(((?:https?|t3-thread):\/\/(?:[^\s()]|\([^\s()]*\))+)\)/.source, ADDRESS, /\*\*(?!\s)(.+?)\*\*/.source,
   /(?<![\w*])\*(?![\s*])([^*\n]+?)(?<!\s)\*(?![\w*])/.source, /(?<!\w)_(?![\s_])([^\n]+?)(?<![\s_])_(?!\w)/.source].join("|");
+// `code`: Lark shows the backticks as they are, so a message keeps them, set faint.
+const CODE = /`([^`\n]+)`/.source;
 // An address without the punctuation and brackets of the sentence around it.
 function ending_of(url, before) {
   for (;;) {
@@ -1183,13 +1186,15 @@ function anchor(address, inside, words) {
   return hides ? make("span", {}, a, make("span", { className: "url", textContent: ` (goes to ${real})` })) : a;
 }
 function inline(text, marks) {
-  const found = new RegExp(marks ? MARKS : ADDRESS, "g"), out = [];
+  const found = new RegExp((marks ? MARKS : ADDRESS) + "|" + CODE, "g"), out = [];
   let from = 0, m;
   const plainly = (to) => { if (to > from) out.push(text.slice(from, to)); from = to; };
   while ((m = found.exec(text))) {
-    const [all, label, target] = marks ? m : [m[0]], url = marks ? m[3] : m[1];
+    const [all, label, target] = marks ? m : [m[0]], url = marks ? m[3] : m[1], code = marks ? m[7] : m[2];
     let node = null, length = all.length;
-    if (label !== undefined) node = anchor(target, inline(label, true), label);
+    const tick = () => make("span", { className: "tick", textContent: "`" });
+    if (code !== undefined) node = make("code", {}, ...(marks ? inline(code) : [tick(), ...inline(code), tick()]));
+    else if (label !== undefined) node = anchor(target, inline(label, true), label);
     else if (url) {
       const trimmed = ending_of(url, text[m.index - 1]);
       node = anchor(trimmed, [trimmed], trimmed);
@@ -1734,7 +1739,7 @@ function render(force) {
 
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 function arrive(by, duration = 170) {
-  if (!calm.matches) $("message")?.animate([{ transform: `translateX(${by * 60}px)`, opacity: 0.3 }, { transform: "none", opacity: 1 }], { duration, easing: "ease-out" });
+  if (!calm.matches) $("message")?.animate([{ transform: `translateX(${by * 60}px) scale(.98)`, opacity: 0.3 }, { transform: "none", opacity: 1 }], { duration, easing: "cubic-bezier(.2,.8,.2,1)" });
 }
 let touch = null; // {x, y, by, card, dx}
 $("main").addEventListener("touchstart", (e) => {
