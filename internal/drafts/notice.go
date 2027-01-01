@@ -33,12 +33,64 @@ type notice struct {
 
 type noted struct {
 	ID   string    `json:"id"`
+	Name string    `json:"name,omitempty"` // of a vault request: it is not kept once it is over
 	Done bool      `json:"done,omitempty"` // shown as dealt with; if it waits again, it is news again
 	At   time.Time `json:"at"`             // when it began to wait
 }
 
-// Remind brings the notice in line with what waits for the owner.
-func (s *Store) Remind() error {
+// waits is one thing that waits for the owner, as a notice shows it.
+type waits struct {
+	ID, Name, Why, Kind string
+	At, Due             time.Time
+}
+
+// waiting lists the drafts and the vault requests that wait. The caller holds s.mu.
+func (s *Store) waiting() (all []waits) {
+	for _, d := range s.in(Waiting) {
+		w := waits{ID: d.ID, Name: d.whom(s.cfg.OwnerName), Why: words(d.Why, 12), Kind: "message", At: d.Updated, Due: d.Due}
+		if d.Stopped != "" {
+			w.Why = d.Stopped
+		}
+		if d.Question != nil {
+			w.Kind = "decision"
+		}
+		all = append(all, w)
+	}
+	var asked []waits
+	now := s.now()
+	for _, requests := range s.data.Vault {
+		for _, r := range requests {
+			id := "v-" + r.ID
+			if !r.waits(now) || slices.ContainsFunc(asked, func(w waits) bool { return w.ID == id }) {
+				continue
+			}
+			w := waits{ID: id, Name: cmp.Or(shorten(r.Title, 60), "Vault access"), Why: words(r.Requester, 12), Kind: "request", At: time.Unix(r.Requested, 0)}
+			if w.At.After(now) { // that machine's clock is ahead, which must not hold up the rest
+				w.At = now.Add(-noticeQuiet)
+			}
+			if r.Expires > 0 {
+				w.Due = time.Unix(r.Expires, 0)
+			}
+			asked = append(asked, w)
+		}
+	}
+	slices.SortFunc(asked, func(a, b waits) int { return cmp.Or(a.At.Compare(b.At), strings.Compare(a.ID, b.ID)) })
+	return append(all, asked...)
+}
+
+func newest(all []waits) (at time.Time) {
+	for _, w := range all {
+		if w.At.After(at) {
+			at = w.At
+		}
+	}
+	return at
+}
+
+// Remind tells the owner's devices of what is new, then brings the notice in line.
+func (s *Store) Remind() error { return errors.Join(s.push(), s.remind()) }
+
+func (s *Store) remind() error {
 	s.mu.Lock()
 	have := s.data.Notice
 	if have != nil {
@@ -46,25 +98,26 @@ func (s *Store) Remind() error {
 		copied.Items = slices.Clone(have.Items)
 		have = &copied
 	}
+	now, all := s.now(), s.waiting()
+	var unlisted []waits
+	for _, w := range all {
+		listed := have != nil && slices.ContainsFunc(have.Items, func(n noted) bool { return n.ID == w.ID && !n.Done })
+		if !listed && !s.data.Push.untried(w.ID) && !s.data.Push.covers(w, now) {
+			unlisted = append(unlisted, w)
+		}
+	}
 	var news []noted
-	var newest time.Time
-	for _, d := range s.in(Waiting) {
-		if d.Bot { // its own card is in the same chat
-			continue
-		}
-		if have != nil && slices.ContainsFunc(have.Items, func(n noted) bool { return n.ID == d.ID && !n.Done }) {
-			continue
-		}
-		news = append(news, noted{ID: d.ID, At: d.Updated})
-		if d.Updated.After(newest) {
-			newest = d.Updated
+	if now.Sub(newest(unlisted)) >= noticeQuiet {
+		for _, w := range unlisted {
+			n := noted{ID: w.ID, At: w.At}
+			if w.Kind == "request" {
+				n.Name = w.Name
+			}
+			news = append(news, n)
 		}
 	}
-	now := s.now()
-	if now.Sub(newest) < noticeQuiet {
-		news = nil
-	}
-	open := have != nil && slices.ContainsFunc(have.Items, func(n noted) bool { d := s.data.Drafts[n.ID]; return !n.Done && d != nil && d.State == Waiting })
+	open := have != nil && slices.ContainsFunc(have.Items, func(n noted) bool { return n.open(all) })
+	proven := s.data.Push.proven()
 	s.mu.Unlock()
 	if have == nil && news == nil {
 		return nil
@@ -117,8 +170,16 @@ func (s *Store) Remind() error {
 		}
 		return nil
 	}
+	if proven && len(s.openItems(have)) == 0 { // finished: what is new goes to his devices
+		return s.keepNotice(nil)
+	}
 	have.Shown, have.Fails = content, 0
 	return s.keepNotice(have)
+}
+
+// open says whether an item of the notice is among those that wait.
+func (n noted) open(all []waits) bool {
+	return !n.Done && slices.ContainsFunc(all, func(w waits) bool { return w.ID == n.ID })
 }
 
 // failedNotice gives up on a notice Lark no longer lets the bot change.
@@ -156,8 +217,9 @@ func (s *Store) openItems(n *notice) (open []noted) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	all := s.waiting()
 	for _, i := range n.Items {
-		if d := s.data.Drafts[i.ID]; !i.Done && d != nil && d.State == Waiting {
+		if i.open(all) {
 			open = append(open, i)
 		}
 	}
@@ -170,42 +232,46 @@ func (s *Store) openItems(n *notice) (open []noted) {
 func (s *Store) noticeCard(n *notice, replaced bool) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var waiting []*Draft
+	all := s.waiting()
+	var waiting []waits
 	var done []string
-	since, asked := map[string]time.Time{}, 0
 	for i := range n.Items {
 		item := &n.Items[i]
-		d := s.data.Drafts[item.ID]
-		if d == nil {
+		if item.open(all) {
+			w := all[slices.IndexFunc(all, func(w waits) bool { return w.ID == item.ID })]
+			w.At = item.At
+			waiting = append(waiting, w)
 			continue
 		}
-		if d.State == Waiting && !item.Done {
-			if d.Question != nil {
-				asked++
-			}
-			waiting, since[d.ID] = append(waiting, d), item.At
-			continue
+		if d := s.data.Drafts[item.ID]; d != nil {
+			item.Done = true
+			done = append(done, fmt.Sprintf("- ~~%s~~ %s", cardText(d.whom(s.cfg.OwnerName)), d.outcome(s.now())))
+		} else if item.Name != "" {
+			item.Done = true
+			done = append(done, fmt.Sprintf("- ~~%s~~ closed", cardText(item.Name)))
 		}
-		item.Done = true
-		done = append(done, fmt.Sprintf("- ~~%s~~ %s", cardText(d.whom(s.cfg.OwnerName)), d.outcome(s.now())))
 	}
-	slices.SortStableFunc(waiting, func(a, b *Draft) int {
+	slices.SortStableFunc(waiting, func(a, b waits) int {
 		if a.Due.IsZero() != b.Due.IsZero() {
 			if a.Due.IsZero() {
 				return 1
 			}
 			return -1
 		}
-		return cmp.Or(a.Due.Compare(b.Due), since[a.ID].Compare(since[b.ID]))
+		return cmp.Or(a.Due.Compare(b.Due), a.At.Compare(b.At))
 	})
 	what := "message"
-	if asked > 0 {
-		if what = "decision"; asked < len(waiting) {
+	for i, w := range waiting {
+		if i == 0 {
+			what = w.Kind
+		} else if w.Kind != what {
 			what = "item"
 		}
 	}
 	title := "Nothing is waiting for you"
 	switch {
+	case len(waiting) == 0 && s.data.Push.proven(): // this card is not kept up to date any more
+		title = "All dealt with. New ones come as notifications"
 	case replaced && len(waiting) > 0:
 		title = "The rest is in the newer list below"
 	case len(waiting) == 1:
@@ -215,16 +281,16 @@ func (s *Store) noticeCard(n *notice, replaced bool) string {
 	}
 	text := "**" + title + "**"
 	if len(waiting) > 0 && !replaced {
-		for _, d := range waiting[:min(noticeMost, len(waiting))] {
+		for _, w := range waiting[:min(noticeMost, len(waiting))] {
 			due := ""
-			if !d.Due.IsZero() {
-				due = " (by " + clock(d.Due, s.now()) + ")"
+			if !w.Due.IsZero() {
+				due = " (by " + clock(w.Due, s.now()) + ")"
 			}
-			why := cardText(words(d.Why, 12))
-			if d.Stopped != "" {
-				why = cardText(d.Stopped)
+			link := ""
+			if itemID.MatchString(w.ID) {
+				link = "#" + w.ID
 			}
-			text += fmt.Sprintf("\n- **%s**: %s%s [Open](%s/#%s)", cardText(d.whom(s.cfg.OwnerName)), why, due, s.here().Origin, d.ID)
+			text += fmt.Sprintf("\n- **%s**: %s%s [Open](%s/%s)", cardText(w.Name), cardText(w.Why), due, s.here().Origin, link)
 		}
 		if more := len(waiting) - noticeMost; more > 0 {
 			text += fmt.Sprintf("\n- [+%d more](%s/)", more, s.here().Origin)

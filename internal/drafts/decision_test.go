@@ -1,6 +1,8 @@
 package drafts
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -416,5 +418,111 @@ func TestAQuestionSaysWhatAYesDoes(t *testing.T) {
 	q.Action = ""
 	if _, err := ask(q, d.ID); err == nil {
 		t.Fatal("a new version of an old question needs the action")
+	}
+}
+
+// A program that asks with the very text it will run gives less around it, and
+// that text is kept as it is.
+func TestTheExactTextIsWhatIsAskedAbout(t *testing.T) {
+	w := newWorld(t)
+	exact := "lark msg send --text '**hi** [x](https://a.example)' \\\n  --to oc_1"
+	q := Question{Action: "Runs this once, as you.", Exact: exact + "\n", Context: "You asked for it.", Choices: []Choice{{"Run it", ""}, {"Don't", ""}}}
+	ask := func(q Question) (*Draft, error) {
+		return w.store.Question(QuestionRequest{Origin: w.session, Title: "Send it?", Question: q})
+	}
+	d, err := ask(q)
+	if err != nil || d.Question.Exact != exact+"\n" || d.Why != "Runs this once, as you." {
+		t.Fatalf("%v %+v", err, d)
+	}
+	q.Recommend = 1
+	if _, err := ask(q); err != nil {
+		t.Error(err)
+	}
+	for name, change := range map[string]func(*Question){
+		"action":      func(q *Question) { q.Action = "" },
+		"context":     func(q *Question) { q.Context = "" },
+		"two to four": func(q *Question) { q.Choices = q.Choices[:1] },
+		"password":    func(q *Question) { q.Exact = "glpat-abcdefghijklmnopqrst" },
+		"longer":      func(q *Question) { q.Exact = strings.Repeat("x", maxExact+1) },
+		"risks":       func(q *Question) { q.Exact = " " },
+	} {
+		q := q
+		change(&q)
+		if _, err := ask(q); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// Only his passkey, over that very text, makes a choice about it.
+func TestAChoiceAboutAnExactTextTakesThePasskey(t *testing.T) {
+	w := newWorld(t)
+	w.signIn()
+	q := Question{Action: "Runs this once, as you.", Exact: "rm -r old\n", Context: "You asked for it.", Choices: []Choice{{"Run it", ""}, {"Don't", ""}}}
+	ask := func(q Question, replaces string) (*Draft, error) {
+		return w.store.Question(QuestionRequest{Origin: w.session, Title: "Run it?", Question: q, Replaces: replaces})
+	}
+	d, err := ask(q, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	given := map[string]any{"id": d.ID, "rev": d.Rev, "choice": 1, "words": "go"}
+	if code := w.post("/api/answer", given, nil); code != 403 {
+		t.Fatalf("a choice without the passkey: %d", code)
+	}
+	w.now = w.now.Add(time.Minute)
+	if _, err := w.store.Record(d.ID, 1, "yes", Spoken{MessageID: "m1", Author: owner, At: w.now}); err == nil {
+		t.Fatal("a session recorded the choice itself")
+	}
+	if _, err := ask(q, d.ID); err == nil {
+		t.Fatal("the text was replaced")
+	}
+	plain := q
+	plain.Exact, plain.Risks, plain.Effects, plain.TradeOffs, plain.Because, plain.Recommend = "", "a", "b", "c", "d", 1
+	if _, err := ask(plain, d.ID); err == nil {
+		t.Fatal("the text was taken away")
+	}
+	old, _ := ask(plain, "")
+	if _, err := ask(q, old.ID); err == nil {
+		t.Fatal("a question got a text while he may be reading it")
+	}
+	if code := w.post("/api/answer/begin", map[string]any{"id": old.ID, "rev": old.Rev, "choice": 1}, nil); code != 400 {
+		t.Fatalf("a plain question needs none: %d", code)
+	}
+
+	var ticket question
+	sign := func(key softKey) signed {
+		return signed{ticket.Ticket, key.sign(ticket.Options.Challenge, rpID, origin, "webauthn.get", 5)}
+	}
+	begin := func() {
+		t.Helper()
+		if code := w.post("/api/answer/begin", given, &ticket); code != 200 {
+			t.Fatal(code)
+		}
+	}
+	begin()
+	if code := w.post("/api/approve/finish", sign(w.key), nil); code != 400 {
+		t.Fatalf("it approved a message: %d", code)
+	}
+	if code := w.post("/api/answer/finish", sign(w.key), nil); code != 400 {
+		t.Fatalf("a ticket counted twice: %d", code)
+	}
+	begin()
+	if code := w.post("/api/answer/finish", sign(newKey(t, "other")), nil); code != 403 {
+		t.Fatalf("another passkey: %d", code)
+	}
+	begin()
+	if code := w.post("/api/answer/finish", sign(w.key), nil); code != 200 {
+		t.Fatal(code)
+	}
+	a := w.store.data.Drafts[d.ID].Answer
+	if a == nil || a.Choice != 1 || a.Words != "go" || a.How != "page" || a.Proof == nil || !strings.Contains(a.Proof.Statement, `"exact_sha256":"`+fmt.Sprintf("%x", sha256.Sum256([]byte("rm -r old\n")))) {
+		t.Fatalf("%+v", a)
+	}
+
+	// His words alone pick nothing, so they need none.
+	d, _ = ask(q, "")
+	if code := w.post("/api/answer", map[string]any{"id": d.ID, "rev": d.Rev, "choice": 0, "words": "why?"}, nil); code != 200 {
+		t.Fatal(code)
 	}
 }

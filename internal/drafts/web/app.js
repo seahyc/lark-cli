@@ -21,7 +21,19 @@ const LISTS = [
 const OPEN = ["pending", "working"]; // what is not decided yet
 let items = new Map(LISTS.map((l) => [l.key, []]));
 const MOVING = /^#(move|enrol)(=|$)/; // the steps of moving to a new address are not items
-let chosen = MOVING.test(location.hash) ? "" : location.hash.slice(1); // the message in the main pane
+let notified = ""; // the notification that led here, to be reported once he is signed in
+try { notified = sessionStorage.notified || ""; } catch { /* it is reported from here or not at all */ }
+let chosen = MOVING.test(location.hash) ? "" : linked(); // the message in the main pane
+// The item a link names. One in a notification carries "~" and the token of that notification.
+function linked() {
+  const [id, token] = location.hash.slice(1).split("~");
+  if (token) { keepNotified(token); history.replaceState(null, "", id ? "#" + id : location.pathname); }
+  return id;
+}
+function keepNotified(token) {
+  notified = token;
+  try { if (token) sessionStorage.notified = token; else delete sessionStorage.notified; } catch { /* until the page closes */ }
+}
 // What he wrote and has not sent. It waits for him while he looks at another draft, and
 // in this browser when he closes the page.
 const typed = new Map(); // draft id -> feedback he began to write
@@ -580,7 +592,7 @@ const all = (d) => [...shared(d), ...of(d).filter((n) => !n.on)];
 const bare = (text) => text.replace(/\]\([^)\s]*\)|[\s*_~`[\]]+/g, "");
 function earlier(d, n) {
   if (!n.rev || n.rev === d.rev) return false;
-  const q = d.question, text = q ? [q.question, q.action, q.context, q.risks, q.effects, q.trade_offs, q.because, ...q.choices.flatMap((c) => [c.label, c.detail])].join(" ") : d.lines.flat().map((s) => s.at ? "@" + s.at : s.text || "").join(" ");
+  const q = d.question, text = q ? [q.question, q.action, q.exact, q.context, q.risks, q.effects, q.trade_offs, q.because, ...q.choices.flatMap((c) => [c.label, c.detail])].join(" ") : d.lines.flat().map((s) => s.at ? "@" + s.at : s.text || "").join(" ");
   return n.image ? !d.images?.some((i) => i.sha256 === n.image) : !!n.quote && !bare(text).includes(bare(n.quote));
 }
 // When drafts are combined or separated, here or by a thread, what he wrote goes along: to
@@ -1343,9 +1355,17 @@ function rich(text) {
   return out;
 }
 
+// Text that is approved as it is. What a reader cannot see in it, or what would make it read in
+// another order, is shown by its number.
+const UNSEEN = /((?![\t\n])[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{DI}\u115f\u1160\u2800\u3164\uffa0]|[^\S \t\n]|[ \t](?=[ \t]*(?:\n|$)))/u;
+const verbatim = (text) => text.split(UNSEEN).map((s, i) =>
+  i % 2 ? make("mark", { textContent: "U+" + s.codePointAt(0).toString(16).toUpperCase().padStart(4, "0"), title: "A character you can’t see" }) : s);
+
 const verdict = (a, read) => make("section", { className: "answer" }, make("h2", { textContent: a.choice ? `${read ? "" : "Answered: "}${a.label}` : "Your answer" }), a.words ? make("blockquote", {}, ...inline(a.words)) : "", handed(sentWith(a)),
   make("p", { className: "soft" }, ...(a.how === "page" ? [`On this page, ${clock(a.at)}.`] : ["You said this in ", /^https:/.test(a.said.url || "") ? make("a", { href: a.said.url, target: "_blank", rel: "noreferrer", textContent: "a thread" }) : "a thread", `, ${clock(a.at)}. Recorded by ${title(a.said.recorded_by)}.`])));
-const picked = (d) => picks.get(d.id) ?? d.question.recommend;
+// A choice he marked is for the version he read.
+const asRead = (d) => `${d.id} ${d.rev}`;
+const picked = (d) => picks.get(asRead(d)) ?? d.question.recommend;
 function decision(d) {
   const q = d.question, node = make("article", { id: "message", className: "question " + d.group + faded(d) });
   const part = (name, text) => make("section", {}, make("h2", { textContent: name }), ...rich(text));
@@ -1358,13 +1378,14 @@ function decision(d) {
     return ending(d, node);
   }
   if (q.action) node.append(part("What I propose, exactly:", q.action));
-  node.append(...rich(q.context), part("Risks, and how they are handled", q.risks), part("What else it changes", q.effects), part("Trade-offs", q.trade_offs), q.about ? make("p", { className: "soft" }, ...inline(`The answer applies to ${q.about}.`, true)) : "");
+  if (q.exact) node.append(make("pre", { className: "exact", tabIndex: 0 }, ...verbatim(q.exact)));
+  node.append(...rich(q.context), ...[["Risks, and how they are handled", q.risks], ["What else it changes", q.effects], ["Trade-offs", q.trade_offs]].filter(([, text]) => text).map(([name, text]) => part(name, text)), q.about ? make("p", { className: "soft" }, ...inline(`The answer applies to ${q.about}.`, true)) : "");
 
   const box = make("fieldset", { className: "choices", disabled: d.group !== "needs" }, make("legend", { className: "aside", textContent: "Your choices" }));
   [...q.choices, { label: "Something else" }].forEach((c, i, all) => {
     const n = i === all.length - 1 ? 0 : i + 1, tick = make("input", { type: "radio", name: "choice", value: n, checked: (d.answer ? d.answer.choice || 0 : picked(d)) === n });
-    tick.onchange = () => { picks.set(d.id, n); swap(d); if (!n) $("box")?.focus(); };
-    box.append(make("label", {}, tick, make("span", {}, make("strong", {}, ...inline(c.label, true)), n === q.recommend ? make("em", { textContent: "Recommended" }) : "", c.detail ? make("small", {}, ...inline(c.detail, true)) : "", n === q.recommend ? make("small", { className: "because" }, ...rich(q.because)) : "")));
+    tick.onchange = () => { picks.set(asRead(d), n); swap(d); if (!n) $("box")?.focus(); };
+    box.append(make("label", {}, tick, make("span", {}, make("strong", {}, ...inline(c.label, true)), n === q.recommend && q.because ? make("em", { textContent: "Recommended" }) : "", c.detail ? make("small", {}, ...inline(c.detail, true)) : "", n === q.recommend && q.because ? make("small", { className: "because" }, ...rich(q.because)) : "")));
   });
   node.append(box);
   return ending(d, node);
@@ -1382,10 +1403,15 @@ function answering(d) {
   const words = () => typed.get(d.id) || "";
   const answer = action("", (b) => {
     if (!picked(d) && !said(d)) return $("box").focus();
-    return during(b, d.question.link ? "Saving…" : "Answering…", async () => {
+    return during(b, d.question.link ? "Saving…" : d.question.exact && picked(d) ? "Waiting for passkey…" : "Answering…", async () => {
       await arrived(d.id);
       const all = carry(d);
-      await call("/api/answer", { id: d.id, rev: d.rev, choice: picked(d), words: all.text, notes: outgoing(d), files: all.files });
+      const given = { id: d.id, rev: d.rev, choice: picked(d), words: all.text, notes: outgoing(d), files: all.files };
+      if (d.question.exact && given.choice) { // what runs on it takes the passkey, over that very text
+        const asking = await call("/api/answer/begin", given);
+        const credential = await passkey(asking.options);
+        await call("/api/answer/finish", { ticket: asking.ticket, credential });
+      } else await call("/api/answer", given);
       sent(d.id, all);
       stays(d);
       await refresh(true);
@@ -1868,7 +1894,8 @@ function sidebar() {
     help.onclick = shortcuts;
     const keys = make("button", { type: "button", className: "quiet keyring", textContent: "Passkeys" });
     keys.onclick = () => passkeys().catch((error) => say(error.message));
-    $("side").replaceChildren(seek, make("a", { className: "quiet boardlink", href: "/board", textContent: "Board: what waits on whom" }), chips, lists, help, keys);
+    $("side").replaceChildren(seek, make("a", { className: "quiet boardlink", href: "/board", textContent: "Board: what waits on whom" }), chips, lists, help, keys, notifying);
+    showNotifying();
   }
   const apps = new Set(OPEN.flatMap((k) => items.get(k)).map(kind));
   if (vaulted) apps.add("Approvals");
@@ -2066,6 +2093,124 @@ async function passkeys(done = "") {
   dialog(box, close);
 }
 
+// ---- notifications on this device ----
+
+const PHONE = matchMedia("(pointer: coarse)").matches ? "phone" : "computer";
+const APPLE = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const INSTALLED = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
+const NOTIFIES = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+
+const notifying = make("button", { type: "button", className: "quiet keyring", textContent: `Notify me on this ${PHONE}` });
+notifying.onclick = () => notifications().catch((error) => say(error.message));
+async function subscription() {
+  const worker = NOTIFIES && await navigator.serviceWorker.getRegistration("/");
+  return (worker && await worker.pushManager.getSubscription()) || null;
+}
+// on: this browser has a subscription, the server knows it, and showing is allowed.
+async function notifyState() {
+  const own = await subscription();
+  const state = await call("/api/push", { endpoint: own?.endpoint || "" });
+  return { ...state, own, on: state.on && !!own && Notification.permission === "granted" };
+}
+async function showNotifying() {
+  if (!NOTIFIES) return;
+  try { notifying.textContent = (await subscription()) && (await notifyState()).on ? `Notifications on this ${PHONE}: on` : `Notify me on this ${PHONE}`; } catch { /* asked again when he opens it */ }
+}
+
+async function notifications() {
+  const box = make("dialog", { className: "passkeys" });
+  const close = make("button", { type: "button", className: "quiet", textContent: "Close" });
+  const note = make("p", { className: "said", role: "status" });
+  const hint = make("p", { className: "hint" }), row = make("div", { className: "row" });
+  const button = (textContent, className, work) => {
+    const b = make("button", { type: "button", className, textContent });
+    b.onclick = async () => {
+      b.disabled = true;
+      note.textContent = "";
+      try { await work(); } catch (error) { note.textContent = error.message; }
+      b.disabled = false;
+    };
+    return b;
+  };
+  let state = { on: false, others: 0 };
+  const draw = async () => {
+    state = await notifyState();
+    showNotifying();
+    const buttons = [close];
+    if (state.others) buttons.push(button("Turn off elsewhere", "quiet", async () => {
+      await call("/api/push/off", { endpoint: state.own?.endpoint || "", others: true });
+      await draw();
+      note.textContent = "Notifications are off on your other devices.";
+    }));
+    if (!NOTIFIES) {
+      hint.textContent = APPLE && !INSTALLED ? "First add this page to your Home Screen: tap Share, then Add to Home Screen. Open it from there, sign in, and tap this button again."
+        : "This browser can’t show notifications. Lark keeps telling you what waits.";
+    } else if (Notification.permission === "denied") {
+      hint.textContent = "Notifications are blocked for this page. Allow them in the settings of this " + PHONE + ", then come back.";
+    } else if (state.on) {
+      hint.textContent = state.proven ? `On. What waits for you shows up on this ${PHONE}.` : "On, but not confirmed yet. Lark keeps telling you too until a notification has arrived here.";
+      buttons.push(button("Turn off", "quiet", turnOff), button("Send a test", "primary", test));
+    } else {
+      hint.textContent = `Get a notification on this ${PHONE} when something starts to wait for you.`;
+      buttons.push(button("Turn on", "primary", turnOn));
+    }
+    row.replaceChildren(...buttons);
+  };
+  const test = async () => {
+    await call("/api/push/test", { endpoint: state.own.endpoint });
+    note.textContent = "Test sent. It should arrive in a few seconds.";
+    for (let i = 0; i < 10 && !state.proven && box.open; i++) { await pause(1500); state = await notifyState(); }
+    if (!box.open) return;
+    if (!state.proven) { note.textContent = "No notification was confirmed yet. If one arrives, tap it."; return; }
+    await draw();
+    note.textContent = "The test arrived.";
+  };
+  const turnOn = async () => {
+    // Asked first: a browser only allows it right after his tap.
+    if (await Notification.requestPermission() !== "granted") { await draw(); return; }
+    await navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" });
+    const worker = await navigator.serviceWorker.ready;
+    await (await worker.pushManager.getSubscription())?.unsubscribe(); // one the server dropped does not work again
+    const own = await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(state.key) });
+    await call("/api/push/on", { endpoint: own.endpoint, p256dh: text64(own.getKey("p256dh")), auth: text64(own.getKey("auth")) });
+    await draw();
+    await test();
+  };
+  const turnOff = async () => {
+    await call("/api/push/off", { endpoint: state.own.endpoint });
+    await state.own.unsubscribe();
+    await draw();
+    note.textContent = state.others ? "" : "Off. Lark tells you what waits again.";
+  };
+  await draw();
+  box.append(make("h2", { textContent: "Notifications" }), hint, note, row);
+  dialog(box, close);
+}
+
+// Takes away the notifications about what does not wait any more.
+async function clearNotifications() {
+  if (!NOTIFIES || Notification.permission !== "granted") return;
+  try {
+    const worker = await navigator.serviceWorker.getRegistration("/");
+    const tags = (await worker?.getNotifications() || []).map((n) => n.tag);
+    const waits = new Set(items.get("pending").map((d) => d.id));
+    // One the page has never seen may be newer than its list, so it stays.
+    for (const id of waits) waited.add(id);
+    for (const d of [...items.get("settled"), ...items.get("working")]) waited.add(d.id);
+    const settled = tags.filter((id) => waited.has(id) && !waits.has(id));
+    if (settled.length) worker.active?.postMessage({ settled });
+  } catch { /* they stay until he clears them */ }
+}
+const waited = new Set(); // every item this page has listed
+if (NOTIFIES) navigator.serviceWorker.addEventListener("message", ({ data }) => {
+  if (typeof data?.open !== "string" || typeof data.token !== "string") return;
+  keepNotified(data.token);
+  if (!MOVING.test(location.hash)) {
+    if (data.open) { chosen = data.open; history.replaceState(null, "", "#" + chosen); document.body.classList.remove("listing"); } else document.body.classList.add("listing");
+  }
+  if (!$("app").hidden) refresh(true).catch(() => {});
+});
+
 function shortcuts() {
   const close = make("button", { type: "button", className: "primary", textContent: "Close" });
   dialog(make("dialog", { className: "keys" }, make("h2", { textContent: "Keyboard shortcuts" }),
@@ -2109,6 +2254,11 @@ function take(answer, force) {
   if (location.search === "?to=board") { location.replace("/board"); return; }
   $("gate").hidden = true;
   $("app").hidden = false;
+  if (notified) { // opening it is the proof that notifications reach him
+    const token = notified;
+    keepNotified("");
+    call("/api/push/seen", { token, opened: true }).catch(() => keepNotified(token));
+  }
   const now = JSON.stringify(answer);
   if (!force && now === shown) return;
   shown = now;
@@ -2131,11 +2281,12 @@ function take(answer, force) {
     choose("");
   }
   if (!chosen) choose(listed("pending")[0]?.id || "");
+  clearNotifications();
   if (!force && typing() && was === chosen) sidebar(); else render(force);
 }
 addEventListener("hashchange", () => {
   if (MOVING.test(location.hash)) return movePage();
-  chosen = location.hash.slice(1);
+  chosen = linked();
   if (!$("app").hidden) refresh(true).catch(() => {});
 });
 

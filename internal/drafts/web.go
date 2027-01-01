@@ -37,6 +37,13 @@ type approvalTicket struct {
 	outside   bool      // a courier sends it
 	newest    time.Time // of the conversation, for one that goes out later
 	expires   time.Time
+	answer    *picked // it signs an answer, and approves no message
+}
+
+// picked is an answer on its way to the passkey.
+type picked struct {
+	choice int
+	words  Words
 }
 
 // Page is the owner's door.
@@ -61,18 +68,22 @@ func NewPage(s *Store) *Page {
 func (p *Page) Handler() http.Handler {
 	mux := http.NewServeMux()
 	p.version = pageVersion()
-	for path, name := range map[string]string{"/{$}": "index.html", "/app.js": "app.js", "/app.css": "app.css", "/icon.svg": "icon.svg", "/board.js": "board.js", "/board.css": "board.css"} {
-		kind := map[string]string{"html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml"}[name[strings.LastIndex(name, ".")+1:]]
+	for path, name := range map[string]string{"/{$}": "index.html", "/app.js": "app.js", "/app.css": "app.css", "/icon.svg": "icon.svg", "/board.js": "board.js", "/board.css": "board.css",
+		"/sw.js": "sw.js", "/manifest.webmanifest": "manifest.webmanifest", "/icon-180.png": "icon-180.png", "/icon-192.png": "icon-192.png", "/icon-512.png": "icon-512.png"} {
+		kind := map[string]string{"html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml", "webmanifest": "application/manifest+json", "png": "image/png"}[name[strings.LastIndex(name, ".")+1:]]
 		body, err := assets.ReadFile("web/" + name)
 		if err != nil {
 			panic(err)
 		}
-		body = bytes.ReplaceAll(body, []byte("PAGE_VERSION"), []byte(p.version))
+		if kind != "image/png" {
+			kind += "; charset=utf-8"
+			body = bytes.ReplaceAll(body, []byte("PAGE_VERSION"), []byte(p.version))
+		}
 		// The page itself is always sent; its script and style are kept by the
 		// browser, which asks each time whether they are still the current ones.
 		tag := fmt.Sprintf(`W/"%x"`, sha256.Sum256(body))
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", kind+"; charset=utf-8")
+			w.Header().Set("Content-Type", kind)
 			if name != "index.html" && name != "board.html" {
 				w.Header().Set("Cache-Control", "no-cache")
 				w.Header().Set("ETag", tag)
@@ -183,18 +194,23 @@ func (p *Page) Handler() http.Handler {
 	}) (any, error) {
 		return ok, p.store.Resolve(q.ID, q.Comment, "", q.Resolved)
 	})
-	handle(p, mux, "POST /api/answer", func(q struct {
-		Pick
-		Choice int        `json:"choice"`
-		Words  string     `json:"words"`
-		Notes  []Note     `json:"notes"`
-		Files  []Attached `json:"files"`
-	}) (any, error) {
+	handle(p, mux, "POST /api/answer", func(q answering) (any, error) {
 		words, err := p.store.Annotated(q.ID, q.Words, q.Notes, q.Files)
 		if err != nil {
 			return nil, err
 		}
-		return ok, p.store.Answer(q.ID, q.Rev, q.Choice, words)
+		return ok, p.store.Answer(q.ID, q.Rev, q.Choice, words, nil)
+	})
+	mux.HandleFunc("POST /api/answer/begin", p.beginAnswer)
+	handle(p, mux, "POST /api/answer/finish", func(q signed) (any, error) {
+		t, err := p.redeem(p.approvals, q)
+		if err == nil && t.answer == nil {
+			err = problem(400, "That was not about an answer.")
+		}
+		if err != nil {
+			return nil, err
+		}
+		return ok, p.store.Answer(t.id, t.rev, t.answer.choice, t.answer.words, &Proof{Statement: t.statement, Assertion: q.Credential, At: p.store.now()})
 	})
 	handle(p, mux, "POST /api/replies", func(q struct {
 		Pick
@@ -218,13 +234,14 @@ func (p *Page) Handler() http.Handler {
 	p.routeKeys(mux)
 	p.routeAttached(mux)
 	p.routeBoard(mux)
+	p.routePush(mux)
 	mux.HandleFunc("POST /api/approve/begin", p.beginApproval)
 	handle(p, mux, "POST /api/approve/finish", p.finishApproval)
 
 	frames := frameSources(p.cfg.VaultLinks)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; frame-src "+frames)
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; frame-src "+frames)
 		h.Set("Cache-Control", "no-store")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Content-Type-Options", "nosniff")
@@ -397,6 +414,36 @@ func setSession(w http.ResponseWriter, token string) {
 		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionLife.Seconds())})
 }
 
+type answering struct {
+	Pick
+	Choice int        `json:"choice"`
+	Words  string     `json:"words"`
+	Notes  []Note     `json:"notes"`
+	Files  []Attached `json:"files"`
+}
+
+// beginAnswer asks for the passkey over a choice about an exact text.
+func (p *Page) beginAnswer(w http.ResponseWriter, r *http.Request) {
+	var q answering
+	if !p.admit(w, r, &q) {
+		return
+	}
+	words, err := p.store.Annotated(q.ID, q.Words, q.Notes, q.Files)
+	statement := ""
+	if err == nil && q.Rev == 0 {
+		err = problem(400, "Say which version you read.")
+	}
+	if err == nil {
+		statement, err = p.store.Statement(q.ID, q.Rev, q.Choice, words, rand.Text())
+	}
+	if err != nil {
+		answer(w, nil, err)
+		return
+	}
+	digest := sha256.Sum256([]byte(statement))
+	p.ask(w, p.approvals, approvalTicket{challenge: digest[:], statement: statement, id: q.ID, rev: q.Rev, answer: &picked{q.Choice, words}})
+}
+
 type approval struct {
 	Pick
 	Hash string    `json:"hash"`
@@ -444,6 +491,9 @@ func (p *Page) beginApproval(w http.ResponseWriter, r *http.Request) {
 
 func (p *Page) finishApproval(q signed) (any, error) {
 	t, err := p.redeem(p.approvals, q)
+	if err == nil && t.answer != nil {
+		err = problem(400, "That was about an answer, not a message.")
+	}
 	if err != nil {
 		return nil, err
 	}
