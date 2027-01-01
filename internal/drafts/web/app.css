@@ -246,6 +246,8 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; box-shadow: 
 .vaulted.up .loading, .vaulted.stuck iframe { display: none; }
 #message.vaulted { position: relative; }
 .dock.fallback[hidden] { display: none; }
+/* Nothing loaded: the button sits right under the message, not at the foot of an empty page. */
+#message.vaulted.stuck { flex: none; min-height: 72px; }
 .dock { width: 100%; max-width: 784px; margin: 0 auto; padding: 8px 32px calc(22px + env(safe-area-inset-bottom)); }
 .own { display: flex; align-items: center; gap: 8px; margin-right: auto; padding: 0; min-width: 0; color: var(--soft); font-size: 13.5px; cursor: pointer; }
 .own input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--primary); }
