@@ -32,7 +32,7 @@ async function get(path) {
 function fromDrafts(answer) {
   const item = (d, g, who, extra) => {
     const t = (d.threads || [])[0];
-    return { g, k: "d" + d.id, line: `${d.to.name}: ${d.question ? d.title || d.why : d.vault ? d.vault.reason || d.why : d.why}`, who, url: "/#" + d.id,
+    return { g, k: "d" + d.id, line: `${d.to.name}: ${d.question ? d.title || d.why : d.vault ? d.vault.reason || d.why : d.why}`.replace(/\[([^\]]+)\]\(t3-thread:[^)\s]+\)/g, "$1"), who, url: "/#" + d.id,
       thread: t ? { name: t.title, url: t.url } : null, since: d.updated, ...extra };
   };
   return [
