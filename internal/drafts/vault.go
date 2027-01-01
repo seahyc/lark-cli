@@ -1,6 +1,7 @@
 package drafts
 
 import (
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -100,6 +101,28 @@ func (s *Store) threadOf(r VaultRequest) Origin {
 		}
 	}
 	return o
+}
+
+// frameSources are the only places the page may frame: the vaults whose links
+// it offers, each showing its own approval page.
+func frameSources(links []string) string {
+	if len(links) == 0 {
+		return "https:" // any https link is offered then
+	}
+	var out []string
+	for _, link := range links {
+		u, err := url.Parse(link)
+		if err != nil || u.Scheme != "https" || u.Host == "" || strings.ContainsAny(u.Host, "; ,'*") {
+			continue
+		}
+		if at := "https://" + u.Host; !slices.Contains(out, at) {
+			out = append(out, at)
+		}
+	}
+	if len(out) == 0 {
+		return "'none'"
+	}
+	return strings.Join(out, " ")
 }
 
 // vaultViews are the requests that wait, oldest first, and whether any machine

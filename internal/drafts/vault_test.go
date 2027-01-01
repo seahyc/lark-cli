@@ -112,3 +112,18 @@ func TestOnlyTheVaultsOwnLinksAreOffered(t *testing.T) {
 		t.Fatal(links)
 	}
 }
+
+func TestThePageFramesOnlyItsOwnVaults(t *testing.T) {
+	for _, c := range []struct {
+		links []string
+		want  string
+	}{
+		{nil, "https:"},
+		{[]string{"https://a.example", "https://a.example/oracle", "https://b.example:8443/x", "http://c.example"}, "https://a.example https://b.example:8443"},
+		{[]string{"http://c.example", "https://bad;host"}, "'none'"},
+	} {
+		if got := frameSources(c.links); got != c.want {
+			t.Errorf("%v: got %q, want %q", c.links, got, c.want)
+		}
+	}
+}

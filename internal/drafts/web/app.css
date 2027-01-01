@@ -238,6 +238,14 @@ kbd { font: inherit; font-size: 12px; opacity: .5; }
 mark { background: var(--mark); color: inherit; border-radius: 3px; box-shadow: 0 0 0 1px var(--mark); }
 
 /* What he can do about it, always in reach. */
+/* a vault request: agent-vault's own page, filling the pane */
+#message.vaulted { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0; }
+.vaulted iframe { flex: 1; width: 100%; min-height: 0; border: 0; background: var(--paper); visibility: hidden; }
+.vaulted.up iframe { visibility: visible; }
+.vaulted .loading { position: absolute; inset: 24px 16px auto; text-align: center; color: var(--soft); }
+.vaulted.up .loading, .vaulted.stuck iframe { display: none; }
+#message.vaulted { position: relative; }
+.dock.fallback[hidden] { display: none; }
 .dock { width: 100%; max-width: 784px; margin: 0 auto; padding: 8px 32px calc(22px + env(safe-area-inset-bottom)); }
 .own { display: flex; align-items: center; gap: 8px; margin-right: auto; padding: 0; min-width: 0; color: var(--soft); font-size: 13.5px; cursor: pointer; }
 .own input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--primary); }

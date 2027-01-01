@@ -1285,7 +1285,55 @@ function answering(d) {
   return b.node;
 }
 
-// ---- a vault request: decided on the vault's own page, only linked here ----
+// ---- a vault request: decided on the vault's own page, shown here in a frame ----
+
+// The desk holds no vault authority: the buttons are the vault's, served by the
+// vault. Its messages say only how far it got, and are never taken as consent.
+const LOADS = 8000, SHOWN = 1200; // how long it may take to load, and how long its answer stays up
+const gone = new Set(); // answered in the frame, before the vault's next report says so
+const framable = (d) => Boolean(d.vault && d.group === "needs" && /^https:/.test(d.vault.link || ""));
+const embedded = (link) => link.replace(/\/?#/, "/embed#");
+const opener = (d) => make("a", { className: "primary wide", href: d.vault.link, target: "_blank", rel: "noreferrer" }, "Open in agent-vault", cap(chord("go")));
+
+function frame(d) {
+  const page = make("iframe", { src: embedded(d.vault.link), title: "agent-vault approval", allow: "publickey-credentials-get" });
+  const box = make("article", { id: "message", className: "vaulted" }, page, make("p", { className: "loading", textContent: "Loading agent-vault…" }));
+  box.dataset.key = d.id + " " + d.vault.link;
+  const other = make("div", { className: "dock fallback", hidden: true }, opener(d));
+  setTimeout(() => {
+    if (box.classList.contains("up")) return;
+    box.classList.add("stuck");
+    box.lastChild.textContent = "agent-vault’s page didn’t load here.";
+    other.hidden = false;
+  }, LOADS);
+  return [box, other];
+}
+
+// A frame that is moved or put back loads again, and an approval in progress is
+// lost, so a redraw of the same request changes only what stands above it.
+function framed(d) {
+  const box = $("message"), thread = d.threads?.[0];
+  if (box?.dataset.key === d.id + " " + d.vault.link) return $("main").firstElementChild.replaceWith(header(d));
+  const from = thread?.title || thread?.url ? make("p", { className: "reason from" }, "Thread: ", threadLink(thread)) : null;
+  $("main").replaceChildren(...[header(d), from, ...frame(d)].filter(Boolean));
+}
+
+addEventListener("message", (e) => {
+  const box = $("message"), page = box?.querySelector("iframe");
+  if (!page || e.source !== page.contentWindow || e.origin !== new URL(page.src).origin || e.data?.source !== "agent-vault") return;
+  const other = box.nextElementSibling, id = chosen, { state } = e.data;
+  if (state === "ready") {
+    box.classList.remove("stuck");
+    box.classList.add("up");
+    other.hidden = true;
+  } else if (state === "passkey-failed") other.hidden = false;
+  else if (state === "approved" || state === "denied") setTimeout(async () => {
+    const d = find(id);
+    gone.add(id);
+    if (d && chosen === id) await move(following(d)?.id);
+    refresh(true).catch(() => {});
+  }, SHOWN);
+});
 
 function vault(d) {
   const v = d.vault, node = make("article", { id: "message", className: "question " + d.group });
@@ -1413,8 +1461,7 @@ function dock(d) {
   if (d.vault) {
     if (d.group !== "needs") return make("div", { className: "dock" }, settled(d));
     if (!/^https:/.test(d.vault.link || "")) return "";
-    const open = make("a", { className: "primary wide", href: d.vault.link, target: "_blank", rel: "noreferrer" }, "Open in agent-vault", cap(chord("go")));
-    return make("div", { className: "dock" }, open);
+    return make("div", { className: "dock" }, opener(d));
   }
   if (d.decided || d.state === "sending") return make("div", { className: "dock" }, settled(d), said(d) ? make("div", { className: "box" }, make("label", {}, "Never shared", make("em", { textContent: "This was settled before you shared what you wrote." })), pinned(d), typed.has(d.id) ? make("p", { className: "left", textContent: typed.get(d.id) }) : "", handed(files.get(d.id))) : "");
   if (d.question && d.group === "needs") return make("div", { className: "dock" }, answering(d));
@@ -1515,10 +1562,12 @@ const release = (d, button) => during(button, "Taking back…", async () => {
 // Every message that goes out is one kind, whatever app carries it.
 const OWN = ["Decisions", "To read", "Approvals"];
 const kind = (d) => (OWN.includes(d.app) ? d.app : "Outbound");
+// A vault request is also a decision of his.
+const filedUnder = (d, name) => kind(d) === name || (name === "Decisions" && Boolean(d.vault));
 // Everything a search looks through: what was asked, by whom, and how it ended.
 const haystack = (d) => [d.to.name, d.why, d.text, d.note, d.answer?.label, d.vault && [d.vault.reason, d.vault.machine], ...(d.threads || []).map((t) => t.title), ...(d.lines || []).flat().map((s) => s.text || s.at)].flat().filter(Boolean).join(" ").toLowerCase();
 const found = (d) => !sought || sought.split(/\s+/).every((w) => haystack(d).includes(w));
-const listed = (key) => items.get(key).filter((d) => (!app || kind(d) === app) && found(d));
+const listed = (key) => items.get(key).filter((d) => (!app || filedUnder(d, app)) && found(d));
 // Swiping and the shortcuts go through everything that is not decided, or through the settled ones.
 function order() {
   const d = find(chosen), open = OPEN.flatMap(listed);
@@ -1669,6 +1718,7 @@ function sidebar() {
   }
   const apps = new Set(OPEN.flatMap((k) => items.get(k)).map(kind));
   if (vaulted) apps.add("Approvals");
+  if (OPEN.some((k) => items.get(k).some((d) => d.vault))) apps.add("Decisions");
   chips.replaceChildren(...(apps.size > 1 || vaulted ? ["", ...[...apps].sort()] : []).map((name) => {
     const chip = make("button", { type: "button", className: "quiet", textContent: name || "All" });
     chip.setAttribute("aria-pressed", String(app === name));
@@ -1716,6 +1766,12 @@ function render(force) {
   if (!d) {
     placed = "";
     $("main").replaceChildren(make("div", { className: "top" }, everything()), make("div", { className: "blank" }, make("h1", { textContent: need ? "Choose one from the list" : "Nothing waits for you" }), make("p", { textContent: need ? "" : "New messages and questions show up here by themselves." })));
+    return;
+  }
+  if (framable(d)) {
+    framed(d);
+    if (placed !== d.id) ready();
+    placed = d.id;
     return;
   }
   const at = placed === d.id && $("log")?.scrollTop, idle = [document.body, null].includes(document.activeElement) || document.activeElement.id === "box";
@@ -1900,12 +1956,12 @@ function take(answer, force) {
   const before = find(chosen), was = before?.id;
   if (before?.parts) parts.set(was, before.parts);
   items = new Map(LISTS.map((l) => [l.key, []]));
-  for (const d of answer.drafts) { d.group = d.vault ? "needs" : d.scheduled ? "scheduled" : d.changes ? "changing" : d.held ? "held" : "needs"; items.get(d.group === "needs" ? "pending" : "working").push(d); }
+  for (const d of answer.drafts.filter((x) => !gone.has(x.id))) { d.group = d.vault ? "needs" : d.scheduled ? "scheduled" : d.changes ? "changing" : d.held ? "held" : "needs"; items.get(d.group === "needs" ? "pending" : "working").push(d); }
   for (const d of answer.decided) { d.group = d.state === "sent" ? "sent" : "closed"; items.get("settled").push(d); }
   for (const k of OPEN) items.set(k, arrange(items.get(k)));
   vaulted = !!answer.vault;
   moving = answer.move || "";
-  if (app && app !== "Approvals" && !answer.drafts.some((d) => kind(d) === app)) app = "";
+  if (app && app !== "Approvals" && !answer.drafts.some((d) => filedUnder(d, app))) app = "";
   goAlong();
   if (chosen && !find(chosen)) { // a combined one was separated: he stays with its first part
     const part = OPEN.flatMap((k) => items.get(k)).find((d) => before?.parts?.includes(d.id));
