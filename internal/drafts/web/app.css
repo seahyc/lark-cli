@@ -305,8 +305,7 @@ textarea::placeholder { color: var(--faint); opacity: 1; }
   .pins.beside { position: absolute; top: 0; width: calc(var(--rail) - 24px); left: calc((100% - 784px) / 2 + 768px - max(0px, min((100cqw - 784px) / 2, var(--rail) - 22px - (100cqw - 784px) / 2))); }
   .pins.beside li { position: absolute; left: 0; width: 100%; align-content: flex-start; padding: 4px 0; border-radius: 0 8px 8px 0; }
   .pins.beside .body { flex-basis: 100%; padding-right: 30px; }
-  .pins.beside span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
-  .pins.beside li.on span { -webkit-line-clamp: unset; }
+  .pins.beside li.on em { -webkit-line-clamp: unset; }
   .pins.beside li.lit { border-left-color: var(--ink); background: var(--said); }
   .pins.beside .resolve { position: absolute; top: 0; right: 0; }
   .pins.beside li:has(.resolve) .body { padding-right: 68px; }
