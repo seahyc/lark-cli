@@ -843,6 +843,15 @@ func rememberP2PChatFromSend(receiveIDType, receiveID string, resp *api.SendMess
 
 // --- msg react ---
 
+// emojiName turns "smile" into Lark's SMILE, and keeps names that are mixed
+// case in Lark, such as OnIt and OneSecond, as they were typed.
+func emojiName(name string) string {
+	if name == strings.ToLower(name) {
+		return strings.ToUpper(name)
+	}
+	return name
+}
+
 var (
 	msgReactMessageID        string
 	msgReactReactionID       string
@@ -861,6 +870,7 @@ var msgReactCmd = &cobra.Command{
 
 Examples:
   lark msg react --message-id om_xxx --reaction smile
+  lark msg react --message-id om_xxx --reaction OnIt
   lark msg react --message-id om_xxx --reaction "+1" --type emoji`,
 	Run: func(cmd *cobra.Command, args []string) {
 		if msgReactMessageID == "" {
@@ -874,7 +884,7 @@ Examples:
 		}
 
 		client := api.NewClient()
-		emojiType := strings.ToUpper(msgReactReactionID)
+		emojiType := emojiName(msgReactReactionID)
 		reaction, err := client.AddMessageReaction(msgReactMessageID, emojiType)
 		if err != nil {
 			output.Fatal("API_ERROR", err)
@@ -919,7 +929,7 @@ Examples:
 		client := api.NewClient()
 		opts := &api.ListMessageReactionsOptions{}
 		if msgReactListReactionID != "" {
-			opts.ReactionType = strings.ToUpper(msgReactListReactionID)
+			opts.ReactionType = emojiName(msgReactListReactionID)
 		}
 
 		var allReactions []api.MessageReaction
