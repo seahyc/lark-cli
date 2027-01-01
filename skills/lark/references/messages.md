@@ -44,13 +44,15 @@ lark draft show d-abc                                         # anything on the 
 lark draft list --all                                         # everything on the page, from every machine, settled too
 lark draft replace d-abc --changed "Shorter" --text "..."     # new version, with one line on what is new
 lark draft add --to oc_12345 --send-at 09:00 --why "..." --text "..."   # proposes when it goes out
-lark draft hold d-abc --until "the fix is live"                # must not go out before that
+lark draft hold d-abc --until "the fix is live" --check 16:00  # must not go out before that; you are told at 16:00
+lark draft hold d-abc --check 18:00 --moved "deploy at 17:00"  # a new check time, with what moved
+lark draft release d-abc --why "the fix is live"               # take your hold off; the owner still approves
 lark draft withdraw d-abc                                     # no longer needed
 ```
 
 Tag each person with `@{their full name}` or `@{ou_…}`; one message can tag several people. A plain `@Name` notifies nobody and blocks the approval: if the answer has `unsettled`, fix those names with `lark draft replace`.
 The owner reads it on a page and does one of two things: sends it, or shares feedback. Feedback can also mean “drop it”
-(then `lark draft withdraw`) or “wait until …” (then `lark draft hold`). The service sends exactly what was
+(then `lark draft withdraw`) or “wait until …” (then `lark draft hold … --check`). The service sends exactly what was
 approved, so never send it yourself as well. The outcome comes to the session that wrote it: end the turn, don't poll.
 `changes wanted` means feedback: write a new version with `replace`; feedback is not an approval. `unsure` means
 Lark gave no clear answer: check the chat before writing it again. `--text` works as in `msg send`; files are not
@@ -58,7 +60,9 @@ supported. Pictures and MP4 videos (`--image demo.mp4`, up to 30 MB) go at each 
 person's open id is the private group of the owner, them and the bot; comma-separated open ids make a private group with
 those people; if there is none, approving makes it. `--to me` is the owner's own chat with the bot. `--by 16:00` (or `--by "2026-01-31 16:00"`) marks a real deadline and lists it
 first. `--why` is the line the owner sees in the list: start with what the message does. `on hold` means it
-must wait: leave it; only the owner takes it off hold. The page shows the conversation around the draft and stops an
+must wait until your check time. When told "check due", act then: `release`, `replace`, `withdraw`, or `hold --check
+--moved`. A second missed or moved check gives the decision back to the owner ("stuck"): only add
+`lark draft recommend d-abc --text "…"`. Feedback also starts a 30-minute check. The page shows the conversation around the draft and stops an
 approval when someone wrote there since, so write a new version if a reply changes what the message should say. Give the owner the draft's `page` link instead of pasting the text.
 For a Lark message, "Let this thread answer the replies" is ticked on the page from the start and approved with the message, on
 this topic and for facts and status only. The owner may untick it; his choice stays for later versions. The outcome says who answers.

@@ -789,8 +789,21 @@ Output:
 ./lark draft add --app whatsapp --to <chat id> --why "…" --text "…"   # as the owner, in another app
 ./lark draft add --app gmail --to a@example.com --cc b@example.com --bcc c@example.com --subject "…" --attach plan.pdf --why "…" --text "…"
 ./lark draft replace d-xxx --cc none --subject "…"   # an email's recipients, subject and files may change; it is approved again
-./lark draft hold d-xxx --until "the fix is live"   # new versions stay on hold too; only the owner takes it off
+./lark draft hold d-xxx --until "the fix is live" --check "2026-01-31 16:00"   # new versions stay on hold too
 ./lark draft withdraw d-xxx
+```
+
+A draft that waits for its thread has a check time: a hold must give one (`--check`), and a draft with changes wanted
+gets one 30 minutes after the feedback (older ones get one when the service is upgraded). At that time the thread is
+told to act: release the hold, write a new version, withdraw, or give a new time with what moved. After a second missed
+or moved check the draft goes back to the owner, who sends it as it is, drops it, or waits until a date; nothing is sent
+or dropped by itself. `lead` in the service config names one more session that is told then. The bot's own proposals are
+not chased.
+
+```bash
+lark draft hold d-xxx --check 18:00 --moved "The fix is merged; the deploy runs at 17:00."   # a new time
+lark draft release d-xxx --why "The fix is live."            # takes the hold off; approves and sends nothing
+lark draft recommend d-xxx --text "Drop it: it is out of date."   # shown beside the owner's choices
 ```
 
 The owner can also select a passage, or mark an area of a picture, and comment on it. Enter saves a comment on the page, also one about the whole message, and nothing is sent until the owner shares them. All comments arrive in one message; one about text that a newer version does not have says "(in the earlier version)".

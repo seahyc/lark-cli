@@ -1165,13 +1165,13 @@ func TestAHoldWithAConditionSurvivesFeedbackAndNewVersions(t *testing.T) {
 		}
 		return open[0]
 	}
-	if _, err := w.store.SetAside(d.ID, "t3:other", "it is fixed"); err == nil {
+	if _, err := w.store.SetAside(d.ID, "t3:other", "it is fixed", w.store.now().Add(time.Hour), "", ""); err == nil {
 		t.Fatal("another session put it on hold")
 	}
-	if _, err := w.store.SetAside(d.ID, w.session.ID, " "); err == nil {
+	if _, err := w.store.SetAside(d.ID, w.session.ID, " ", w.store.now().Add(time.Hour), "", ""); err == nil {
 		t.Fatal("no condition")
 	}
-	if held, err := w.store.SetAside(d.ID, w.session.ID, "it is fixed"); err != nil || held.State != Held {
+	if held, err := w.store.SetAside(d.ID, w.session.ID, "it is fixed", w.store.now().Add(time.Hour), "", ""); err != nil || held.State != Held {
 		t.Fatal(err)
 	}
 	d = blocked("on hold")

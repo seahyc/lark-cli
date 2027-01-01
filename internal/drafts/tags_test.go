@@ -12,7 +12,7 @@ func TestPlainTags(t *testing.T) {
 	for text, want := range map[string]string{
 		"Hi @Mei Lin Tan, look":            "Mei Lin Tan=ou_mei",
 		"Hi @Mei please look":              "Mei=ou_mei",
-		"(@Karim) and @Karim's list":     "Karim=ou_karim Karim=ou_karim",
+		"(@Karim) and @Karim's list":       "Karim=ou_karim Karim=ou_karim",
 		"@Wei Chen: yours":                 "Wei Chen=ou_wei1,ou_wei2",
 		"ask @Bob about it":                "Bob=",
 		"请@李小明看一下":                         "李小明=ou_li",

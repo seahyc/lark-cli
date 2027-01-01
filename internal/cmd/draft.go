@@ -49,6 +49,7 @@ drafts.origin_command, a command that prints this session as JSON
 var draftTo, draftParent, draftText, draftWhy string
 var draftCard bool
 var draftImages []string
+var draftCheck, draftMoved, draftStuckRecommend, draftReleaseWhy, draftRecommendText string
 var draftBy, draftChanged, draftUntil, draftSendAt, draftApp, draftCc, draftBcc, draftSubject string
 var draftFiles []string
 var draftAll, draftMine bool
@@ -256,13 +257,39 @@ var draftWithdrawCmd = &cobra.Command{
 }
 
 var draftHoldCmd = &cobra.Command{
-	Use:     "hold <draft id>",
-	Short:   "Put a draft on hold until something has happened; only the owner can take it back",
-	Example: `  lark draft hold d-xxx --until "the leavers are out and the fix is live"`,
-	Args:    cobra.ExactArgs(1),
+	Use:   "hold <draft id>",
+	Short: "Put a draft on hold until something has happened, with a time to look again",
+	Long: `Put a draft on hold. At the check time this session is told to act: release it, write a new version, withdraw
+it, or give a new time with what moved (--check with --moved). After a second missed or moved check it goes back to
+the owner to decide: send it as it is, drop it, or wait until a date.`,
+	Example: `  lark draft hold d-xxx --until "the leavers are out and the fix is live" --check "2026-01-31 16:00"
+  lark draft hold d-xxx --check 18:00 --moved "The fix is merged; the deploy runs at 17:00."`,
+	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		draftFor(func(o drafts.Origin) (string, string, any) {
-			return "POST", "/agent/drafts/" + args[0] + "/hold", drafts.Request{Origin: o, Until: draftUntil}
+			return "POST", "/agent/drafts/" + args[0] + "/hold", drafts.Request{Origin: o, Until: draftUntil, Check: draftTime("--check", draftCheck), Moved: draftMoved, Recommend: draftStuckRecommend}
+		})
+	},
+}
+
+var draftReleaseCmd = &cobra.Command{
+	Use:   "release <draft id>",
+	Short: "Take your own draft off hold: what it waited for has happened. It approves and sends nothing",
+	Args:  cobra.ExactArgs(1),
+	Run: func(cmd *cobra.Command, args []string) {
+		draftFor(func(o drafts.Origin) (string, string, any) {
+			return "POST", "/agent/drafts/" + args[0] + "/release", drafts.Request{Origin: o, Why: draftReleaseWhy}
+		})
+	},
+}
+
+var draftRecommendCmd = &cobra.Command{
+	Use:   "recommend <draft id>",
+	Short: "Say what you would do with a stuck draft; the owner reads it beside his choices",
+	Args:  cobra.ExactArgs(1),
+	Run: func(cmd *cobra.Command, args []string) {
+		draftFor(func(o drafts.Origin) (string, string, any) {
+			return "POST", "/agent/drafts/" + args[0] + "/recommend", drafts.Request{Origin: o, Text: draftRecommendText}
 		})
 	},
 }
@@ -1044,8 +1071,15 @@ func init() {
 	draftAddCmd.Flags().BoolVar(&draftCard, "card", false, "Send it as a card, which the bot can change for two weeks (a plain message: less than a day). A replacement stays a card")
 	draftAddCmd.MarkFlagRequired("to")
 	draftAddCmd.MarkFlagRequired("why")
-	draftHoldCmd.Flags().StringVar(&draftUntil, "until", "", "What must happen before it can go out, shown to the owner (required)")
-	draftHoldCmd.MarkFlagRequired("until")
+	draftHoldCmd.Flags().StringVar(&draftUntil, "until", "", "What must happen before it can go out, shown to the owner (required the first time)")
+	draftHoldCmd.Flags().StringVar(&draftCheck, "check", "", "When to look again, as 16:00 or 2026-01-31 16:00 (required)")
+	draftHoldCmd.MarkFlagRequired("check")
+	draftHoldCmd.Flags().StringVar(&draftMoved, "moved", "", "What moved since, when you give a new check time")
+	draftHoldCmd.Flags().StringVar(&draftStuckRecommend, "recommend", "", "What you would do if it stays stuck, shown to the owner")
+	draftReleaseCmd.Flags().StringVar(&draftReleaseWhy, "why", "", "What happened (required)")
+	draftReleaseCmd.MarkFlagRequired("why")
+	draftRecommendCmd.Flags().StringVar(&draftRecommendText, "text", "", "What you would do, and why (required)")
+	draftRecommendCmd.MarkFlagRequired("text")
 	draftListCmd.Flags().BoolVar(&draftAll, "all", false, "Everything on the page: every machine, waiting and settled, and vault requests")
 	draftListCmd.Flags().BoolVar(&draftMine, "mine", false, "Only this session's drafts, also decided ones")
 	draftListCmd.MarkFlagsMutuallyExclusive("all", "mine")
@@ -1054,5 +1088,5 @@ func init() {
 	draftServeCmd.MarkFlagRequired("config")
 	draftServeCmd.MarkFlagRequired("state")
 	draftReplyCmd.Flags().StringVar(&draftReplyText, "text", "", "the reply, or - to read it from standard input")
-	draftCmd.AddCommand(draftAskCmd, draftReviewCmd, draftAnswerCmd, draftAddCmd, draftReplaceCmd, draftWithdrawCmd, draftReplyCmd, draftResolveCmd, draftReopenCmd, draftHoldCmd, draftListCmd, draftShowCmd, draftFilesCmd, draftServeCmd, draftCourierCmd)
+	draftCmd.AddCommand(draftAskCmd, draftReviewCmd, draftAnswerCmd, draftAddCmd, draftReplaceCmd, draftWithdrawCmd, draftReplyCmd, draftResolveCmd, draftReopenCmd, draftHoldCmd, draftReleaseCmd, draftRecommendCmd, draftListCmd, draftShowCmd, draftFilesCmd, draftServeCmd, draftCourierCmd)
 }

@@ -33,6 +33,8 @@ type Config struct {
 	Clients    []Client `json:"clients"`
 	Wakes      *Wakes   `json:"wakes,omitempty"` // where outcomes go, instead of GET /agent/events
 	Move       *Address `json:"move,omitempty"`  // where the page is to move; see move.go
+	// Lead is the session that is also told when a decision is stuck; empty for none.
+	Lead string `json:"lead,omitempty"`
 	// VaultLinks are the only addresses a reported vault request may link to; any https one when empty.
 	VaultLinks []string `json:"vault_links,omitempty"`
 }

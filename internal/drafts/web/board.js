@@ -37,9 +37,9 @@ function fromDrafts(answer) {
   };
   return [
     ...answer.drafts.map((d) => d.scheduled ? item(d, "scheduled", "Approved, sends by itself", { due: d.send_at })
-      : d.changes ? item(d, "agent", "Writing a new version")
-      : d.held ? item(d, "others", "On hold" + (d.until ? " until " + d.until : ""), { channel: d.app })
-      : item(d, "you", d.vault ? "Vault approval" : d.question ? "Question for you" : "Message to approve", { due: d.due })),
+      : d.changes ? item(d, "agent", "Writing a new version" + (d.check_at ? ", check " + date(d.check_at) : ""))
+      : d.held ? item(d, "others", "On hold" + (d.until ? " until " + d.until : "") + (d.check_at ? ", check " + date(d.check_at) : ""), { channel: d.app })
+      : item(d, "you", d.vault ? "Vault approval" : d.stuck ? "Stuck: your choice" : d.question ? "Question for you" : "Message to approve", { due: d.due })),
     ...answer.decided.slice(0, 20).map((d) => item(d, "done", d.state === "sent" ? "Sent" : "Settled", { at: d.decided })),
   ];
 }

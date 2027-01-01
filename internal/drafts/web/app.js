@@ -1478,6 +1478,34 @@ function settled(d) {
   return make("div", { className: "settled" }, outcome(d) ? stamp(d) : make("span"), next);
 }
 
+// When somebody else has to act on it: who, and when it is looked at again.
+function checked(d) {
+  if (!d.check_at) return "";
+  return make("p", { className: "until" }, "Next check ", make("strong", { textContent: when(d.check_at) }), ", by ", threadLink(d.threads[0]), d.progress ? `. Moved since: ${d.progress}` : "");
+}
+// It stayed stuck, so he decides: send it as it is (the button below), drop it, or wait until a date.
+function stuck(d) {
+  if (!d.stuck || d.group !== "needs") return "";
+  const drop = action("Drop it", (b) => during(b, "Dropping…", () => decide(d, "/api/reject", { note: "Dropped: it stayed stuck." }, "Dropped.")));
+  return make("div", { className: "stuck", role: "group", ariaLabel: "Stuck: your choice" },
+    make("p", {}, make("strong", { textContent: "Stuck, so it is your choice. " }), "It was waiting for ", ...inline(d.stuck.was), `. Checks missed: ${d.missed || 0}, moved: ${d.moved || 0}.`, d.progress ? ` Last news: ${d.progress}` : ""),
+    make("p", {}, make("strong", { textContent: "Recommendation: " }), ...(d.recommend ? inline(d.recommend) : ["none yet, asked of "]), d.recommend ? "" : threadLink(d.threads[0])),
+    make("div", { className: "choices" }, drop, action("Wait until…", () => waitUntil(d))));
+}
+function waitUntil(d) {
+  const go = (at) => { box.close(); decide(d, "/api/wait", { until: new Date(at).toISOString() }, `Waiting until ${when(at)}.`).catch((error) => say(error.message)); };
+  const at = (days, hour) => midnight(days) + hour * 3600e3;
+  const rows = [["Tomorrow", at(1, 9)], ["In 3 days", at(3, 9)], ["In a week", at(7, 9)]].map(([label, t]) => { const b = make("button", { type: "button" }, label, make("time", { textContent: when(t) })); b.onclick = () => go(t); return b; });
+  const local = (t) => there(t).toISOString().slice(0, 16);
+  const own = make("input", { type: "datetime-local", value: local(at(1, 9)), min: local(Date.now()), max: local(Date.now() + 30 * DAY), ariaLabel: "Another date, Singapore time" });
+  const set = make("button", { type: "submit", className: "quiet", textContent: "Wait" }), close = make("button", { type: "button", className: "quiet", textContent: "Close" });
+  const form = make("form", {}, own, set);
+  form.onsubmit = (e) => { e.preventDefault(); if (own.value) go(own.value + "+08:00"); };
+  const box = make("dialog", { className: "later" }, make("h2", { textContent: "Wait until" }), ...rows, form,
+    make("p", { textContent: "Singapore time. Nothing is sent or dropped; the thread is told to act then." }), close);
+  dialog(box, close);
+}
+
 // What he can do about it: send the message, or say what is wrong with it. While
 // there is feedback, the message cannot be sent, so what he typed is never lost
 // and never sends anything.
@@ -1488,7 +1516,7 @@ function dock(d) {
     return make("div", { className: "dock" }, opener(d));
   }
   if (d.decided || d.state === "sending") return make("div", { className: "dock" }, settled(d), said(d) ? make("div", { className: "box" }, make("label", {}, "Never shared", make("em", { textContent: "This was settled before you shared what you wrote." })), pinned(d), typed.has(d.id) ? make("p", { className: "left", textContent: typed.get(d.id) }) : "", handed(files.get(d.id))) : "");
-  if (d.question && d.group === "needs") return make("div", { className: "dock" }, answering(d));
+  if (d.question && d.group === "needs") return make("div", { className: "dock" }, stuck(d), answering(d));
   if (d.group === "scheduled") {
     const node = scheduled(d);
     if (stay?.id === d.id) node.prepend(settled(d));
@@ -1511,7 +1539,7 @@ function dock(d) {
   } });
   if (d.group === "needs") { if (!d.outside) b.node.querySelector(".does").prepend(none || ownership(d)); if (more) go.after(more); }
   const why = d.group === "held" && make("p", { className: "until" }, d.until ? make("strong", { textContent: d.question ? "On hold until " : "Can’t be sent until " }) : "", ...inline(d.until ? d.until + "." : "You put this aside."));
-  return make("div", { className: "dock" }, why || "", d.group === "changing" ? settled(d) : "", settle(d), b.node);
+  return make("div", { className: "dock" }, why || "", d.group === "changing" ? settled(d) : "", d.group === "held" || d.group === "changing" ? checked(d) : "", stuck(d), settle(d), b.node);
 }
 // Feedback with its comments. What he wrote is kept until it has arrived.
 async function back(d) {
@@ -1709,10 +1737,11 @@ function step(by) {
   if (to && to.id !== chosen) { choose(to.id); render(true); arrive(by); $("side").querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" }); }
 }
 
+const checkAt = (d) => d.check_at ? `. Check ${when(d.check_at)}` : "";
 function row(d) {
   const asks = d.question && !d.question.link ? title(d.threads[0]) : d.why;
-  const line = d.vault ? d.vault.reason || (d.why ? "Asked by " + d.why : "Vault access") : { needs: () => d.stopped || (fresh(d) ? "New version. " : d.stale ? "Check again. " : "") + asks,
-    scheduled: () => `Sends ${when(d.send_at)}`, changing: () => (d.feedback.at(-1)?.taken || d.bot ? "Writing a new version" : "Waiting for the thread"), held: () => (d.until ? "On hold until " + d.until : "On hold"),
+  const line = d.vault ? d.vault.reason || (d.why ? "Asked by " + d.why : "Vault access") : { needs: () => d.stopped || (d.stuck ? "Stuck. " : fresh(d) ? "New version. " : d.stale ? "Check again. " : "") + asks,
+    scheduled: () => `Sends ${when(d.send_at)}`, changing: () => (d.feedback.at(-1)?.taken || d.bot ? "Writing a new version" : "Waiting for the thread") + checkAt(d), held: () => (d.until ? "On hold until " + d.until : "On hold") + checkAt(d),
     sent: () => d.why, closed: () => (d.answer?.label ? (d.question?.link ? "" : "Answered: ") + d.answer.label : ended[d.state] || d.state) }[d.group]();
   const due = d.group === "needs" && d.due;
   const node = make("button", { type: "button", className: `item ${d.group}${d.question ? " asks" : ""}` }, make("strong", { textContent: d.to.name }),

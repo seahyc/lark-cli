@@ -67,9 +67,9 @@ func TestBuildCommentElementsLimits(t *testing.T) {
 func TestIsLarkDocURL(t *testing.T) {
 	for u, want := range map[string]bool{
 		"https://example.sg.larksuite.com/docx/Abc": true,
-		"https://x.feishu.cn/wiki/Abc":             true,
-		"https://evil-larksuite.com/docx/Abc":      false,
-		"https://larksuite.com.evil.com/docx/Abc":  false,
+		"https://x.feishu.cn/wiki/Abc":              true,
+		"https://evil-larksuite.com/docx/Abc":       false,
+		"https://larksuite.com.evil.com/docx/Abc":   false,
 		"https://example.sg.larksuite.com/calendar": false,
 	} {
 		if got := isLarkDocURL(u); got != want {
