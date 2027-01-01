@@ -29,6 +29,9 @@ const (
 
 // Question is what the owner needs to decide without reading anything else.
 type Question struct {
+	// Action is exactly what happens on a yes, shown first. A new version keeps it
+	// unless it says another. Questions asked before it was required have none.
+	Action    string   `json:"action,omitempty"`
 	Context   string   `json:"context"`
 	Risks     string   `json:"risks"`   // and how they are handled
 	Effects   string   `json:"effects"` // second-order
@@ -83,6 +86,9 @@ type QuestionRequest struct {
 	Changed  string    `json:"changed,omitempty"`
 }
 
+// noAction is what a question without its action is told.
+const noAction = "Say exactly what happens on a yes (--action): what is changed, run, sent, bought or deleted, on which system, by whom and when, how it is undone, and what is not included."
+
 func (q *Question) check(title string) error {
 	if q.Link = strings.TrimSpace(q.Link); q.Link != "" {
 		return q.checkReview(title)
@@ -109,6 +115,12 @@ func (q *Question) check(title string) error {
 	q.About = strings.Join(strings.Fields(q.About), " ")
 	if utf8.RuneCountInString(q.About) > maxTitle || secret.MatchString(q.About) {
 		return problem(400, "Name what the answer is for in at most %d characters, without secrets.", maxTitle)
+	}
+	switch q.Action = strings.TrimSpace(q.Action); {
+	case utf8.RuneCountInString(q.Action) > maxPart:
+		return problem(400, "The action is longer than %d characters.", maxPart)
+	case secret.MatchString(q.Action):
+		return problem(400, "The action seems to contain a password, key or token.")
 	}
 	var missing []string
 	for _, p := range parts {
@@ -144,7 +156,7 @@ func (q *Question) checkReview(title string) error {
 	}
 	q.Context, q.Recommend = strings.TrimSpace(q.Context), 1
 	switch label := strings.TrimSpace(q.Choices[0].Label); {
-	case len(q.Choices) > 1 || q.Choices[0].Detail != "" || q.Risks+q.Effects+q.TradeOffs+q.Because != "":
+	case len(q.Choices) > 1 || q.Choices[0].Detail != "" || q.Action+q.Risks+q.Effects+q.TradeOffs+q.Because != "":
 		return problem(400, "Something to read has a link, the context and one button. To let the owner choose, ask a question.")
 	case label == "" || utf8.RuneCountInString(label) > maxDone:
 		return problem(400, "Say in at most %d characters what the owner is done with.", maxDone)
@@ -202,12 +214,20 @@ func (s *Store) Question(r QuestionRequest) (*Draft, error) {
 			if (d.Question.Link == "") != (q.Link == "") {
 				return problem(400, "A question and something to read do not replace each other. Withdraw it and add the other.")
 			}
+			if q.Link == "" && q.Action == "" {
+				if q.Action = d.Question.Action; q.Action == "" {
+					return problem(400, noAction)
+				}
+			}
 			if d.State == Changes || d.State == Waiting {
 				d.State, d.Expires = Waiting, s.now().Add(holdFor)
 			}
 			write(d)
 			return nil
 		})
+	}
+	if q.Link == "" && q.Action == "" {
+		return nil, problem(400, noAction)
 	}
 	d := &Draft{ID: newID(), Rev: 1, State: Waiting, Origins: []Origin{r.Origin}, Created: s.now(), Expires: s.now().Add(holdFor)}
 	write(d)

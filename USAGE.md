@@ -807,7 +807,9 @@ lark draft reply d-xxx <comment id> --text "Moved it to Thursday: Friday is a ho
 A question for the owner goes on the same page. He picks a choice, writes his own answer, or asks for more:
 
 ```bash
-./lark draft ask --title "Rotate the reporting key tonight?" --context "…" --risks "…" --effects "…" --trade-offs "…" \
+./lark draft ask --title "Rotate the reporting key tonight?" \
+  --action "I rotate the reporting key on the billing host at 22:00 tonight; undo: switch back within an hour; other keys untouched." \
+  --context "…" --risks "…" --effects "…" --trade-offs "…" \
   --choice "Tonight: 22:00, about ten minutes" --choice "Monday: 10:00, with the team" --recommend 1 --because "…"
 ./lark draft ask --replaces d-xxx --changed "Costs added" …   # a new version
 ./lark draft answer d-xxx --choice 1 --quote "yes, do it tonight"   # he answered in the conversation instead

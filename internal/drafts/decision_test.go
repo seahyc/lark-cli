@@ -10,6 +10,7 @@ import (
 func (w *world) question() *Draft {
 	w.t.Helper()
 	d, err := w.store.Question(QuestionRequest{Origin: w.session, Title: "Rotate the key tonight?", Question: Question{
+		Action:  "Rotate the key on the reporting host.",
 		Context: "It was in a log.", Risks: "Both keys work for an hour.", Effects: "One late report.", TradeOffs: "Quiet or staffed.",
 		Choices: []Choice{{"Tonight", "at 22:00"}, {"Monday", ""}}, Recommend: 1, Because: "It is exposed."}})
 	if err != nil {
@@ -381,3 +382,30 @@ func TestSomethingToRead(t *testing.T) {
 }
 
 func (d *Draft) withLink(link string) Question { q := *d.Question; q.Link = link; return q }
+
+func TestAQuestionSaysWhatAYesDoes(t *testing.T) {
+	w := newWorld(t)
+	d := w.question()
+	ask := func(q Question, replaces string) (*Draft, error) {
+		return w.store.Question(QuestionRequest{Origin: w.session, Title: "Rotate the key tonight?", Question: q, Replaces: replaces})
+	}
+	q := *d.Question
+	q.Action = " "
+	if _, err := ask(q, ""); err == nil || !strings.Contains(err.Error(), "--action") {
+		t.Fatalf("a question without its action: %v", err)
+	}
+	kept, err := ask(q, d.ID)
+	if err != nil || kept.Question.Action != "Rotate the key on the reporting host." {
+		t.Fatalf("a new version lost the action: %v %v", kept, err)
+	}
+	q.Action = "Rotate both keys."
+	if next, err := ask(q, d.ID); err != nil || next.Question.Action != "Rotate both keys." {
+		t.Fatalf("a new action: %v %v", next, err)
+	}
+	// One asked before the action was required cannot be replaced without it.
+	w.store.data.Drafts[d.ID].Question.Action = ""
+	q.Action = ""
+	if _, err := ask(q, d.ID); err == nil {
+		t.Fatal("a new version of an old question needs the action")
+	}
+}
