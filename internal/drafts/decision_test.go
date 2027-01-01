@@ -177,6 +177,15 @@ func TestTheDoorRecordsOnlyForItsOwnMachine(t *testing.T) {
 	if c := try("mac", "t3:one"); c != 403 {
 		t.Fatal(c)
 	}
+	for i := range w.store.cfg.Clients {
+		w.store.cfg.Clients[i].NoAnswers = true
+	}
+	if c := try("mac", "t3-mac:x"); c != 403 {
+		t.Fatal("a credential that may not answer did", c)
+	}
+	for i := range w.store.cfg.Clients {
+		w.store.cfg.Clients[i].NoAnswers = false
+	}
 	if c := try("mac", "t3-mac:x"); c != 200 {
 		t.Fatal(c)
 	}

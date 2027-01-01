@@ -155,13 +155,7 @@ func (p *Page) routeMove(mux *http.ServeMux) {
 		}
 		m.challenge = make([]byte, 32)
 		rand.Read(m.challenge)
-		answer(w, map[string]any{"options": map[string]any{
-			"challenge": b64.EncodeToString(m.challenge), "rp": map[string]string{"id": to.RPID, "name": "Desk"},
-			"user":                   map[string]string{"id": b64.EncodeToString([]byte("owner")), "name": p.cfg.OwnerName, "displayName": p.cfg.OwnerName},
-			"pubKeyCredParams":       []map[string]any{{"type": "public-key", "alg": -7}},
-			"authenticatorSelection": map[string]string{"residentKey": "preferred", "userVerification": "required"},
-			"attestation":            "none", "timeout": ticketLife.Milliseconds(),
-		}}, nil)
+		answer(w, map[string]any{"options": creation(to.RPID, p.cfg.OwnerName, m.challenge)}, nil)
 	})
 	mux.HandleFunc("POST /api/enrol/finish", func(w http.ResponseWriter, r *http.Request) {
 		var q struct {
@@ -245,6 +239,17 @@ func (s *Store) moveTo(m Moved, session string) error {
 		return problem(500, "The move could not be recorded. The page stays here.")
 	}
 	return s.keepSession(session)
+}
+
+// creation is what the browser is asked to make a passkey with.
+func creation(rpid, ownerName string, challenge []byte) map[string]any {
+	return map[string]any{
+		"challenge": b64.EncodeToString(challenge), "rp": map[string]string{"id": rpid, "name": "Desk"},
+		"user":                   map[string]string{"id": b64.EncodeToString([]byte("owner")), "name": ownerName, "displayName": ownerName},
+		"pubKeyCredParams":       []map[string]any{{"type": "public-key", "alg": -7}},
+		"authenticatorSelection": map[string]string{"residentKey": "preferred", "userVerification": "required"},
+		"attestation":            "none", "timeout": ticketLife.Milliseconds(),
+	}
 }
 
 // created is what the browser returns from navigator.credentials.create.

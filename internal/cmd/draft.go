@@ -428,6 +428,39 @@ var draftServeCmd = &cobra.Command{
 	},
 }
 
+var draftEnrolOrigin, draftEnrolName, draftEnrolListen string
+
+var draftEnrolCmd = &cobra.Command{
+	Use:   "enrol",
+	Short: "Make the first passkey of an approval page at a new address",
+	Long: `Run on the machine that will serve the page, in the service's place. It prints a one-time link; the owner
+opens it and adds a passkey. The public half is printed as JSON, for "keys" in the settings, and the command ends.`,
+	Args: cobra.NoArgs,
+	Run: func(cmd *cobra.Command, args []string) {
+		made := make(chan drafts.Key, 1)
+		at := drafts.Address{Origin: draftEnrolOrigin, RPID: strings.TrimPrefix(draftEnrolOrigin, "https://")}
+		page, link, err := drafts.Enrol(at, draftEnrolName, time.Hour, func(k drafts.Key) { made <- k })
+		if err != nil {
+			output.Fatal("CONFIG_ERROR", err)
+		}
+		server := &http.Server{Addr: draftEnrolListen, Handler: page, ReadHeaderTimeout: 5 * time.Second}
+		failed := make(chan error, 1)
+		go func() { failed <- server.ListenAndServe() }()
+		fmt.Fprintf(os.Stderr, "Open within an hour: %s\n", link)
+		select {
+		case k := <-made:
+			ctx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+			defer stop()
+			server.Shutdown(ctx)
+			json.NewEncoder(os.Stdout).Encode(k)
+		case err := <-failed:
+			output.Fatal("DRAFT_ERROR", err)
+		case <-time.After(time.Hour):
+			output.Fatalf("DRAFT_ERROR", "nobody added a passkey")
+		}
+	},
+}
+
 // larkMessenger is the bot's side of Lark for the draft service.
 type larkMessenger struct{ client *api.Client }
 
@@ -1087,6 +1120,10 @@ func init() {
 	draftServeCmd.Flags().StringVar(&draftServeState, "state", "", "File that keeps the drafts (required)")
 	draftServeCmd.MarkFlagRequired("config")
 	draftServeCmd.MarkFlagRequired("state")
+	draftEnrolCmd.Flags().StringVar(&draftEnrolOrigin, "origin", "", "The page's https origin (required)")
+	draftEnrolCmd.Flags().StringVar(&draftEnrolName, "name", "Owner", "The owner's name, shown with the passkey")
+	draftEnrolCmd.Flags().StringVar(&draftEnrolListen, "listen", "127.0.0.1:8741", "Where to serve it")
+	draftEnrolCmd.MarkFlagRequired("origin")
 	draftReplyCmd.Flags().StringVar(&draftReplyText, "text", "", "the reply, or - to read it from standard input")
-	draftCmd.AddCommand(draftAskCmd, draftReviewCmd, draftAnswerCmd, draftAddCmd, draftReplaceCmd, draftWithdrawCmd, draftReplyCmd, draftResolveCmd, draftReopenCmd, draftHoldCmd, draftReleaseCmd, draftRecommendCmd, draftListCmd, draftShowCmd, draftFilesCmd, draftServeCmd, draftCourierCmd)
+	draftCmd.AddCommand(draftAskCmd, draftReviewCmd, draftAnswerCmd, draftAddCmd, draftReplaceCmd, draftWithdrawCmd, draftReplyCmd, draftResolveCmd, draftReopenCmd, draftHoldCmd, draftReleaseCmd, draftRecommendCmd, draftListCmd, draftShowCmd, draftFilesCmd, draftServeCmd, draftEnrolCmd, draftCourierCmd)
 }
