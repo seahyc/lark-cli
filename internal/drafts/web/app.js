@@ -1494,7 +1494,7 @@ function vault(d) {
   if (v.requested_at) node.append(make("p", { textContent: `Asked ${clock(new Date(v.requested_at * 1000).toISOString())}${v.requester ? " by " + v.requester : ""}, ${v.machine}.` }));
   const thread = d.threads?.[0];
   if (thread?.title || thread?.url) node.append(make("p", {}, "Thread: ", threadLink(thread)));
-  if (!v.link) node.append(make("p", { className: "soft", textContent: "Its public address has closed. The thread that asked must send a new link." }));
+  if (!v.link && !v.id.startsWith("unlock-")) node.append(make("p", { className: "soft", textContent: "Its public address has closed. The thread that asked must send a new link." })); // an unlock is approved in the Bitwarden app
   return node;
 }
 
