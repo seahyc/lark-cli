@@ -15,6 +15,7 @@ import (
 // performs no network access.
 type fakeDirectory struct {
 	self        *api.UserInfo
+	threads     map[string][]ownThread // by chat and sender
 	selfErr     error
 	search      map[string][]api.SearchUserResult
 	searchErr   error
@@ -54,6 +55,9 @@ func (f *fakeDirectory) P2PCounterpart(id string) (string, string) {
 	return c[0], c[1]
 }
 func (f *fakeDirectory) AppID() string { return f.appID }
+func (f *fakeDirectory) OwnThreads(chatID, sender string, _ bool) []ownThread {
+	return f.threads[chatID+" "+sender]
+}
 
 func newFakeDirectory() *fakeDirectory {
 	return &fakeDirectory{

@@ -159,6 +159,7 @@ type sendMessagePlan struct {
 	Attachments []sendAttachment  `json:"attachments,omitempty"`
 	ParentID    string            `json:"parent_id,omitempty"`
 	RootID      string            `json:"root_id,omitempty"`
+	AlsoToGroup bool              `json:"also_to_group,omitempty"` // the reply is then forwarded to its group
 }
 
 // sendDryRun is the JSON report printed by `lark msg send --dry-run`.
@@ -190,6 +191,7 @@ type sendDryRunInput struct {
 	FileCount     int
 	ParentID      string
 	RootID        string
+	AlsoToGroup   bool
 }
 
 // buildSendDryRun resolves identity and destination details through read-only
@@ -252,9 +254,20 @@ func buildSendDryRun(dir recipientDirectory, in sendDryRunInput) *sendDryRun {
 	if in.MentionErr != nil {
 		r.Problems = append(r.Problems, in.MentionErr.Error())
 	}
-	r.Message.ParentID, r.Message.RootID = in.ParentID, in.RootID
+	r.Message.ParentID, r.Message.RootID, r.Message.AlsoToGroup = in.ParentID, in.RootID, in.AlsoToGroup
 	if in.ParentID != "" {
 		r.Warnings = append(r.Warnings, "--parent-id is set: the message is delivered as a reply in the parent message's chat, not to --to")
+	} else if r.Chat.ChatID != "" && r.Chat.ChatMode != "p2p" {
+		sender := r.Identity.AppID
+		if in.AsUser {
+			sender = r.Identity.OpenID
+		}
+		if hint := threadHint(dir.OwnThreads(r.Chat.ChatID, sender, in.AsUser)); hint != "" {
+			r.Warnings = append(r.Warnings, hint)
+		}
+	}
+	if in.AlsoToGroup {
+		r.Warnings = append(r.Warnings, "--also-to-group is set: after the thread reply, a forwarded copy goes to the whole group")
 	}
 	for _, a := range in.Attachments {
 		if a.Problem != "" {

@@ -272,7 +272,7 @@ Examples:
 		}
 
 		client := api.NewClient()
-		resp, err := client.ForwardMessage(msgForwardMessageID, receiveIDType, msgForwardTo, asUser)
+		resp, err := client.ForwardMessage(msgForwardMessageID, receiveIDType, msgForwardTo, "", asUser)
 		if err != nil {
 			output.Fatal("API_ERROR", err)
 		}

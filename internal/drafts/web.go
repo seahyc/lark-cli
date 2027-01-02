@@ -524,6 +524,8 @@ func (p *Page) finishApproval(q signed) (any, error) {
 	switch d.State {
 	case Waiting: // the bot's request was not given, or Lark refused the answer
 		warning = d.Stopped
+	case Sent: // the copy to the whole group may have failed
+		warning = d.Note
 	case Failed:
 		warning = "Lark refused the message, so it was not sent. The thread knows. Lark said: " + d.Note
 	case Unsure:
@@ -664,6 +666,8 @@ type view struct {
 	Offline   string        `json:"offline,omitempty"` // the machine it waits for
 	Bot       bool          `json:"bot,omitempty"`     // the bot's own proposal
 	Check     *recipient    `json:"recipient,omitempty"`
+
+	Also bool `json:"also_to_group,omitempty"` // a copy of the reply goes to the whole group
 }
 
 func (d *Draft) kind() string {
@@ -717,7 +721,7 @@ func (p *Page) view(d *Draft, around *talk) view {
 		Changes: d.State == Changes, Held: d.State == Held, Feedback: d.Feedback, Before: d.Before, Changed: d.Changed, Versions: d.Versions, Comments: p.store.Comments(d),
 		Due: d.Due, Updated: d.Updated, Decided: d.Decided, Note: d.Note, App: d.app(), Outside: d.Payload.Outside, Offline: p.store.offline(d), Kind: d.kind(), Until: d.Until,
 		CheckAt: d.Check, Stuck: d.Stuck, Missed: d.Missed, Moved: d.Moved, Progress: d.Progress, Recommend: d.Recommend,
-		SendAt: d.SendAt, Stopped: d.Stopped, Later: d.State == Scheduled, Bot: d.Bot, Check: p.store.recipient(d)}
+		SendAt: d.SendAt, Stopped: d.Stopped, Later: d.State == Scheduled, Also: d.Payload.AlsoToGroup, Bot: d.Bot, Check: p.store.recipient(d)}
 	if d.Payload.Outside != nil {
 		v.Sender = "You"
 		if v.Lines = lines(d.Payload, nil); len(d.Images) > 0 {

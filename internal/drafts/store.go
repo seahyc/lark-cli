@@ -96,6 +96,8 @@ type Payload struct {
 	Group    *Group   `json:"new_group,omitempty"` // to make first, when ChatID is empty
 	Members  []string `json:"members,omitempty"`   // open_ids of everybody in the private group, when it exists already
 	Outside  *Outside `json:"outside,omitempty"`   // another app; then MsgType is text
+
+	AlsoToGroup bool `json:"also_to_group,omitempty"` // forward the thread reply to ChatID as well
 }
 
 func (p Payload) Hash() string {
@@ -273,6 +275,8 @@ type Messenger interface {
 	Build(text string, images []string) (msgType, content string, err error)
 	// Send posts the payload. The key makes a repeat within the hour harmless.
 	Send(p Payload, key string) (SentMessage, error)
+	// Forward posts a copy of a message to a chat. A repeat within the hour is harmless.
+	Forward(messageID, chatID string) error
 	Recall(messageID string) error
 	// Change replaces the content of a card the bot posted.
 	Change(messageID, content string) error
@@ -322,6 +326,8 @@ func Open(path string, cfg *Config, lark Messenger) (*Store, error) {
 			if err := s.unclaim(d, "The service restarted."); err != nil {
 				return nil, err
 			}
+		} else if d.State == Sending && d.Payload.AlsoToGroup && d.MessageID != "" {
+			s.finish(d, Sent, "It is in the thread. The service stopped while copying it to the whole group, so check the group. "+d.copyAgain())
 		} else if d.State == Sending && d.Payload.Outside == nil {
 			s.finish(d, Unsure, "The service stopped while sending it.")
 		}
@@ -389,6 +395,8 @@ type Request struct {
 	Linked    []Said     `json:"linked,omitempty"`  // what the Lark links in Text and Why point to
 	Ref       string     `json:"ref,omitempty"`     // of the bot's own proposal; see claims.go
 	bot       bool
+
+	AlsoToGroup bool `json:"also_to_group,omitempty"`
 }
 
 // What looks like a credential is refused: a draft is stored and shown.
@@ -448,6 +456,9 @@ func (s *Store) Add(r Request) (*Draft, error) {
 	} else if !chatID.MatchString(r.To) {
 		return nil, problem(400, "Give a chat id (oc_…), a person's open id (ou_…) for the private group with them, or several open ids separated by commas for a group with them.")
 	}
+	if r.AlsoToGroup && (r.ParentID == "" || r.Outside != nil) {
+		return nil, problem(400, "Only a reply in a Lark thread can also go to the group. Name the message it answers.")
+	}
 	if err := s.checkAt(r.SendAt); err != nil {
 		return nil, err
 	}
@@ -459,7 +470,7 @@ func (s *Store) Add(r Request) (*Draft, error) {
 	if d.Bot {
 		d.Ref, d.SendAt = shorten(r.Ref, 64), time.Time{}
 	}
-	d.Payload = Payload{AppID: s.lark.AppID(), ChatID: r.To, ParentID: r.ParentID}
+	d.Payload = Payload{AppID: s.lark.AppID(), ChatID: r.To, ParentID: r.ParentID, AlsoToGroup: r.AlsoToGroup}
 	var err2 error
 	if r.Outside != nil {
 		err2 = s.composeOutside(d, r.Text, r.Outside)
@@ -501,6 +512,9 @@ func (s *Store) compose(d *Draft, text string) error {
 	if place.Direct {
 		if place.ID != s.cfg.OwnerChat {
 			return problem(400, "The bot does not write to people one to one. Use the private group of three with them.")
+		}
+		if d.Payload.AlsoToGroup {
+			return problem(400, "That chat is not a group, so there is no group to copy the reply to.")
 		}
 	}
 	place.Avatar = s.avatar(d, place, names)
@@ -858,6 +872,7 @@ func (s *Store) Merge(picks []Pick) (*Draft, error) {
 	m := &Draft{ID: newID(), Rev: 1, State: Waiting, Payload: from[0].Payload, Person: from[0].Person, People: slices.Clone(from[0].People), Created: s.now(), Updated: s.now(), Expires: from[0].Expires}
 	var texts, whys []string
 	for _, d := range from {
+		m.Payload.AlsoToGroup = m.Payload.AlsoToGroup || d.Payload.AlsoToGroup
 		if d.Payload.ParentID != m.Payload.ParentID {
 			m.Payload.ParentID = "" // different threads: a message of its own
 		}
@@ -876,6 +891,7 @@ func (s *Store) Merge(picks []Pick) (*Draft, error) {
 			}
 		}
 	}
+	m.Payload.AlsoToGroup = m.Payload.AlsoToGroup && m.Payload.ParentID != ""
 	m.Why = strings.Join(whys, " ")
 	if !slices.ContainsFunc(from, func(d *Draft) bool { return d.replier() != "" }) {
 		m.Replies = new(string) // he had said no for each of them
@@ -1166,7 +1182,7 @@ func (s *Store) post(d, approved *Draft, later bool) (*Draft, error) {
 	switch {
 	case err == nil:
 		d.MessageID, d.RootID = sent.MessageID, sent.RootID
-		s.finish(d, Sent, "")
+		s.finish(d, Sent, s.copyToGroup(d))
 	case errors.Is(err, ErrUnsure):
 		s.finish(d, Unsure, "Lark gave no clear answer.")
 	case d.Bot: // its request is open again as well
@@ -1178,6 +1194,30 @@ func (s *Store) post(d, approved *Draft, later bool) (*Draft, error) {
 		s.finish(d, Failed, shorten(err.Error(), 300))
 	}
 	return clone(d), s.save()
+}
+
+// copyToGroup forwards a thread reply that was approved for the whole group too, and
+// says what went wrong. The reply is saved as sent first, so that a stop in between
+// never sends it again. It is called, and returns, with the lock held.
+func (s *Store) copyToGroup(d *Draft) string {
+	if !d.Payload.AlsoToGroup {
+		return ""
+	}
+	err := s.save()
+	if err == nil {
+		message, chat := d.MessageID, d.Payload.ChatID
+		s.mu.Unlock()
+		err = s.lark.Forward(message, chat)
+		s.mu.Lock()
+	}
+	if err == nil {
+		return ""
+	}
+	return "It is in the thread, but the copy to the whole group failed: " + shorten(err.Error(), 200) + ". Check the group. " + d.copyAgain()
+}
+
+func (d *Draft) copyAgain() string {
+	return fmt.Sprintf("Do not send the reply again. If the copy is missing: lark msg forward --message-id %s --to %s --as bot", d.MessageID, d.Payload.ChatID)
 }
 
 // finish decides a draft and tells every session that wrote part of it.

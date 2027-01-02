@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/yjwong/lark-cli/internal/api"
 )
@@ -29,6 +30,8 @@ type recipientDirectory interface {
 	Chat(chatID string, asUser bool) (*api.ChatDetail, error)
 	P2PCounterpart(chatID string) (openID, name string)
 	AppID() string
+	// OwnThreads are threads sender recently started in a chat; none when that cannot be read.
+	OwnThreads(chatID, sender string, asUser bool) []ownThread
 }
 
 // maxNameSearchResults caps how many search hits a name lookup considers.
@@ -355,3 +358,7 @@ func (d *apiRecipientDirectory) P2PCounterpart(chatID string) (string, string) {
 }
 
 func (d *apiRecipientDirectory) AppID() string { return d.appID }
+
+func (d *apiRecipientDirectory) OwnThreads(chatID, sender string, asUser bool) []ownThread {
+	return ownThreadsWithin(8*time.Second, d.client, chatID, sender, asUser)
+}

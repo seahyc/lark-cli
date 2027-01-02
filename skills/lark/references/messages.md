@@ -37,6 +37,7 @@ lark msg send --to oc_12345 --file ./demo.mp4 --cover ./poster.jpg
 ```bash
 lark draft add --to oc_12345 --why "One or two sentences for the owner: why this, why now." --text "..."
 lark draft add --to oc_12345 --parent-id om_abcdef --why "..." --text - < reply.md   # reply in the thread
+lark draft add --to oc_12345 --parent-id om_abcdef --also-to-group --why "..." --text "..."   # the thread, and a forwarded copy to the whole group
 lark draft add --to ou_abc --image a.png --image b.png --why "..." --text "...{{image}}..."   # private group with one person
 lark draft add --to ou_aaa,ou_bbb,ou_ccc --why "..." --text "@{ou_aaa} @{ou_bbb} @{ou_ccc} hello"   # private group with several people
 lark draft list                                               # every draft that waits, from any session on this machine; --mine: this session's
@@ -230,6 +231,7 @@ Flags:
 - `--msg-type`: `text` (default) or `post` — auto-upgraded to `post` when `--text` contains `**`/`@{` mentions or `--image` is used
 - `--as`: `bot` or `user` (default)
 - `--parent-id`: Parent message ID for threaded reply
+- `--also-to-group`: With `--parent-id`: also forward the thread reply to its group, the nearest thing to Lark's "Also send to group" (the copy looks like a forwarded message). If only the copy fails, `group_copy_error` has the command to run and the exit code is 1: never send the reply again
 - `--root-id`: Root message ID for thread replies
 
 ### Code blocks / rich markdown (interactive card)
@@ -879,4 +881,5 @@ Additional requirements:
 - Messages are sorted by creation time ascending by default in `msg history`
 - Time filters don't apply to thread container type
 - Replies with `--parent-id` always create a thread
+- An update on something already posted belongs in its thread. `msg send --dry-run` and `draft add` to a group without `--parent-id` warn with up to 3 threads the same sender started there in the last 7 days
 - Forwarded/merged messages carry original sender attribution visually, but are sent by the forwarder
