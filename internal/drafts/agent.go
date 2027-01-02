@@ -384,6 +384,8 @@ type Brief struct {
 	Claiming  bool       `json:"claiming,omitempty"`
 	Tags      []string   `json:"tags,omitempty"`      // who it mentions
 	Unsettled []string   `json:"unsettled,omitempty"` // names that tag nobody: it cannot be sent until they are settled
+
+	AlsoToGroup bool `json:"also_to_group,omitempty"`
 }
 
 // Waits says that the draft is not decided and sent yet. A merged one waits as
@@ -418,7 +420,7 @@ func (s *Store) brief(d *Draft, err error) (any, error) {
 	s.mu.Unlock()
 	return &Brief{Comments: comments, Tags: tags, Unsettled: unsettled, Question: d.Question, Answer: d.Answer, Feedback: feedback, ID: d.ID, State: d.State, Origin: d.Origins[0].ID, Title: d.Origins[0].Title, To: d.To, Reply: d.Reply, Why: d.Why,
 		Text: d.Readable(), Images: d.Images, Files: d.files(), Warnings: d.Warnings, Note: d.Note, Until: d.Until, Check: d.Check, Stuck: d.Stuck, SendAt: d.SendAt, Stopped: d.Stopped, MessageID: d.MessageID, Expires: d.Expires,
-		Outside: d.Payload.Outside, ReplyTo: d.Payload.ParentID, Rev: d.Rev, Ref: d.Ref, Claiming: d.Claiming, Page: s.here().Origin + "/#" + d.ID}, nil
+		Outside: d.Payload.Outside, ReplyTo: d.Payload.ParentID, AlsoToGroup: d.Payload.AlsoToGroup, Rev: d.Rev, Ref: d.Ref, Claiming: d.Claiming, Page: s.here().Origin + "/#" + d.ID}, nil
 }
 
 func (s *Store) client(r *http.Request) (Client, bool) {

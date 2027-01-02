@@ -605,6 +605,9 @@ Files over Lark's IM limit (30 MiB per file, 10 MiB per image) fail with
 # Reply inside an existing thread
 ./lark msg send --to oc_xxxx --root-id om_root --parent-id om_parent --text "Follow-up"
 
+# Reply in thread, and forward that reply to the whole group
+./lark msg send --to oc_xxxx --parent-id om_xxxx --also-to-group --text "Done: it is live"
+
 # Send a file (PDF, DOCX, XLSX, PPTX, MP4, etc.)
 ./lark msg send --to oc_xxxx --file ./report.pdf
 ./lark msg send --to oc_xxxx --file ./deck.pptx
@@ -632,6 +635,7 @@ Flags:
 - `--file`: File path to send (repeatable; each file sent as a separate message). Supported: pdf, doc/docx, xls/xlsx, ppt/pptx, mp4, opus, and other file types. **Cannot be combined with `--text` or `--image`.** Max file size: 30MB.
 - `--msg-type`: Message type: `post` (default) or `text`
 - `--parent-id`: Parent message ID to reply in thread (optional)
+- `--also-to-group`: With `--parent-id`: after the thread reply, forward it to the same group so everyone sees it. The output gains `forwarded_message_id`. If only the copy fails, the output has `group_copy_error` with the command to run, and the exit code is 1; do not send the reply again
 - `--root-id`: Root message ID for thread replies (optional)
 
 Output:
@@ -787,6 +791,7 @@ Output:
 ```bash
 ./lark draft add --to oc_xxx --why "They asked when the job moves." --text "It moves on **Thursday**."
 ./lark draft add --to oc_xxx --parent-id om_xxx --why "Answers their question." --text - < reply.md
+./lark draft add --to oc_xxx --parent-id om_xxx --also-to-group --why "The recap everyone waits for." --text "It is live."   # the thread, and a forwarded copy to the whole group
 ./lark draft add --to ou_xxx --image page.png --why "Shows the error." --text "They see this:\n{{image}}\nOK to fix it?"
 ./lark draft add --to ou_aaa,ou_bbb,ou_ccc --why "One note for the group." --text "@{ou_aaa} @{ou_bbb} @{ou_ccc} hello"   # private group with several people
 ./lark draft add --to oc_xxx --image demo.mp4 --why "…" --text "…"   # an MP4 video, up to 30 MB

@@ -357,6 +357,7 @@ function outcome(d) {
   const say = (mark, text, kind) => ({ mark, text, kind });
   if (d.vault) return null; // listed only while it waits
   if (d.group === "scheduled" && stay?.id === d.id) return say("✓", `Approved. Goes out ${when(d.send_at).replace(/^(?=\d)/, "at ")}`, "good");
+  if (d.group === "sent" && d.also_to_group && d.note) return say("!", "Sent in the thread. Check the group copy", "bad");
   if (d.group === "sent") return say("✓", `Sent ${clock(d.decided)}`, "good");
   if (d.group === "changing" && d.bot) return say("↻", `Feedback sent, ${d.sender} is rewriting it`, "work");
   if (d.group === "changing") return say("↻", "Feedback sent, being reworked", "work");
@@ -1053,6 +1054,7 @@ function landing(d) {
   const words = (m) => { const all = [...(m.text || "a picture").replace(/\s+/g, " ").trim()]; return `“${all.slice(0, 52).join("")}${all.length > 52 ? "…" : ""}”`; };
   const opens = (m) => (m.link ? make("a", { href: m.link, target: "_blank", rel: "noreferrer", title: `Open it in ${d.app}` }, words(m), outside()) : words(m));
   if (d.lost) out.push(make("p", { className: "lands wait", textContent: `Lark can’t confirm this chat just now. Its name and people are from ${clock(d.known)}.` }));
+  if (d.also_to_group) out.push(line(make("strong", { textContent: "In the thread AND to the whole group" }), ": the reply goes in the thread, then a copy is forwarded to everyone in the group."));
   if (!d.parent && !d.reply) return out; // a new post: there is nothing it answers
   const root = d.said?.find((m) => m.began), shown = d.said?.find((m) => m.id === d.parent), answered = shown || d.reply;
   if (shown) return [...out, line("Reply to ", make("strong", { textContent: shown.from }), " in ", root && root.id !== d.parent ? `${root.from}’s thread` : "a thread")];
@@ -1531,7 +1533,7 @@ function message(d) {
     note(wished(d) ? ["You wrote: “", ...inline(wished(d)), "”"] : "You sent files.", "why");
     about.append(handed(sentWith(last)));
     if (!last?.taken) note(d.bot ? `${d.sender} is picking up your feedback.` : `Your feedback has not reached the thread yet. ${d.threads[0].machine} may be asleep or offline.`, "wait");
-  } else if (d.group === "closed" && d.note) note([d.state === "rejected" ? "Your reason: " : "", ...inline(d.note)], "why");
+  } else if ((d.group === "closed" || d.also_to_group) && d.note) note([d.state === "rejected" ? "Your reason: " : "", ...inline(d.note)], "why");
   if (about.childNodes.length) node.append(about);
   if (change && compare) node.append(change.sides());
 

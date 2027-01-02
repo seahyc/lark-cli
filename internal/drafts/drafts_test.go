@@ -32,22 +32,25 @@ const (
 
 // fakeLark records what was sent and answers as Lark would.
 type fakeLark struct {
-	sent       []Payload
-	keys       []string
-	recalled   []string
-	fail       error
-	uploaded   []string
-	changed    []string
-	frozen     error
-	videos     []string
-	upload     error
-	groups     map[string][]string // chat id to its people
-	groupNames map[string]string   // chat id to its name; empty means "Bo Tan & Owner"
-	made       []Group
-	talk       []Said
-	deaf       error
-	blind      bool
-	slow       chan struct{} // describing a chat waits for it
+	sent        []Payload
+	keys        []string
+	recalled    []string
+	forwarded   []string
+	unforwarded error
+	onForward   func()
+	fail        error
+	uploaded    []string
+	changed     []string
+	frozen      error
+	videos      []string
+	upload      error
+	groups      map[string][]string // chat id to its people
+	groupNames  map[string]string   // chat id to its name; empty means "Bo Tan & Owner"
+	made        []Group
+	talk        []Said
+	deaf        error
+	blind       bool
+	slow        chan struct{} // describing a chat waits for it
 }
 
 func (*fakeLark) AppID() string { return "cli_bot" }
@@ -172,6 +175,14 @@ func (*fakeLark) Build(text string, images []string) (string, string, error) {
 func (f *fakeLark) Send(p Payload, key string) (SentMessage, error) {
 	f.sent, f.keys = append(f.sent, p), append(f.keys, key)
 	return SentMessage{MessageID: fmt.Sprintf("om_sent%d", len(f.sent)), RootID: "om_root"}, f.fail
+}
+
+func (f *fakeLark) Forward(id, chat string) error {
+	f.forwarded = append(f.forwarded, id+" "+chat)
+	if f.onForward != nil {
+		f.onForward()
+	}
+	return f.unforwarded
 }
 
 func (f *fakeLark) Change(id, content string) error {

@@ -404,6 +404,7 @@ var (
 	msgSendCover    string
 	msgSendRootID   string
 	msgSendParentID string
+	msgSendAlso     bool
 	msgSendMsgType  string
 	msgSendAs       string
 	msgSendDryRun   bool
@@ -489,7 +490,10 @@ Examples:
 	lark msg send --to oc_xxx --parent-id om_xxx --text "Replying here"
 
 	# Reply inside an existing thread
-	lark msg send --to oc_xxx --root-id om_root --parent-id om_parent --text "Follow-up"`,
+	lark msg send --to oc_xxx --root-id om_root --parent-id om_parent --text "Follow-up"
+
+	# Reply in thread, and forward that reply to the whole group
+	lark msg send --to oc_xxx --parent-id om_xxx --also-to-group --text "Done: it is live"`,
 	Run: func(cmd *cobra.Command, args []string) {
 		if msgSendTo == "" {
 			output.Fatalf("VALIDATION_ERROR", "--to is required")
@@ -509,6 +513,9 @@ Examples:
 		}
 		if msgSendRootID != "" && msgSendParentID == "" {
 			output.Fatalf("VALIDATION_ERROR", "--parent-id is required when --root-id is set")
+		}
+		if msgSendAlso && msgSendParentID == "" {
+			output.Fatalf("VALIDATION_ERROR", "--also-to-group needs --parent-id: it forwards the thread reply to the whole group")
 		}
 		if msgSendAs != "" && msgSendAs != "bot" && msgSendAs != "user" {
 			output.Fatalf("VALIDATION_ERROR", "--as must be 'bot' or 'user'")
@@ -572,6 +579,7 @@ Examples:
 				Attachments:   attachments,
 				FileCount:     len(msgSendFiles),
 				ParentID:      msgSendParentID,
+				AlsoToGroup:   msgSendAlso,
 				RootID:        msgSendRootID,
 			})
 			output.JSON(report)
@@ -664,18 +672,14 @@ Examples:
 					output.Fatal("API_ERROR", err)
 				}
 				rememberP2PChatFromSend(receiveIDType, receiveID, resp)
-				results = append(results, api.OutputSendMessage{
-					Success:    true,
-					MessageID:  resp.Data.MessageID,
-					ChatID:     resp.Data.ChatID,
-					CreateTime: formatMessageTime(resp.Data.CreateTime),
-				})
+				results = append(results, sentOutput(client, resp, asUser))
 			}
 			if len(results) == 1 {
 				output.JSON(results[0])
 			} else {
 				output.JSON(results)
 			}
+			exitWithoutGroupCopy(results...)
 			return
 		}
 
@@ -745,14 +749,9 @@ Examples:
 		rememberP2PChatFromSend(receiveIDType, receiveID, resp)
 
 		// Format output
-		result := api.OutputSendMessage{
-			Success:    true,
-			MessageID:  resp.Data.MessageID,
-			ChatID:     resp.Data.ChatID,
-			CreateTime: formatMessageTime(resp.Data.CreateTime),
-		}
-
+		result := sentOutput(client, resp, asUser)
 		output.JSON(result)
+		exitWithoutGroupCopy(result)
 	},
 }
 
@@ -1686,6 +1685,7 @@ func init() {
 	msgSendCmd.Flags().StringSliceVar(&msgSendImages, "image", nil, "Image file path (repeatable)")
 	msgSendCmd.Flags().StringVar(&msgSendMsgType, "msg-type", "text", "Message type: text (default) or post (auto-upgraded when markdown/mentions/images are used)")
 	msgSendCmd.Flags().StringVar(&msgSendParentID, "parent-id", "", "Parent message ID to reply to (optional)")
+	msgSendCmd.Flags().BoolVar(&msgSendAlso, "also-to-group", false, "With --parent-id: after the thread reply, forward it to the same group so everyone sees it")
 	msgSendCmd.Flags().StringVar(&msgSendRootID, "root-id", "", "Root message ID for thread replies (optional)")
 	msgSendCmd.Flags().StringSliceVar(&msgSendFiles, "file", nil, "File path to send (repeatable; each file sent as a separate message). Video (.mp4/.mov/.m4v) is sent as a playable video, audio (.opus) as a voice message, everything else as a file.")
 	msgSendCmd.Flags().StringVar(&msgSendCover, "cover", "", "Cover image for a video --file (optional; a plain cover is generated if omitted)")

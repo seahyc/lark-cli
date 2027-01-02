@@ -1508,10 +1508,12 @@ type SendMessageResponse struct {
 
 // OutputSendMessage is the simplified send message response for CLI
 type OutputSendMessage struct {
-	Success    bool   `json:"success"`
-	MessageID  string `json:"message_id"`
-	ChatID     string `json:"chat_id,omitempty"`
-	CreateTime string `json:"create_time"`
+	Success            bool   `json:"success"`
+	MessageID          string `json:"message_id"`
+	ChatID             string `json:"chat_id,omitempty"`
+	CreateTime         string `json:"create_time"`
+	ForwardedMessageID string `json:"forwarded_message_id,omitempty"` // the copy for the whole group
+	GroupCopyError     string `json:"group_copy_error,omitempty"`     // the reply is out, the copy is not
 }
 
 // --- Chat Types ---

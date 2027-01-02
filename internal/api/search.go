@@ -91,9 +91,13 @@ func (c *Client) GetMessages(messageIDs []string, asUser bool) ([]Message, error
 	return results, nil
 }
 
-// ForwardMessage forwards a message to another chat
-func (c *Client) ForwardMessage(messageID, receiveIDType, receiveID string, asUser bool) (*SendMessageResponse, error) {
+// ForwardMessage forwards a message to another chat. Lark drops a repeat with the
+// same key to the same chat within an hour; an empty key never does.
+func (c *Client) ForwardMessage(messageID, receiveIDType, receiveID, key string, asUser bool) (*SendMessageResponse, error) {
 	path := fmt.Sprintf("/im/v1/messages/%s/forward?receive_id_type=%s", url.PathEscape(messageID), receiveIDType)
+	if key != "" {
+		path += "&uuid=" + url.QueryEscape(key)
+	}
 	req := &ForwardMessageRequest{ReceiveID: receiveID}
 	var resp SendMessageResponse
 	if asUser {

@@ -47,7 +47,7 @@ drafts.origin_command, a command that prints this session as JSON
 }
 
 var draftTo, draftParent, draftText, draftWhy string
-var draftCard bool
+var draftCard, draftAlso bool
 var draftImages []string
 var draftCheck, draftMoved, draftStuckRecommend, draftReleaseWhy, draftRecommendText string
 var draftBy, draftChanged, draftUntil, draftSendAt, draftApp, draftCc, draftBcc, draftSubject string
@@ -193,7 +193,7 @@ func uploadDraftImages() []drafts.Image {
 	return out
 }
 
-func draftFor(change func(o drafts.Origin) (method, path string, body any)) {
+func draftFor(change func(o drafts.Origin) (method, path string, body any)) drafts.Brief {
 	o, err := draftOrigin()
 	if err != nil {
 		output.Fatal("DRAFT_ERROR", err)
@@ -204,6 +204,7 @@ func draftFor(change func(o drafts.Origin) (method, path string, body any)) {
 		output.Fatal("DRAFT_ERROR", err)
 	}
 	output.JSON(got)
+	return got
 }
 
 var draftAddCmd = &cobra.Command{
@@ -211,6 +212,7 @@ var draftAddCmd = &cobra.Command{
 	Short: "Leave a message for approval",
 	Example: `  lark draft add --to oc_xxx --why "They asked when the job moves." --text "It moves on **Thursday**."
   lark draft add --to oc_xxx --parent-id om_xxx --why "Answers their question." --text - < reply.md
+  lark draft add --to oc_xxx --parent-id om_xxx --also-to-group --why "The recap everyone waits for." --text "It is live."
   lark draft add --to ou_xxx --image page.png --why "Shows the error." --text "This is what they see:\n{{image}}\nOK to fix?"
   lark draft add --to ou_aaa,ou_bbb,ou_ccc --why "One note for the group." --text "@{ou_aaa} @{ou_bbb} @{ou_ccc} hello"
   lark draft add --to me --why "A test." --text "Hello"`,
@@ -225,10 +227,25 @@ var draftAddCmd = &cobra.Command{
 		if (draftSubject+draftCc+draftBcc != "" || len(draftFiles) > 0) && (outside == nil || outside.Subject == "") {
 			output.Fatalf("DRAFT_ERROR", "--subject, --cc, --bcc and --attach are for emails (--app gmail or another mail app the page offers)")
 		}
+		if draftAlso && (draftParent == "" || outside != nil) {
+			output.Fatalf("DRAFT_ERROR", "--also-to-group needs --parent-id, and works only in Lark")
+		}
+		var hint <-chan string
+		if outside == nil && draftParent == "" && strings.HasPrefix(draftTo, "oc_") {
+			hint = draftThreadHint(draftTo)
+		}
 		text, images := draftMessage(outside != nil), uploadDraftImages()
-		draftFor(func(o drafts.Origin) (string, string, any) {
-			return "POST", "/agent/drafts", drafts.Request{Origin: o, Outside: outside, To: draftTo, ParentID: draftParent, Text: text, Card: draftCard, Why: draftWhy, Images: images, Due: draftDue(), SendAt: draftTime("--send-at", draftSendAt), Linked: linkedMessages(cmd.Context(), text+" "+draftWhy)}
+		got := draftFor(func(o drafts.Origin) (string, string, any) {
+			return "POST", "/agent/drafts", drafts.Request{Origin: o, Outside: outside, To: draftTo, ParentID: draftParent, AlsoToGroup: draftAlso, Text: text, Card: draftCard, Why: draftWhy, Images: images, Due: draftDue(), SendAt: draftTime("--send-at", draftSendAt), Linked: linkedMessages(cmd.Context(), text+" "+draftWhy)}
 		})
+		if draftAlso && !got.AlsoToGroup {
+			fmt.Fprintln(os.Stderr, "warning: the approval service is older and ignored --also-to-group: this draft goes to the thread only")
+		}
+		if hint != nil {
+			if words := <-hint; words != "" {
+				fmt.Fprintln(os.Stderr, "warning: "+words+" Withdraw this draft first.")
+			}
+		}
 	},
 }
 
@@ -930,6 +947,11 @@ func (l larkMessenger) Send(p drafts.Payload, key string) (drafts.SentMessage, e
 	return drafts.SentMessage{}, fmt.Errorf("%w: %v", drafts.ErrUnsure, err)
 }
 
+func (l larkMessenger) Forward(messageID, chatID string) error {
+	_, err := forwardToGroup(l.client, messageID, chatID, false)
+	return err
+}
+
 func (l larkMessenger) Recall(messageID string) error { return l.client.RecallMessage(messageID) }
 
 func (l larkMessenger) Change(messageID, content string) error {
@@ -1086,6 +1108,7 @@ func init() {
 	draftAddCmd.Flags().StringVar(&draftTo, "to", "", "Chat id (oc_…) of a group the bot is in; a person's open id (ou_…) or comma-separated open ids for the private group of the owner, them and the bot, made on approval if there is none; or 'me' for the owner's own chat with the bot (required)")
 	draftAddCmd.Flags().StringVar(&draftApp, "app", "", "Send it as the owner in another app, for example whatsapp, telegram or gmail; the courier of this machine knows which. --to is then that app's chat id, or email addresses with commas between")
 	draftAddCmd.Flags().StringVar(&draftParent, "parent-id", "", "Message to reply to, in its thread")
+	draftAddCmd.Flags().BoolVar(&draftAlso, "also-to-group", false, "With --parent-id: after the thread reply, forward it to the same group so everyone sees it. A replacement keeps this")
 	for _, c := range []*cobra.Command{draftAddCmd, draftReplaceCmd} {
 		c.Flags().StringVar(&draftText, "text", "", "Message, as in `lark msg send`; - reads standard input (required)")
 		c.MarkFlagRequired("text")
