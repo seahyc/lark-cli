@@ -69,13 +69,16 @@ async function call(path, body, signal) {
 // ---- telling the owner something ----
 
 let quiet;
-function say(message, good) {
+// Every notice leaves by itself, after long enough to read it, or on a tap. `stay` is for one that asks
+// him to do something first.
+function say(message, good, stay) {
   clearTimeout(quiet);
   $("notice").textContent = message;
   $("notice").hidden = !message;
   $("notice").className = good ? "good" : "";
-  if (good) quiet = setTimeout(() => say(""), 5000);
+  if (message && !stay) quiet = setTimeout(() => say(""), good ? 5000 : Math.max(8000, message.length * 70));
 }
+$("notice").onclick = () => say("");
 
 // Buttons say what they do while they do it, and nothing can be pressed twice.
 let busy = false;
@@ -543,7 +546,7 @@ function save() {
     if (find(id)?.parts) parts.set(id, find(id).parts);
     all[id] = { text: typed.get(id), notes: notes.get(id), files: files.get(id), at: ages.get(id) || at, parts: parts.get(id) };
   }
-  try { localStorage.setItem(SAVED, JSON.stringify(all)); } catch { say("This browser can’t keep your comments. Share them before you close the page."); }
+  try { localStorage.setItem(SAVED, JSON.stringify(all)); } catch { say("This browser can’t keep your comments. Share them before you close the page.", false, true); }
 }
 const ages = new Map(); // draft id -> when what he wrote there was first saved
 const parts = new Map(); // id of a combined draft -> the drafts in it
@@ -1476,6 +1479,10 @@ addEventListener("message", (e) => {
     box.classList.remove("stuck");
     box.classList.add("up");
     other.hidden = true;
+    // The frame has its own ⌘↵, which only hears keys typed in it.
+    if (!finger.matches && !document.querySelector("dialog[open]") && !document.activeElement?.matches(TEXTUAL)) page.focus({ preventScroll: true });
+  } else if (state === "next" || state === "previous") {
+    step(state === "next" ? 1 : -1);
   } else if (state === "passkey-failed") other.hidden = false;
   else if (state === "approved" || state === "denied") setTimeout(async () => {
     const d = find(id);
@@ -2220,12 +2227,17 @@ function shortcuts() {
 addEventListener("keydown", (e) => {
   if (!held(e) || e.isComposing || $("app").hidden || document.querySelector("dialog[open]")) return;
   const drop = e.key === "Enter" && e.shiftKey;
-  if (drop && (e.target.closest?.(TEXTUAL) || !document.querySelector(".dock .refuse:not(:disabled)"))) return;
-  const run = drop ? () => {
+  if (drop && e.target.closest?.(TEXTUAL)) return;
+  // A framed vault request is decided in its frame, which takes the keys. The desk can't press there.
+  const page = e.key === "Enter" && document.querySelector("#message.up iframe");
+  const run = page ? () => {
+    page.focus();
+    say(`Press ${chord(drop ? "deny" : "go")} again to ${drop ? "deny" : "approve"}.`, true);
+  } : drop ? () => {
     if (Date.now() - read.at > 700) document.querySelector(".dock .refuse:not(:disabled)")?.click();
   } : e.key === "Enter" ? () => {
     // A second press, or one meant for what stood here a moment ago, does nothing.
-    if (Date.now() - read.at > 700) document.querySelector(".dock .primary:not(:disabled)")?.click();
+    if (Date.now() - read.at > 700) document.querySelector(".dock button.primary:not(:disabled)")?.click();
   } : e.shiftKey && e.code === "Period" ? () => step(1) : e.shiftKey && e.code === "Comma" ? () => step(-1) : e.code === "Slash" && !e.shiftKey ? shortcuts : null;
   if (!run) return;
   e.preventDefault();
