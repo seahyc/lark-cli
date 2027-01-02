@@ -37,8 +37,10 @@ func (c *Client) UpdateTask(taskGUID string, fields map[string]interface{}, upda
 	return resp.Data.Task, nil
 }
 
-// CompleteTask marks a task as completed via PATCH with completed_at timestamp
-func (c *Client) CompleteTask(taskGUID string) error {
+// CompleteTask marks a task as completed via PATCH with completed_at timestamp.
+// Lark refuses to complete a task twice, so a refusal for a task that is already
+// completed is reported as alreadyCompleted rather than as an error.
+func (c *Client) CompleteTask(taskGUID string) (alreadyCompleted bool, err error) {
 	path := fmt.Sprintf("/task/v2/tasks/%s", taskGUID)
 	now := strconv.FormatInt(time.Now().UnixMilli(), 10)
 	req := map[string]interface{}{
@@ -47,9 +49,16 @@ func (c *Client) CompleteTask(taskGUID string) error {
 	}
 	var resp BaseResponse
 	if err := c.Patch(path, req, &resp); err != nil {
-		return err
+		return false, err
 	}
-	return resp.Err()
+	err = resp.Err()
+	if err == nil {
+		return false, nil
+	}
+	if task, getErr := c.GetTask(taskGUID); getErr == nil && task != nil && task.CompletedAt != "" && task.CompletedAt != "0" {
+		return true, nil
+	}
+	return false, err
 }
 
 // ReopenTask reopens a completed task by setting completed_at to "0"
@@ -123,8 +132,8 @@ func (c *Client) ListSubtasks(parentGUID string, pageSize int, pageToken string)
 
 // AddTaskComment adds a comment to a task
 func (c *Client) AddTaskComment(taskGUID, content string) error {
-	path := fmt.Sprintf("/task/v2/tasks/%s/comments", taskGUID)
-	req := &TaskCommentRequest{Content: content}
+	path := "/task/v2/comments"
+	req := &TaskCommentRequest{Content: content, ResourceType: "task", ResourceID: taskGUID}
 	var resp BaseResponse
 	if err := c.Post(path, req, &resp); err != nil {
 		return err
