@@ -2550,7 +2550,9 @@ type CreateTaskResponse struct {
 
 // TaskCommentRequest represents a request to add a comment
 type TaskCommentRequest struct {
-	Content string `json:"content"`
+	Content      string `json:"content"`
+	ResourceType string `json:"resource_type"`
+	ResourceID   string `json:"resource_id"`
 }
 
 // CreateSubtaskRequest represents a request to create a subtask

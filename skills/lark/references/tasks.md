@@ -158,6 +158,9 @@ lark task complete <task-guid>
 lark task reopen <task-guid>
 ```
 
+Completing a task that is already completed succeeds with
+`"already_completed": true` and keeps the original completion time.
+
 ### Assign / Follow
 
 ```bash

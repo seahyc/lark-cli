@@ -95,10 +95,15 @@ var taskCompleteCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		client := api.NewClient()
-		if err := client.CompleteTask(args[0]); err != nil {
+		already, err := client.CompleteTask(args[0])
+		if err != nil {
 			output.Fatal("API_ERROR", err)
 		}
-		output.JSON(map[string]interface{}{"success": true, "task_guid": args[0]})
+		result := map[string]interface{}{"success": true, "task_guid": args[0]}
+		if already {
+			result["already_completed"] = true
+		}
+		output.JSON(result)
 	},
 }
 
